@@ -39,8 +39,17 @@ class IdeaOut(BaseModel):
     created_at: datetime
 
 
+LensKey = Literal["assumption", "who", "context", "workaround", "verify"]
+
+
 class ProblemCardIn(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
+    lens: LensKey | None = None
+    question_log_id: int | None = None  # 이 카드가 답한 Discover 질문
+
+
+class DiscoverAskIn(BaseModel):
+    lens: LensKey | None = None  # 비우면 가장 덜 물어본 갈래
 
 
 class CardOut(BaseModel):
@@ -51,6 +60,7 @@ class CardOut(BaseModel):
     text: str
     is_solution_form: bool | None
     reverted_from: str | None
+    lens: str | None = None
     source: str
     created_at: datetime
 

@@ -12,7 +12,7 @@
 | 단계 | 화면 | 사용자가 하는 일 | AI가 하는 일 |
 |---|---|---|---|
 | (메인) | 기록하기 | 떠오른 불편함·아이디어를 바로 적기, 키울 것 고르기 | 없음 |
-| Discover | 키우기 → 1. 발견 | 고른 주제에서 문제 인식을 넓게 적기 | 구체적 경험 질문, 해결책형이면 불편함으로 되돌리기 |
+| Discover | 키우기 → 1. 발견 | 고른 주제에서 문제 인식을 넓게 적기, 질문에 답한 것을 카드로 심기 | 다섯 갈래(가정 꺼내기·누가 겪나·언제·어디서·어떻게 버티나·확인할 일)를 돌아가며 주제 단위 질문, 카드별로는 구체 질문·해결책형 되돌리기 |
 | Define | 키우기 → 2. 정의 → 들여다보기 | 직접 묶기, 한 문장, 5개 기준 점수, 문제 정의·HMW 쓰기 | 요청 시 가까운 카드, 5Whys·역설·연결고리 질문, 점수 의견, 문제 정의 초안 |
 | Develop | 키우기 → 3. 발전·전달 → 해결책 쓰기 | 해결책 직접 쓰기 | SCAMPER 카드 질문, 비슷한 해결책 정리(임베딩) |
 | Deliver | 키우기 → 3. 발전·전달 → 고르기·한 문장 카드 | NUF 점수, 가정 체크, 한 문장 다듬기 | 가정 3~5개 제안, 한 문장 초안 |
@@ -173,7 +173,8 @@ idea-garden/
 | GET/POST | `/api/ideas[?growing=true\|false]` | 메인 기록 목록 / 저장 (원문만, AI 없음) |
 | GET/PATCH/DELETE | `/api/ideas/{id}` | 기록 하나 (키우는 중인 기록은 못 지움) |
 | POST | `/api/ideas/{id}/grow` | 이 기록으로 더블 다이아몬드 시작, 기록 문장이 첫 발견 카드가 됨 |
-| GET/POST | `/api/ideas/{id}/cards` | 발견 단계 카드 목록 / 추가 (임베딩) |
+| GET/POST | `/api/ideas/{id}/cards` | 발견 단계 카드 목록 / 추가 (임베딩, 질문에 답한 카드면 `question_log_id`·`lens`) |
+| GET/POST | `/api/ideas/{id}/discover` | 발견 단계 갈래 질문 목록 / 받기 (`lens` 비우면 가장 덜 물어본 갈래) |
 | POST | `/api/cards/{id}/question` | 다음 질문 (해결책형이면 revert, 아니면 concrete) |
 | POST | `/api/cards/{id}/revert` | 해결책형 → 불편함 문장으로 (원문은 reverted_from) |
 | GET/POST | `/api/ideas/{id}/clusters` | 이 주제의 묶음 목록 / 만들기 |

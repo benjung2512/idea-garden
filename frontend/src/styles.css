@@ -993,3 +993,71 @@ main {
 .journey-item {
   gap: var(--s-1);
 }
+
+/* 발견 단계: 갈래 질문 */
+.guide {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: var(--s-4);
+  margin-bottom: var(--s-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.guide h3 {
+  margin: 0;
+}
+.guide .muted.small {
+  margin: 0;
+}
+.guide .thread {
+  margin-top: 0;
+}
+.guide .thread .badge.lens {
+  margin-bottom: var(--s-2);
+  display: inline-block;
+}
+.lens-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.lens-pill {
+  min-height: 44px;
+  padding: 0 var(--s-4);
+  border-radius: var(--r-btn);
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t-small);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  cursor: pointer;
+  transition: transform var(--m-out) var(--ease), background var(--m-out) var(--ease);
+}
+.lens-pill.on {
+  border-color: var(--action);
+  color: var(--action);
+  font-weight: 600;
+}
+.lens-pill:active {
+  transform: translateY(1px) scale(0.985);
+}
+.lens-n {
+  background: var(--action);
+  color: var(--action-ink);
+  border-radius: var(--r-btn);
+  min-width: 20px;
+  height: 20px;
+  font-size: 12px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0 6px;
+}
+.badge.lens {
+  background: var(--soft);
+  color: var(--action);
+}

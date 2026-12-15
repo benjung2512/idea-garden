@@ -8,6 +8,7 @@ import type {
   FeedItem,
   FiveWhys,
   Idea,
+  Lens,
   Hint,
   OneLineCard,
   Question,
@@ -102,7 +103,10 @@ export const api = {
 
   // Discover (키우는 주제 안에서 발산)
   cards: (ideaId: number) => req<Card[]>("GET", `/ideas/${ideaId}/cards`),
-  addCard: (ideaId: number, text: string) => req<Card>("POST", `/ideas/${ideaId}/cards`, { text }),
+  addCard: (ideaId: number, text: string, from?: { lens?: Lens; question_log_id?: number }) =>
+    req<Card>("POST", `/ideas/${ideaId}/cards`, { text, ...from }),
+  discoverList: (ideaId: number) => req<Question[]>("GET", `/ideas/${ideaId}/discover`),
+  discoverAsk: (ideaId: number, lens?: Lens) => req<Question>("POST", `/ideas/${ideaId}/discover`, lens ? { lens } : {}),
   editCard: (id: number, text: string) => req<Card>("PATCH", `/cards/${id}`, { text }),
   deleteCard: (id: number) => req<void>("DELETE", `/cards/${id}`),
   cardQuestion: (id: number) => req<Question>("POST", `/cards/${id}/question`),

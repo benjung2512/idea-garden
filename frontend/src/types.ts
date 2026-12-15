@@ -5,9 +5,21 @@ export interface Card {
   text: string;
   is_solution_form: boolean | null;
   reverted_from: string | null;
+  lens?: Lens | null;
   source: string;
   created_at: string;
 }
+
+/** Discover 질문 갈래: 더블 다이아몬드 발견 단계의 리서치 활동 다섯 가지 */
+export type Lens = "assumption" | "who" | "context" | "workaround" | "verify";
+export const LENSES: { key: Lens; label: string; hint: string }[] = [
+  { key: "assumption", label: "가정 꺼내기", hint: "당연하다고 믿는 것" },
+  { key: "who", label: "누가 겪나", hint: "나 말고 얽힌 사람" },
+  { key: "context", label: "언제·어디서", hint: "하루 속 장면" },
+  { key: "workaround", label: "어떻게 버티나", hint: "지금의 우회 방법" },
+  { key: "verify", label: "확인할 일", hint: "물어보고 지켜볼 것" },
+];
+export const LENS_KO = Object.fromEntries(LENSES.map((l) => [l.key, l.label])) as Record<Lens, string>;
 
 export interface Question {
   id: number;
