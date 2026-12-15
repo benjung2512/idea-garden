@@ -1,0 +1,52 @@
+"""환경 설정. 값은 .env 또는 환경 변수에서 읽는다 (.env.example 참고)."""
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=BACKEND_DIR / ".env", extra="ignore")
+
+    # DB: 운영은 PostgreSQL + pgvector. 테스트·빠른 로컬 실행은 sqlite도 동작한다.
+    database_url: str = "postgresql+psycopg://idea:idea@localhost:5432/idea_garden"
+
+    # 로그인 (베타: 초대 코드 + 닉네임)
+    secret_key: str = "change-me"
+    invite_codes: str = "BETA2027"  # 쉼표로 여러 개
+
+    # LLM
+    llm_mode: str = "live"  # live | fake (fake는 키 없이 고정 질문으로 동작)
+    gemini_api_key: str = ""
+    openai_api_key: str = ""
+    openai_monthly_budget_usd: float = 20.0  # 금액 미정, 설정 예시값
+    budget_alert_ratio: float = 0.8
+    llm_timeout_sec: float = 30.0
+
+    # 사용자별 하루 AI 질문 한도 (미정, 설정값)
+    daily_ai_question_limit: int = 30
+
+    # 임베딩
+    embedder: str = "e5"  # e5 | fake
+    embedding_model: str = "intfloat/multilingual-e5-small"
+
+    # 경로
+    config_dir: Path = BACKEND_DIR / "config"
+    prompts_dir: Path = BACKEND_DIR / "prompts"
+
+    cors_origins: str = "http://localhost:5173"
+
+    @property
+    def invite_code_list(self) -> list[str]:
+        return [c.strip() for c in self.invite_codes.split(",") if c.strip()]
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [c.strip() for c in self.cors_origins.split(",") if c.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

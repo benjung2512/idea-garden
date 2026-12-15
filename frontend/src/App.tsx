@@ -1,0 +1,51 @@
+import { useEffect, useState } from "react";
+import { api, auth } from "./api";
+import Login from "./screens/Login";
+import Discover from "./screens/Discover";
+import Define from "./screens/Define";
+
+type Tab = "discover" | "define";
+
+export default function App() {
+  const [nickname, setNickname] = useState<string | null>(null);
+  const [checking, setChecking] = useState(!!auth.token);
+  const [tab, setTab] = useState<Tab>("discover");
+
+  useEffect(() => {
+    if (!auth.token) return;
+    api
+      .me()
+      .then((m) => setNickname(m.nickname))
+      .catch(() => auth.clear())
+      .finally(() => setChecking(false));
+  }, []);
+
+  if (checking) return <div className="center muted">정원을 여는 중…</div>;
+  if (!nickname) return <Login onLogin={setNickname} />;
+
+  return (
+    <div className="app">
+      <header className="top">
+        <strong>🌱 아이디어 정원</strong>
+        <button
+          className="link"
+          onClick={() => {
+            auth.clear();
+            setNickname(null);
+          }}
+        >
+          {nickname} · 나가기
+        </button>
+      </header>
+      <main>{tab === "discover" ? <Discover /> : <Define />}</main>
+      <nav className="tabs">
+        <button className={tab === "discover" ? "on" : ""} onClick={() => setTab("discover")}>
+          기록하기
+        </button>
+        <button className={tab === "define" ? "on" : ""} onClick={() => setTab("define")}>
+          묶어 보기
+        </button>
+      </nav>
+    </div>
+  );
+}

@@ -1,0 +1,36 @@
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+import { VitePWA } from "vite-plugin-pwa";
+
+export default defineConfig({
+  plugins: [
+    react(),
+    VitePWA({
+      registerType: "autoUpdate",
+      includeAssets: ["icon.svg"],
+      manifest: {
+        name: "아이디어 정원",
+        short_name: "정원",
+        description: "떠오른 불편함이 사라지지 않도록, 정원의 신선이 질문해 주는 앱",
+        lang: "ko",
+        start_url: "/",
+        display: "standalone",
+        background_color: "#f6f4ee",
+        theme_color: "#2f6b4f",
+        icons: [
+          { src: "icon-192.png", sizes: "192x192", type: "image/png" },
+          { src: "icon-512.png", sizes: "512x512", type: "image/png" },
+          { src: "icon-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+        ],
+      },
+      workbox: {
+        // API 응답은 캐시하지 않는다 (항상 서버 최신 상태)
+        navigateFallbackDenylist: [/^\/api\//],
+      },
+    }),
+  ],
+  server: {
+    // 개발 중에는 /api 요청을 로컬 FastAPI로 넘긴다
+    proxy: { "/api": "http://localhost:8000" },
+  },
+});

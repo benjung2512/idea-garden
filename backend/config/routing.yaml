@@ -1,0 +1,30 @@
+# 라우팅 표 (베타 초기값). question_type → 단계·등급·프롬프트.
+# 등급: light(서버 경량 모델, LLM 호출 없음) | cheap | premium
+# 등급을 바꿔 시험하려면 여기만 고치면 된다.
+
+routes:
+  solution_detect:   # 해결책형 입력 감지. 라벨 200~300개를 모은 뒤 light 분류기로 교체
+    stage: discover
+    tier: cheap
+    prompt: solution_detect
+  concrete:
+    stage: discover
+    tier: cheap
+    prompt: concrete
+  revert:
+    stage: discover
+    tier: cheap
+    prompt: revert
+  cluster_hint:      # 묶음 힌트 (가까운 카드)
+    stage: define
+    tier: light
+  5whys:
+    stage: define
+    tier: cheap
+    prompt: 5whys
+  # 이후 단계에서 프롬프트를 만들며 추가
+  # link:     {stage: define, tier: premium, prompt: link}
+  # paradox:  {stage: define, tier: premium, prompt: paradox}
+  # evaluate: {stage: define, tier: premium, prompt: evaluate}
+  # define_hmw: {stage: define, tier: premium, prompt: define_hmw}
+  # scamper:  {stage: develop, tier: cheap, prompt: scamper}

@@ -1,0 +1,235 @@
+"""Define: 사용자가 직접 묶기(AI는 요청할 때만 힌트) + 묶음별 5Whys."""
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.api.common import get_state, own_card, own_cluster
+from app.core.db import get_db
+from app.core.limits import check_daily_limit
+from app.core.security import current_user
+from app.deps import AppState
+from app.ml.embedder import centroid, cosine
+from app.models import Cluster, ClusterMember, ProblemCard, QuestionLog, User
+from app.schemas import (
+    ClusterIn,
+    ClusterOut,
+    ClusterPatch,
+    FiveWhysOut,
+    HintOut,
+    MemberIn,
+)
+from app.services.questions import ask
+
+router = APIRouter(prefix="/clusters", tags=["define"])
+
+MAX_WHYS = 5
+SUMMARY_CARDS = 8  # 범용 AI에 보낼 대표 카드 수
+
+
+def to_out(c: Cluster) -> ClusterOut:
+    return ClusterOut(
+        id=c.id,
+        name=c.name,
+        statement=c.statement,
+        card_ids=[m.problem_card_id for m in c.members],
+        created_at=c.created_at,
+    )
+
+
+def member_cards(c: Cluster) -> list[ProblemCard]:
+    return [m.card for m in c.members]
+
+
+def representative_cards(cards: list[ProblemCard], k: int = SUMMARY_CARDS) -> list[ProblemCard]:
+    """경량 요약: 묶음 중심에 가까운 카드 k개 (핵심 문장 위주)."""
+    with_vec = [c for c in cards if c.embedding]
+    if len(cards) <= k or not with_vec:
+        return cards[:k]
+    center = centroid([c.embedding for c in with_vec])
+    return sorted(with_vec, key=lambda c: -cosine(c.embedding, center))[:k]
+
+
+@router.get("", response_model=list[ClusterOut])
+def list_clusters(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    cs = db.scalars(select(Cluster).where(Cluster.user_id == user.id).order_by(Cluster.id)).all()
+    return [to_out(c) for c in cs]
+
+
+@router.post("", response_model=ClusterOut)
+def create_cluster(body: ClusterIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    c = Cluster(user_id=user.id, name=body.name.strip(), statement=body.statement)
+    db.add(c)
+    db.commit()
+    return to_out(c)
+
+
+@router.patch("/{cluster_id}", response_model=ClusterOut)
+def update_cluster(
+    cluster_id: int, body: ClusterPatch, db: Session = Depends(get_db), user: User = Depends(current_user)
+):
+    c = own_cluster(db, user, cluster_id)
+    if body.name is not None:
+        c.name = body.name.strip()
+    if body.statement is not None:
+        c.statement = body.statement.strip()
+    db.commit()
+    return to_out(c)
+
+
+@router.delete("/{cluster_id}", status_code=204)
+def delete_cluster(cluster_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    c = own_cluster(db, user, cluster_id)
+    db.delete(c)  # 질문 로그는 남긴다
+    db.commit()
+
+
+@router.post("/{cluster_id}/members", response_model=ClusterOut)
+def add_member(
+    cluster_id: int, body: MemberIn, db: Session = Depends(get_db), user: User = Depends(current_user)
+):
+    c = own_cluster(db, user, cluster_id)
+    card = own_card(db, user, body.card_id)
+    if not any(m.problem_card_id == card.id for m in c.members):
+        c.members.append(ClusterMember(problem_card_id=card.id, added_by=body.added_by))
+        card.stage = "define"
+    db.commit()
+    db.refresh(c)
+    return to_out(c)
+
+
+@router.delete("/{cluster_id}/members/{card_id}", response_model=ClusterOut)
+def remove_member(
+    cluster_id: int, card_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)
+):
+    c = own_cluster(db, user, cluster_id)
+    c.members = [m for m in c.members if m.problem_card_id != card_id]
+    db.commit()
+    db.refresh(c)
+    return to_out(c)
+
+
+@router.get("/{cluster_id}/hints", response_model=list[HintOut])
+def hints(
+    cluster_id: int,
+    k: int = 3,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+    state: AppState = Depends(get_state),
+):
+    """묶음 힌트 (light): 묶음에 아직 없는 카드 중 묶음과 가장 가까운 k개. 요청할 때만 보여 준다.
+
+    묶음이 비어 있으면 묶음 한 문장(없으면 이름)을 임베딩해 기준으로 쓴다.
+    베타 규모에서는 사용자 카드 수가 적어 파이썬에서 계산한다. 커지면 pgvector <=> 로 옮긴다.
+    """
+    c = own_cluster(db, user, cluster_id)
+    members = member_cards(c)
+    vecs = [m.embedding for m in members if m.embedding]
+    if vecs:
+        center = centroid(vecs)
+    else:
+        center = state.embedder.embed([c.statement or c.name])[0]
+    in_cluster = {m.id for m in members}
+    candidates = db.scalars(
+        select(ProblemCard).where(ProblemCard.user_id == user.id, ProblemCard.embedding.is_not(None))
+    ).all()
+    scored = [
+        HintOut(card=card, similarity=round(cosine(card.embedding, center), 4))
+        for card in candidates
+        if card.id not in in_cluster
+    ]
+    scored.sort(key=lambda h: -h.similarity)
+    return scored[: max(1, min(k, 10))]
+
+
+# ---------------- 5Whys ----------------
+
+
+def _whys_logs(db: Session, cluster_id: int) -> list[QuestionLog]:
+    return list(
+        db.scalars(
+            select(QuestionLog)
+            .where(
+                QuestionLog.target_type == "cluster",
+                QuestionLog.target_id == cluster_id,
+                QuestionLog.question_type == "5whys",
+            )
+            .order_by(QuestionLog.id)
+        ).all()
+    )
+
+
+def _pending(logs: list[QuestionLog]) -> QuestionLog | None:
+    last = logs[-1] if logs else None
+    if last and last.answer_text is None and last.feedback != "skip":
+        return last
+    return None
+
+
+def _state(logs: list[QuestionLog], current: QuestionLog | None) -> FiveWhysOut:
+    answered = [q for q in logs if q.answer_text]
+    return FiveWhysOut(
+        done=len(answered) >= MAX_WHYS,
+        depth=len(answered),
+        question=current,
+        history=logs,
+    )
+
+
+@router.get("/{cluster_id}/fivewhys", response_model=FiveWhysOut)
+def fivewhys_state(cluster_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    own_cluster(db, user, cluster_id)
+    logs = _whys_logs(db, cluster_id)
+    return _state(logs, _pending(logs))
+
+
+@router.post("/{cluster_id}/fivewhys/next", response_model=FiveWhysOut)
+async def fivewhys_next(
+    cluster_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+    state: AppState = Depends(get_state),
+):
+    """다음 "왜" 질문. 답하지 않은 질문이 있으면 그 질문을 그대로 돌려준다."""
+    c = own_cluster(db, user, cluster_id)
+    logs = _whys_logs(db, cluster_id)
+    pending = _pending(logs)
+    if pending:
+        return _state(logs, pending)
+    answered = [q for q in logs if q.answer_text]
+    if len(answered) >= MAX_WHYS:
+        return _state(logs, None)
+    cards = member_cards(c)
+    if not cards:
+        raise HTTPException(400, "묶음에 카드를 하나 이상 넣어 주세요")
+    if not (c.statement or "").strip():
+        raise HTTPException(400, "묶음을 한 문장으로 먼저 적어 주세요")
+    check_daily_limit(db, user.id, state.settings.daily_ai_question_limit)
+
+    reps = representative_cards(cards)
+    cards_text = "\n".join(f"- {card.text}" for card in reps)
+    history = "\n".join(
+        f"{i}. 질문: {q.question_text}\n   답: {q.answer_text}" for i, q in enumerate(answered, 1)
+    ) or "(없음)"
+    depth = len(answered) + 1
+    summary = f"[묶음] {c.name}: {c.statement}\n[카드]\n{cards_text}\n[이전 문답]\n{history}"
+
+    asked = await ask(
+        db,
+        state,
+        user,
+        question_type="5whys",
+        target_type="cluster",
+        target_id=c.id,
+        variables={
+            "cluster_name": c.name,
+            "statement": c.statement,
+            "cards": cards_text,
+            "history": history,
+            "depth": depth,
+        },
+        context_summary=summary,
+        previous_questions=[q.question_text for q in logs],
+        fixed_index=len(answered),
+    )
+    logs.append(asked.log)
+    return _state(logs, asked.log)

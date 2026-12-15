@@ -1,0 +1,33 @@
+id: 5whys
+version: 1
+stage: define
+question_type: 5whys
+temperature: 0.7
+task: |
+  사용자가 직접 묶은 불편함 묶음(한 문장과 대표 카드들)을 보고 5 Whys로 근본 원인을 함께 파고든다.
+  이전 문답이 있으면 "가장 마지막 답"에 대해 다음 "왜"를 묻는다.
+  - 이전 질문과 같은 질문을 반복하지 않는다.
+  - 원인을 대신 말하지 않는다. "혹시 ~때문인가요?" 같은 유도 질문도 하지 않는다.
+  - 지금이 몇 번째 "왜"인지(depth) 참고해, 깊어질수록 사람의 동기·습관·구조를 묻는다.
+user_template: |
+  묶음 이름: {cluster_name}
+  묶음 한 문장: "{statement}"
+  대표 카드:
+  {cards}
+
+  이전 문답 (오래된 순):
+  {history}
+
+  지금은 {depth}번째 "왜" 질문이다 (최대 5번).
+output_schema:
+  type: object
+  properties:
+    question: {type: string}
+    reason: {type: string}
+  required: [question, reason]
+fixed_questions:
+  - 왜 그게 불편하다고 느껴졌을까요?
+  - 방금 말한 그 이유는 왜 생겼을까요?
+  - 그 상황이 계속 반복되는 이유는 무엇일까요?
+  - 사람들이 그걸 그냥 참고 넘어가는 이유는 무엇일까요?
+  - 결국 가장 밑바닥에 있는 이유는 무엇이라고 생각하나요?
