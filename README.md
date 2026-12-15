@@ -74,6 +74,19 @@ PR을 올리면 GitHub Actions가 둘 다 자동으로 돌립니다 (`.github/wo
 
 ---
 
+### 서버 없는 체험판 (폰에서 링크로 보기)
+
+```bash
+cd frontend
+npm run dev:demo      # 로컬에서 체험판 모드로 띄우기
+npm run build:demo    # dist-demo/ 에 정적 파일 생성 (어디든 올리면 됨)
+```
+
+- 백엔드 대신 `src/demo/mockApi.ts`가 브라우저 안에서 모든 API를 흉내 낸다. AI 질문은 프롬프트의 고정 질문, 정보 피드는 `data/feed_seed/mock_cases.csv`(지어 쓴 예시)를 쓴다.
+- 기록은 그 브라우저의 localStorage에만 남고, 상단 "처음부터"를 누르면 지워진다.
+- 서비스 워커(PWA)는 끈다. 초대 코드 입력은 숨긴다.
+- 백엔드 API를 바꾸면 `mockApi.ts`도 같이 고쳐야 체험판이 깨지지 않는다.
+
 ## 구조
 
 ```

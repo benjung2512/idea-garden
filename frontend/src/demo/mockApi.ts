@@ -1,0 +1,580 @@
+/**
+ * 데모 모드(VITE_DEMO=1): 서버 없이 브라우저 안에서 백엔드 API를 흉내 낸다.
+ * - AI 대신 프롬프트 파일의 고정 질문·간단한 규칙으로 답한다 (백엔드의 LLM_MODE=fake와 같은 역할).
+ * - 임베딩은 글자 2-gram 해시 (백엔드 FakeEmbedder와 같은 방식).
+ * - 기록은 이 브라우저의 localStorage에만 남는다 (없으면 메모리).
+ * 실제 앱 코드는 건드리지 않고 api.ts의 req만 이 함수로 바꿔 끼운다.
+ */
+import feedCsv from "../../../data/feed_seed/mock_cases.csv?raw";
+
+type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+class DemoError extends Error {
+  constructor(public status: number, public detail: Json) {
+    super(typeof detail === "string" ? detail : detail?.message ?? "오류");
+  }
+}
+
+const KEY = "idea-garden-demo-v1";
+const now = () => new Date().toISOString();
+
+interface DB {
+  seq: number;
+  users: Json[];
+  cards: Json[];
+  clusters: Json[];
+  questions: Json[];
+  evals: Json[];
+  defs: Json[];
+  solutions: Json[];
+  scores: Record<number, Json>;
+  oneLine: Json[];
+  feed: Json[];
+  reactions: Json[];
+}
+
+function fresh(): DB {
+  return { seq: 1, users: [], cards: [], clusters: [], questions: [], evals: [], defs: [], solutions: [], scores: {}, oneLine: [], feed: [], reactions: [] };
+}
+
+let mem: DB | null = null;
+function load(): DB {
+  if (mem) return mem;
+  try {
+    const raw = localStorage.getItem(KEY);
+    mem = raw ? (JSON.parse(raw) as DB) : fresh();
+  } catch {
+    mem = fresh();
+  }
+  if (!mem.feed.length) seedFeed(mem);
+  return mem;
+}
+function save() {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(mem));
+  } catch {
+    /* 저장이 안 되면 메모리로만 */
+  }
+}
+const id = (db: DB) => db.seq++;
+
+// ---------------- 임베딩 (FakeEmbedder와 같은 방식) ----------------
+function hash(s: string) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+function embed(t: string): number[] {
+  const v = new Array(384).fill(0);
+  const s = t.replace(/\s/g, "");
+  for (let i = 0; i < Math.max(s.length - 1, 1); i++) v[hash(s.slice(i, i + 2)) % 384] += 1;
+  const n = Math.hypot(...v);
+  return n ? v.map((x) => x / n) : v;
+}
+function cos(a: number[], b: number[]) {
+  let d = 0, na = 0, nb = 0;
+  for (let i = 0; i < a.length; i++) {
+    d += a[i] * b[i];
+    na += a[i] * a[i];
+    nb += b[i] * b[i];
+  }
+  return na && nb ? d / Math.sqrt(na * nb) : 0;
+}
+function centroid(vs: number[][]) {
+  return vs[0].map((_, i) => vs.reduce((s, v) => s + v[i], 0) / vs.length);
+}
+
+// ---------------- 피드 목업 ----------------
+function parseCsv(text: string): string[][] {
+  return text
+    .trim()
+    .split(/\r?\n/)
+    .map((l) => l.split(","));
+}
+function seedFeed(db: DB) {
+  const [head, ...rows] = parseCsv(feedCsv);
+  for (const r of rows) {
+    const o = Object.fromEntries(head.map((h, i) => [h, (r[i] ?? "").trim()]));
+    if (!o.title) continue;
+    db.feed.push({
+      id: id(db),
+      title: o.title,
+      problem: o.problem,
+      solution: o.solution,
+      tags: o.tags.split(";").filter(Boolean),
+      source_url: o.source_url || null,
+      is_mock: true,
+      embedding: embed(o.problem),
+    });
+  }
+}
+
+// ---------------- 고정 질문 (backend/prompts/*.yaml 과 같은 문구) ----------------
+const FIXED: Record<string, string[]> = {
+  concrete: [
+    "이 불편함을 마지막으로 겪은 건 언제였나요?",
+    "그때 어디에서, 무엇을 하던 중이었나요?",
+    "그 순간 옆에 누가 있었나요?",
+    "그 상황에서 결국 어떻게 넘어갔나요?",
+    "이 불편함이 하루 중 가장 자주 생기는 때는 언제인가요?",
+    "같은 불편함을 겪는 다른 사람을 본 적이 있나요?",
+    "그때 가장 짜증 났던 한 장면을 묘사해 줄래요?",
+    "이 불편함 때문에 시간이나 돈을 얼마나 쓰게 되나요?",
+    "지금은 이 불편함을 어떤 방법으로 버티고 있나요?",
+    "이 불편함이 사라진다면 그날 하루는 어떻게 달라질까요?",
+  ],
+  revert: ["이 아이디어를 떠올린 순간, 무엇이 불편했나요?", "이게 없어서 곤란했던 장면이 있었나요?", "이 아이디어가 해결하려는 불편함을 한 문장으로 적어 볼래요?"],
+  "5whys": [
+    "왜 그게 불편하다고 느껴졌을까요?",
+    "방금 말한 그 이유는 왜 생겼을까요?",
+    "그 상황이 계속 반복되는 이유는 무엇일까요?",
+    "사람들이 그걸 그냥 참고 넘어가는 이유는 무엇일까요?",
+    "결국 가장 밑바닥에 있는 이유는 무엇이라고 생각하나요?",
+  ],
+  paradox: [
+    "이 불편함이 그렇게 싫은데도 계속 그 방식을 쓰게 되는 이유는 무엇일까요?",
+    "이 묶음 안에서 서로 반대되는 바람이 있다면 무엇일까요?",
+    "이 불편함이 사라지면 오히려 잃게 되는 것은 없을까요?",
+  ],
+  link: [
+    "이 묶음들을 겪는 사람이 같은 사람이라면, 그 사람은 하루를 어떻게 보내고 있을까요?",
+    "두 묶음의 불편함이 같은 순간에 함께 일어난 적이 있나요?",
+    "한 묶음이 해결되면 다른 묶음에는 어떤 일이 생길까요?",
+  ],
+};
+const SCAMPER: Record<string, string> = {
+  substitute: "지금 떠올린 방법에서 사람, 장소, 도구 중 하나를 바꾼다면 무엇으로 바꿀 수 있을까요?",
+  combine: "이 문제와 전혀 상관없어 보이는 일상의 습관 하나를 붙인다면 무엇이 될까요?",
+  adapt: "다른 분야에서 비슷한 문제를 이미 잘 풀고 있는 곳이 있다면 어디일까요?",
+  modify: "지금 방법을 열 배 크게, 혹은 아주 작게 만든다면 어떻게 달라질까요?",
+  put_to_other_use: "이미 가지고 있지만 다른 용도로 쓰이는 것 중 이 문제에 쓸 수 있는 건 무엇일까요?",
+  eliminate: "이 상황에서 한 단계를 아예 없앤다면 어떤 단계를 없애고 싶나요?",
+  reverse: "순서를 거꾸로 하거나, 주는 쪽과 받는 쪽을 바꾸면 어떻게 될까요?",
+};
+const STAGE: Record<string, string> = { concrete: "discover", revert: "discover", "5whys": "define", paradox: "define", link: "define", scamper: "develop" };
+
+function pickFixed(type: string, prev: string[], index: number) {
+  const list = FIXED[type];
+  if (list[index] && !prev.includes(list[index])) return list[index];
+  return list.find((q) => !prev.includes(q)) ?? list[index % list.length];
+}
+
+function newQuestion(db: DB, uid: number, type: string, targetType: string, targetId: number, text: string, raw: Json = null) {
+  const q = {
+    id: id(db), user_id: uid, stage: STAGE[type] ?? "define", question_type: type, target_type: targetType, target_id: targetId,
+    question_text: text, reason_text: "데모: 예시 질문", raw_output: raw ?? { question: text }, model_provider: "fixed",
+    answer_text: null, feedback: null, created_at: now(),
+  };
+  db.questions.push(q);
+  return q;
+}
+const qOut = (q: Json) => {
+  const { user_id, ...rest } = q; // eslint-disable-line @typescript-eslint/no-unused-vars
+  return rest;
+};
+
+const DAILY_LIMIT = 30;
+function checkLimit(db: DB, uid: number) {
+  const today = new Date().toDateString();
+  const n = db.questions.filter((q) => q.user_id === uid && q.question_text && new Date(q.created_at).toDateString() === today).length;
+  if (n >= DAILY_LIMIT) throw new DemoError(429, { code: "daily_limit", message: `오늘 받을 수 있는 질문 ${DAILY_LIMIT}개를 모두 썼어요.` });
+}
+
+// ---------------- 공통 조회 ----------------
+const notFound = (what: string) => new DemoError(404, `${what}을(를) 찾을 수 없어요`);
+function own<T extends { id: number; user_id: number }>(list: T[], uid: number, rid: number, what: string): T {
+  const x = list.find((i) => i.id === rid);
+  if (!x || x.user_id !== uid) throw notFound(what);
+  return x;
+}
+const cardOut = (c: Json) => ({ id: c.id, idea_id: c.id, text: c.text, is_solution_form: c.is_solution_form, reverted_from: c.reverted_from, source: "user", created_at: c.created_at });
+const clusterOut = (c: Json) => ({ id: c.id, name: c.name, statement: c.statement, card_ids: c.card_ids, created_at: c.created_at });
+const defOut = (d: Json) => { const { user_id, ...r } = d; return r; }; // eslint-disable-line @typescript-eslint/no-unused-vars
+const solOut = (s: Json) => { const { user_id, embedding, ...r } = s; return r; }; // eslint-disable-line @typescript-eslint/no-unused-vars
+const feedOut = (f: Json) => { const { embedding, ...r } = f; return r; }; // eslint-disable-line @typescript-eslint/no-unused-vars
+
+const CRITERIA: [string, string][] = [["frequency", "빈도"], ["severity", "심각도"], ["alternative", "대안 불만족"], ["vision_fit", "비전 적합성"], ["evidence", "근거 강도"]];
+function evalRows(db: DB, cid: number) {
+  return CRITERIA.map(([k, label]) => {
+    const e = db.evals.find((x) => x.cluster_id === cid && x.criterion === k);
+    return { criterion: k, label, user_score: e?.user_score ?? null, ai_score: e?.ai_score ?? null, ai_reason: e?.ai_reason ?? null };
+  });
+}
+function getEval(db: DB, cid: number, k: string) {
+  let e = db.evals.find((x) => x.cluster_id === cid && x.criterion === k);
+  if (!e) db.evals.push((e = { cluster_id: cid, criterion: k }));
+  return e;
+}
+const whys = (db: DB, cid: number) => db.questions.filter((q) => q.question_type === "5whys" && q.target_id === cid);
+function whysState(db: DB, cid: number) {
+  const logs = whys(db, cid);
+  const last = logs[logs.length - 1];
+  const pending = last && !last.answer_text && last.feedback !== "skip" ? last : null;
+  const depth = logs.filter((q) => q.answer_text).length;
+  return { done: depth >= 5, depth, question: pending ? qOut(pending) : null, history: logs.map(qOut) };
+}
+function scoreOut(db: DB, sid: number) {
+  const s = db.scores[sid] ?? {};
+  const v = [s.new ?? null, s.useful ?? null, s.feasible ?? null];
+  return { solution_id: sid, new: v[0], useful: v[1], feasible: v[2], total: v.every((x) => x !== null) ? v[0] + v[1] + v[2] : null, assumptions: s.assumptions ?? [] };
+}
+const isSolutionForm = (t: string) => /앱|만들|서비스|기능|플랫폼|하면 좋겠|시스템|기계|로봇/.test(t);
+
+// ---------------- 라우터 ----------------
+type Handler = (m: RegExpMatchArray, body: Json, db: DB, uid: number) => Json;
+const routes: [string, RegExp, Handler][] = [];
+const on = (method: string, path: string, h: Handler) =>
+  routes.push([method, new RegExp("^" + path.replace(/:(\w+)/g, "(\\d+)") + "(?:\\?.*)?$"), h]);
+
+on("GET", "/auth/me", (_m, _b, db, uid) => {
+  const u = db.users.find((x) => x.id === uid);
+  if (!u) throw new DemoError(401, "로그인이 필요해요");
+  return { token: `demo.${u.id}`, user_id: u.id, nickname: u.nickname };
+});
+
+// Discover
+on("POST", "/ideas", (_m, b, db, uid) => {
+  const c = { id: id(db), user_id: uid, text: b.raw_text.trim(), is_solution_form: null, reverted_from: null, embedding: embed(b.raw_text), created_at: now() };
+  db.cards.push(c);
+  return cardOut(c);
+});
+on("GET", "/cards", (_m, _b, db, uid) => db.cards.filter((c) => c.user_id === uid).sort((a, b) => b.id - a.id).map(cardOut));
+on("PATCH", "/cards/:id", (m, b, db, uid) => {
+  const c = own(db.cards, uid, +m[1], "카드");
+  Object.assign(c, { text: b.text.trim(), embedding: embed(b.text), is_solution_form: null });
+  return cardOut(c);
+});
+on("DELETE", "/cards/:id", (m, _b, db, uid) => {
+  const c = own(db.cards, uid, +m[1], "카드");
+  db.cards = db.cards.filter((x) => x !== c);
+  db.clusters.forEach((cl) => (cl.card_ids = cl.card_ids.filter((x: number) => x !== c.id)));
+});
+on("GET", "/cards/:id/questions", (m, _b, db, uid) => {
+  own(db.cards, uid, +m[1], "카드");
+  return db.questions.filter((q) => q.target_type === "card" && q.target_id === +m[1]).map(qOut);
+});
+on("POST", "/cards/:id/question", (m, _b, db, uid) => {
+  checkLimit(db, uid);
+  const c = own(db.cards, uid, +m[1], "카드");
+  if (c.is_solution_form === null && !c.reverted_from) c.is_solution_form = isSolutionForm(c.text);
+  const type = c.is_solution_form && !c.reverted_from ? "revert" : "concrete";
+  const prev = db.questions.filter((q) => q.target_type === "card" && q.target_id === c.id && q.question_type === type).map((q) => q.question_text);
+  const text = pickFixed(type, prev, prev.length);
+  const raw = type === "revert" ? { question: text, suggestion: `${c.text.replace(/(앱|서비스|기능|플랫폼)(을|를)?\s*(만들자|만들기|만들면 좋겠다)?/g, "").trim()} 때문에 불편하다` } : null;
+  return qOut(newQuestion(db, uid, type, "card", c.id, text, raw));
+});
+on("POST", "/cards/:id/revert", (m, b, db, uid) => {
+  const c = own(db.cards, uid, +m[1], "카드");
+  if (!c.reverted_from) c.reverted_from = c.text;
+  Object.assign(c, { text: b.text.trim(), is_solution_form: false, embedding: embed(b.text) });
+  return cardOut(c);
+});
+
+// 질문 공통
+on("POST", "/questions/:id/answer", (m, b, db, uid) => {
+  const q = own(db.questions, uid, +m[1], "질문");
+  q.answer_text = b.answer_text.trim();
+  return qOut(q);
+});
+on("POST", "/questions/:id/feedback", (m, b, db, uid) => {
+  const q = own(db.questions, uid, +m[1], "질문");
+  q.feedback = b.feedback;
+  return qOut(q);
+});
+
+// Define: 묶기
+on("GET", "/clusters", (_m, _b, db, uid) => db.clusters.filter((c) => c.user_id === uid).map(clusterOut));
+on("POST", "/clusters", (_m, b, db, uid) => {
+  const c = { id: id(db), user_id: uid, name: b.name.trim(), statement: b.statement ?? null, card_ids: [] as number[], created_at: now() };
+  db.clusters.push(c);
+  return clusterOut(c);
+});
+on("PATCH", "/clusters/:id", (m, b, db, uid) => {
+  const c = own(db.clusters, uid, +m[1], "묶음");
+  if (b.name != null) c.name = b.name.trim();
+  if (b.statement != null) c.statement = b.statement.trim();
+  return clusterOut(c);
+});
+on("DELETE", "/clusters/:id", (m, _b, db, uid) => {
+  const c = own(db.clusters, uid, +m[1], "묶음");
+  if (db.defs.some((d) => d.cluster_id === c.id)) throw new DemoError(400, "문제 정의까지 만든 묶음은 지울 수 없어요");
+  db.clusters = db.clusters.filter((x) => x !== c);
+});
+on("POST", "/clusters/:id/members", (m, b, db, uid) => {
+  const c = own(db.clusters, uid, +m[1], "묶음");
+  own(db.cards, uid, b.card_id, "카드");
+  if (!c.card_ids.includes(b.card_id)) c.card_ids.push(b.card_id);
+  return clusterOut(c);
+});
+on("DELETE", "/clusters/:id/members/:card", (m, _b, db, uid) => {
+  const c = own(db.clusters, uid, +m[1], "묶음");
+  c.card_ids = c.card_ids.filter((x: number) => x !== +m[2]);
+  return clusterOut(c);
+});
+on("GET", "/clusters/:id/hints", (m, _b, db, uid) => {
+  const c = own(db.clusters, uid, +m[1], "묶음");
+  const members = db.cards.filter((x) => c.card_ids.includes(x.id));
+  const center = members.length ? centroid(members.map((x) => x.embedding)) : embed(c.statement || c.name);
+  return db.cards
+    .filter((x) => x.user_id === uid && !c.card_ids.includes(x.id))
+    .map((x) => ({ card: cardOut(x), similarity: +cos(x.embedding, center).toFixed(4) }))
+    .sort((a, b) => b.similarity - a.similarity)
+    .slice(0, 3);
+});
+
+// Define: 5Whys · 역설 · 연결고리
+on("GET", "/clusters/:id/fivewhys", (m, _b, db, uid) => (own(db.clusters, uid, +m[1], "묶음"), whysState(db, +m[1])));
+on("POST", "/clusters/:id/fivewhys/next", (m, _b, db, uid) => {
+  const c = own(db.clusters, uid, +m[1], "묶음");
+  const st = whysState(db, c.id);
+  if (st.question || st.done) return st;
+  if (!c.card_ids.length) throw new DemoError(400, "묶음에 카드를 하나 이상 넣어 주세요");
+  if (!c.statement?.trim()) throw new DemoError(400, "묶음을 한 문장으로 먼저 적어 주세요");
+  checkLimit(db, uid);
+  const prev = whys(db, c.id).map((q) => q.question_text);
+  const last = whys(db, c.id).filter((q) => q.answer_text).pop();
+  let text = pickFixed("5whys", prev, st.depth);
+  if (last && st.depth > 0) text = `“${last.answer_text.slice(0, 24)}” ${st.depth < 4 ? "그건 왜 그럴까요?" : "그 밑에는 어떤 이유가 있을까요?"}`;
+  if (prev.includes(text)) text = pickFixed("5whys", prev, st.depth);
+  newQuestion(db, uid, "5whys", "cluster", c.id, text);
+  return whysState(db, c.id);
+});
+on("GET", "/clusters/:id/paradox", (m, _b, db, uid) => (own(db.clusters, uid, +m[1], "묶음"), db.questions.filter((q) => q.question_type === "paradox" && q.target_id === +m[1]).map(qOut)));
+on("POST", "/clusters/:id/paradox", (m, _b, db, uid) => {
+  const c = own(db.clusters, uid, +m[1], "묶음");
+  if (!c.card_ids.length) throw new DemoError(400, "묶음에 카드를 하나 이상 넣어 주세요");
+  checkLimit(db, uid);
+  const prev = db.questions.filter((q) => q.question_type === "paradox" && q.target_id === c.id).map((q) => q.question_text);
+  return qOut(newQuestion(db, uid, "paradox", "cluster", c.id, pickFixed("paradox", prev, prev.length)));
+});
+on("GET", "/links", (_m, _b, db, uid) => db.questions.filter((q) => q.user_id === uid && q.question_type === "link").map(qOut));
+on("POST", "/links", (_m, b, db, uid) => {
+  const ids: number[] = [...new Set<number>(b.cluster_ids)].sort((x, y) => x - y);
+  if (ids.length < 2) throw new DemoError(400, "묶음을 두 개 이상 골라 주세요");
+  ids.forEach((i) => own(db.clusters, uid, i, "묶음"));
+  checkLimit(db, uid);
+  const prev = db.questions.filter((q) => q.user_id === uid && q.question_type === "link").map((q) => q.question_text);
+  return qOut(newQuestion(db, uid, "link", "cluster_set", ids[0], pickFixed("link", prev, prev.length)));
+});
+
+// Define: 평가
+on("GET", "/clusters/:id/evaluation", (m, _b, db, uid) => (own(db.clusters, uid, +m[1], "묶음"), evalRows(db, +m[1])));
+on("PUT", "/clusters/:id/evaluation", (m, b, db, uid) => {
+  const c = own(db.clusters, uid, +m[1], "묶음");
+  for (const [k, v] of Object.entries(b.scores)) getEval(db, c.id, k).user_score = v;
+  return evalRows(db, c.id);
+});
+on("POST", "/clusters/:id/evaluation/ai", (m, _b, db, uid) => {
+  const c = own(db.clusters, uid, +m[1], "묶음");
+  if (evalRows(db, c.id).some((r) => !r.user_score)) throw new DemoError(400, "다섯 기준에 먼저 직접 점수를 매겨 주세요");
+  const cards = c.card_ids.length;
+  const answers = whys(db, c.id).filter((q) => q.answer_text).length;
+  const ai: Record<string, [number, string]> = {
+    frequency: [Math.min(5, 2 + cards), cards >= 2 ? `비슷한 카드가 ${cards}장 모여 있어 자주 겪는 일로 보여요.` : "카드가 한 장이라 얼마나 자주인지는 아직 알기 어려워요."],
+    severity: [3, "카드에 손해나 고통의 크기가 직접 적혀 있지 않아 보통으로 봤어요."],
+    alternative: [3, "지금 어떻게 버티는지가 드러나면 더 정확히 볼 수 있어요."],
+    vision_fit: [answers >= 3 ? 4 : 2, answers >= 3 ? "5Whys에 꾸준히 답한 걸 보면 계속 붙잡을 이유가 있어 보여요." : "이 문제를 계속 붙잡을 이유는 아직 글에서 잘 보이지 않아요."],
+    evidence: [answers >= 3 ? 4 : 2, answers >= 3 ? "직접 겪은 장면과 이유가 문답에 남아 있어요." : "실제 경험보다 추측에 가까운 문장이 많아요."],
+  };
+  for (const [k, [s, r]] of Object.entries(ai)) Object.assign(getEval(db, c.id, k), { ai_score: s, ai_reason: `데모: ${r}` });
+  return evalRows(db, c.id);
+});
+
+// Define: 문제 정의
+const defsOf = (db: DB, cid: number) => db.defs.filter((d) => d.cluster_id === cid).sort((a, b) => b.version - a.version);
+on("GET", "/clusters/:id/definition", (m, _b, db, uid) => {
+  own(db.clusters, uid, +m[1], "묶음");
+  const ds = defsOf(db, +m[1]).map(defOut);
+  return { latest: ds[0] ?? null, versions: ds };
+});
+on("POST", "/clusters/:id/definition/draft", (m, _b, db, uid) => {
+  const c = own(db.clusters, uid, +m[1], "묶음");
+  const answers = whys(db, c.id).filter((q) => q.answer_text);
+  const insight = answers.length ? answers[answers.length - 1].answer_text : (c.statement ?? c.name);
+  const stmt = (c.statement || c.name).replace(/[.。]$/, "");
+  const q = newQuestion(db, uid, "define_hmw", "cluster", c.id, "");
+  const draft = { who: "이 불편함을 자주 겪는 사람", need: `${stmt}는 상황을 덜 겪는 것`, insight: `${insight}`, hmw: `어떻게 하면 ${stmt}는 상황을 줄일 수 있을까?` };
+  q.raw_output = draft;
+  q.question_text = "";
+  return { who: draft.who, need: draft.need, insight: draft.insight, hmw_text: draft.hmw, draft_log_id: q.id };
+});
+on("POST", "/clusters/:id/definition", (m, b, db, uid) => {
+  const c = own(db.clusters, uid, +m[1], "묶음");
+  const f = { who: b.who.trim(), need: b.need.trim(), insight: b.insight.trim(), hmw_text: b.hmw_text.trim() };
+  let source = "user";
+  if (b.draft_log_id) {
+    const d = db.questions.find((q) => q.id === b.draft_log_id)?.raw_output ?? {};
+    source = d.who === f.who && d.need === f.need && d.insight === f.insight && d.hmw === f.hmw_text ? "ai" : "edited";
+  }
+  const d = { id: id(db), cluster_id: c.id, user_id: uid, ...f, version: (defsOf(db, c.id)[0]?.version ?? 0) + 1, source, created_at: now() };
+  db.defs.push(d);
+  return defOut(d);
+});
+on("GET", "/definitions", (_m, _b, db, uid) => {
+  const latest = new Map<number, Json>();
+  db.defs.filter((d) => d.user_id === uid).sort((a, b) => b.version - a.version).forEach((d) => latest.has(d.cluster_id) || latest.set(d.cluster_id, d));
+  return [...latest.values()].sort((a, b) => b.id - a.id).map(defOut);
+});
+
+// Develop
+const solsOf = (db: DB, did: number) => db.solutions.filter((s) => s.definition_id === did).sort((a, b) => a.id - b.id);
+on("GET", "/definitions/:id/solutions", (m, _b, db, uid) => (own(db.defs, uid, +m[1], "문제 정의"), solsOf(db, +m[1]).map(solOut)));
+on("POST", "/definitions/:id/solutions", (m, b, db, uid) => {
+  const d = own(db.defs, uid, +m[1], "문제 정의");
+  let type = b.scamper_type ?? null;
+  if (b.question_log_id) {
+    const q = own(db.questions, uid, b.question_log_id, "카드");
+    type = type ?? q.raw_output?.type ?? null;
+    q.answer_text = b.text.trim();
+  }
+  const s = { id: id(db), definition_id: d.id, user_id: uid, text: b.text.trim(), scamper_type: type, question_log_id: b.question_log_id ?? null, group_id: null, source: "user", embedding: embed(b.text), created_at: now() };
+  db.solutions.push(s);
+  return solOut(s);
+});
+on("PATCH", "/solutions/:id", (m, b, db, uid) => {
+  const s = own(db.solutions, uid, +m[1], "해결책");
+  Object.assign(s, { text: b.text.trim(), embedding: embed(b.text) });
+  return solOut(s);
+});
+on("DELETE", "/solutions/:id", (m, _b, db, uid) => {
+  const s = own(db.solutions, uid, +m[1], "해결책");
+  db.solutions = db.solutions.filter((x) => x !== s);
+  delete db.scores[s.id];
+});
+on("GET", "/definitions/:id/scamper", (m, _b, db, uid) => (own(db.defs, uid, +m[1], "문제 정의"), db.questions.filter((q) => q.question_type === "scamper" && q.target_id === +m[1]).map(qOut)));
+on("POST", "/definitions/:id/scamper", (m, b, db, uid) => {
+  const d = own(db.defs, uid, +m[1], "문제 정의");
+  checkLimit(db, uid);
+  const used = new Set(db.questions.filter((q) => q.question_type === "scamper" && q.target_id === d.id).map((q) => q.raw_output?.type));
+  const shuffle = (a: string[]) => a.map((x) => [Math.random(), x] as const).sort((p, q) => p[0] - q[0]).map((p) => p[1]);
+  const all = Object.keys(SCAMPER);
+  const types = [...shuffle(all.filter((t) => !used.has(t))), ...shuffle(all.filter((t) => used.has(t)))].slice(0, b.count ?? 4);
+  return types.map((t) => qOut(newQuestion(db, uid, "scamper", "definition", d.id, SCAMPER[t], { type: t })));
+});
+on("POST", "/definitions/:id/solutions/group", (m, _b, db, uid) => {
+  own(db.defs, uid, +m[1], "문제 정의");
+  const sols = solsOf(db, +m[1]);
+  const reps: Json[] = [];
+  for (const s of sols) {
+    let best: Json = null, bestSim = 0.85;
+    for (const r of reps) {
+      const sim = cos(s.embedding, r.embedding);
+      if (sim >= bestSim) [best, bestSim] = [r, sim];
+    }
+    if (best) s.group_id = best.id;
+    else {
+      reps.push(s);
+      s.group_id = s.id;
+    }
+  }
+  const groups = new Map<number, Json[]>();
+  sols.forEach((s) => groups.set(s.group_id, [...(groups.get(s.group_id) ?? []), solOut(s)]));
+  return [...groups.entries()].map(([g, ss]) => ({ group_id: g, solutions: ss }));
+});
+
+// Deliver
+on("GET", "/definitions/:id/scores", (m, _b, db, uid) => (own(db.defs, uid, +m[1], "문제 정의"), solsOf(db, +m[1]).map((s) => scoreOut(db, s.id))));
+on("PUT", "/solutions/:id/score", (m, b, db, uid) => {
+  const s = own(db.solutions, uid, +m[1], "해결책");
+  const sc = (db.scores[s.id] ??= { assumptions: [] });
+  for (const k of ["new", "useful", "feasible"]) if (b[k] != null) sc[k] = b[k];
+  if (b.assumptions) sc.assumptions = b.assumptions;
+  return scoreOut(db, s.id);
+});
+on("POST", "/solutions/:id/assumptions/ai", (m, _b, db, uid) => {
+  const s = own(db.solutions, uid, +m[1], "해결책");
+  const sc = (db.scores[s.id] ??= { assumptions: [] });
+  const proposals = [
+    "이 불편함을 겪는 사람이 실제로 자주 이 상황에 놓인다",
+    `사람들이 “${s.text.slice(0, 20)}”을(를) 한 번 써 보고 또 쓰고 싶어 한다`,
+    "지금 가진 시간과 돈으로 작은 시험판을 만들 수 있다",
+    "지금 쓰는 다른 방법보다 확실히 편하다고 느낀다",
+  ];
+  const have = new Set(sc.assumptions.map((a: Json) => a.text));
+  proposals.forEach((t) => have.has(t) || sc.assumptions.push({ text: t, checked: false, source: "ai" }));
+  return scoreOut(db, s.id);
+});
+on("POST", "/definitions/:id/cards/draft", (m, b, db, uid) => {
+  const d = own(db.defs, uid, +m[1], "문제 정의");
+  if (!b.solution_ids?.length) throw new DemoError(400, "해결책을 하나 이상 골라 주세요");
+  const sol = own(db.solutions, uid, b.solution_ids[0], "해결책");
+  const sentence = `${d.who}의 불편함을 ${sol.text.replace(/[.。]$/, "")}(으)로 덜어 주기`;
+  const q = newQuestion(db, uid, "one_line_card", "definition", d.id, "", { sentence });
+  q.question_text = "";
+  return { sentence, reason: "데모: 문제 정의의 '누구'와 고른 해결책을 이어 붙였어요", draft_log_id: q.id };
+});
+on("POST", "/definitions/:id/cards", (m, b, db, uid) => {
+  const d = own(db.defs, uid, +m[1], "문제 정의");
+  const versions = db.oneLine.filter((c) => c.definition_id === d.id);
+  let source = "user";
+  if (b.draft_log_id) source = db.questions.find((q) => q.id === b.draft_log_id)?.raw_output?.sentence === b.sentence.trim() ? "ai" : "edited";
+  const c = { id: id(db), user_id: uid, definition_id: d.id, sentence: b.sentence.trim(), solution_ids: b.solution_ids, style: b.style ?? null, version: versions.length + 1, source, created_at: now() };
+  db.oneLine.push(c);
+  return c;
+});
+on("GET", "/definitions/:id/cards", (m, _b, db, uid) => (own(db.defs, uid, +m[1], "문제 정의"), db.oneLine.filter((c) => c.definition_id === +m[1]).sort((a, b) => b.version - a.version)));
+on("GET", "/one-line-cards", (_m, _b, db, uid) => {
+  const latest = new Map<number, Json>();
+  db.oneLine.filter((c) => c.user_id === uid).sort((a, b) => b.version - a.version).forEach((c) => latest.has(c.definition_id) || latest.set(c.definition_id, c));
+  return [...latest.values()].sort((a, b) => b.id - a.id);
+});
+
+// 정보 피드
+on("GET", "/feed", (_m, _b, db) => db.feed.map(feedOut));
+on("GET", "/definitions/:id/feed", (m, _b, db, uid) => {
+  const d = own(db.defs, uid, +m[1], "문제 정의");
+  // 서버와 같은 질의(누구·필요·인사이트)에 묶음의 원래 불편함 카드도 더한다.
+  // 체험판의 간이 임베딩은 실제 e5보다 약해서, 원문 없이 비교하면 엉뚱한 사례가 위로 온다.
+  const cl = db.clusters.find((c) => c.id === d.cluster_id);
+  const raw = (cl?.card_ids ?? []).map((cid: number) => db.cards.find((c) => c.id === cid)?.text ?? "").join(" ");
+  const v = embed(`${d.who} ${d.need}. ${d.insight} ${raw}`);
+  const found = db.feed.map((f) => ({ item: f, similarity: +cos(f.embedding, v).toFixed(4) })).sort((a, b) => b.similarity - a.similarity).slice(0, 3);
+  found.forEach((f) => db.reactions.push({ user_id: uid, feed_item_id: f.item.id, action: "shown", context_id: d.id }));
+  return found.map((f) => ({ item: feedOut(f.item), similarity: f.similarity }));
+});
+on("POST", "/feed/:id/reaction", (m, b, db, uid) => {
+  if (!db.feed.some((f) => f.id === +m[1])) throw notFound("사례");
+  db.reactions.push({ user_id: uid, feed_item_id: +m[1], action: b.action, context_id: b.context_id ?? null });
+});
+
+// ---------------- 진입점 ----------------
+export function demoLogin(nickname: string) {
+  const db = load();
+  let u = db.users.find((x) => x.nickname === nickname);
+  if (!u) db.users.push((u = { id: id(db), nickname }));
+  save();
+  return { token: `demo.${u.id}`, user_id: u.id, nickname: u.nickname };
+}
+
+export function demoReset() {
+  mem = fresh();
+  try {
+    localStorage.removeItem(KEY);
+  } catch {
+    /* 무시 */
+  }
+}
+
+export async function demoReq<T>(method: string, path: string, body: unknown, token: string | null): Promise<T> {
+  await new Promise((r) => setTimeout(r, 180)); // 신선이 생각하는 시간
+  const db = load();
+  if (path === "/auth/login") {
+    const b = body as Json;
+    if (!b.consent_ai_transfer) throw new DemoError(400, "동의가 필요해요");
+    return demoLogin(b.nickname.trim()) as T;
+  }
+  const uid = token?.startsWith("demo.") ? Number(token.slice(5)) : NaN;
+  if (!db.users.some((u) => u.id === uid)) throw new DemoError(401, "로그인이 필요해요");
+  for (const [m, re, h] of routes) {
+    if (m !== method) continue;
+    const match = path.match(re);
+    if (match) {
+      const res = h(match, body, db, uid);
+      save();
+      return (res === undefined ? undefined : JSON.parse(JSON.stringify(res))) as T;
+    }
+  }
+  throw new DemoError(404, `데모에 없는 경로: ${method} ${path}`);
+}
+
+export { DemoError };

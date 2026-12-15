@@ -352,6 +352,13 @@ main {
   color: var(--muted);
   margin-bottom: var(--s-4);
 }
+.demo-note {
+  background: var(--surface);
+  border-radius: var(--r-md);
+  padding: var(--s-3) var(--s-4);
+  font-size: var(--t-small);
+  color: var(--ink);
+}
 .check {
   display: flex;
   gap: var(--s-3);
