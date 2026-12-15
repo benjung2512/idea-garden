@@ -1061,3 +1061,178 @@ main {
   background: var(--soft);
   color: var(--action);
 }
+
+/* ---------------- 막혔을 때 도구 ---------------- */
+.stuck {
+  margin: var(--s-2) 0;
+}
+.stuck-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin: var(--s-2) 0;
+}
+.stuck-tools .pill {
+  text-align: left;
+  line-height: 1.35;
+  padding: var(--s-2) var(--s-4);
+}
+.stuck-body {
+  background: var(--soft);
+  border-radius: var(--r-sm);
+  padding: var(--s-3);
+  margin: var(--s-2) 0;
+}
+
+/* ---------------- 현장 미션 ---------------- */
+.missions {
+  margin: var(--s-5) 0;
+}
+.mission {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin-bottom: var(--s-3);
+}
+.mission > p {
+  font-weight: 600;
+}
+.mission-new textarea {
+  margin-top: var(--s-2);
+}
+
+/* ---------------- 떠오른 아이디어 ---------------- */
+.spark-fab {
+  position: fixed;
+  right: var(--s-4);
+  bottom: calc(72px + env(safe-area-inset-bottom));
+  min-height: 44px;
+  padding: 0 var(--s-4);
+  border-radius: var(--r-btn);
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: var(--t-small);
+  font-weight: 600;
+  box-shadow: 0 4px 14px rgba(34, 38, 31, 0.12);
+  cursor: pointer;
+  z-index: 20;
+}
+.spark-sheet {
+  position: fixed;
+  left: var(--s-4);
+  right: var(--s-4);
+  bottom: calc(72px + env(safe-area-inset-bottom));
+  max-width: 560px;
+  margin: 0 auto;
+  background: var(--paper);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  padding: var(--s-4);
+  box-shadow: 0 8px 28px rgba(34, 38, 31, 0.16);
+  z-index: 21;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.origin {
+  margin-top: var(--s-1);
+}
+
+/* ---------------- 해 볼 일 ---------------- */
+.todo {
+  margin: var(--s-4) 0;
+  padding: var(--s-4);
+  border-radius: var(--r-md);
+  background: var(--warn-soft);
+}
+.todo h3 {
+  margin-top: 0;
+}
+.todo-item {
+  padding: var(--s-2) 0;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  align-items: flex-start;
+}
+.todo-item:last-child {
+  border-bottom: 0;
+}
+
+/* ---------------- 작게 테스트 ---------------- */
+.tests select {
+  width: 100%;
+  min-height: 44px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+  padding: 0 var(--s-3);
+  font: inherit;
+}
+.choice-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin-top: var(--s-2);
+}
+.choice-col .pill {
+  justify-content: flex-start;
+}
+.test {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin: var(--s-3) 0;
+}
+.test.decided {
+  opacity: 0.85;
+}
+.test-lines {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--s-1) var(--s-3);
+  margin: 0;
+  font-size: var(--t-small);
+}
+.test-lines dt {
+  color: var(--muted);
+}
+.test-lines dd {
+  margin: 0;
+}
+.partner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin: var(--s-3) 0;
+}
+.pill.on .muted {
+  color: inherit;
+  opacity: 0.75;
+}
+.concrete {
+  margin: var(--s-4) 0;
+}
+.concrete summary {
+  cursor: pointer;
+  list-style: none;
+  min-height: 44px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.concrete summary h3 {
+  margin: 0;
+}
+.concrete summary h3::after {
+  content: " ▾";
+  color: var(--muted);
+}
+.concrete[open] summary h3::after {
+  content: " ▴";
+}
+main {
+  padding-bottom: calc(var(--s-6) + 56px); /* 떠오른 아이디어 버튼에 마지막 내용이 가리지 않게 */
+}

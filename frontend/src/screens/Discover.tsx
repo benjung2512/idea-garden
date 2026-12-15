@@ -1,19 +1,31 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api";
 import QuestionBubble from "../components/QuestionBubble";
+import Missions, { type MissionSeed } from "../components/Missions";
+import { looksGuess } from "../components/StuckHelp";
 import type { Card, Idea, Lens, Question } from "../types";
 import { LENSES, LENS_KO } from "../types";
+import { DISCOVER_TOOLS } from "../stuck";
 
 /** Discover 발산: 고른 주제(기록 하나) 안에서 문제 인식을 넓게 적는다. 카드마다 신선의 질문. */
 export default function Discover({ idea, onNext }: { idea: Idea; onNext: () => void }) {
   const [cards, setCards] = useState<Card[]>([]);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
+  const [seed, setSeed] = useState<MissionSeed | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const missionsRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
+  function reloadCards() {
     api.cards(idea.id).then(setCards);
-  }, [idea.id]);
+  }
+  useEffect(reloadCards, [idea.id]);
+
+  /** 질문에서 현장 미션 만들기로: 미션 칸을 열고 그쪽으로 스크롤 */
+  function toMission(q?: Question) {
+    setSeed((s) => ({ question: q?.question_text, question_log_id: q?.id, n: (s?.n ?? 0) + 1 }));
+    setTimeout(() => missionsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  }
 
   async function save() {
     const text = draft.trim();
@@ -40,7 +52,11 @@ export default function Discover({ idea, onNext }: { idea: Idea; onNext: () => v
 
   return (
     <section>
-      <Guide idea={idea} cardTexts={cards.map((c) => c.text)} onSave={saveAsCard} />
+      <Guide idea={idea} cardTexts={cards.map((c) => c.text)} onSave={saveAsCard} onMission={toMission} />
+
+      <div ref={missionsRef}>
+        <Missions idea={idea} seed={seed} onCard={reloadCards} />
+      </div>
 
       <h3>발견한 문제 인식</h3>
       <div className="composer">
@@ -64,7 +80,7 @@ export default function Discover({ idea, onNext }: { idea: Idea; onNext: () => v
 
       <ul className="cards">
         {cards.map((c) => (
-          <CardItem key={c.id} card={c} onCard={replace} onNewCard={saveAsCard} />
+          <CardItem key={c.id} card={c} onCard={replace} onNewCard={saveAsCard} onMission={toMission} />
         ))}
       </ul>
       {cards.length >= 3 ? (
@@ -82,10 +98,12 @@ function CardItem({
   card,
   onCard,
   onNewCard,
+  onMission,
 }: {
   card: Card;
   onCard: (c: Card) => void;
   onNewCard: (text: string) => Promise<void>;
+  onMission: (q?: Question) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [questions, setQuestions] = useState<Question[]>([]);
@@ -131,7 +149,7 @@ function CardItem({
         <div className="badges">
           {card.lens && <span className="badge lens">{LENS_KO[card.lens]}</span>}
           {card.reverted_from && <span className="badge">되돌림</span>}
-          {card.is_solution_form && !card.reverted_from && <span className="badge warn">해결책형</span>}
+          {card.is_solution_form && !card.reverted_from && <span className="badge">해결책 모양</span>}
           <span className="muted small">{open ? "접기" : "이 카드 파고들기"}</span>
         </div>
       </div>
@@ -143,6 +161,7 @@ function CardItem({
               <QuestionBubble
                 question={q}
                 onChange={update}
+                stuck={DISCOVER_TOOLS(() => onMission(q))}
                 afterAnswer={(qq) =>
                   qq.question_type === "concrete" && !savedAnswers.includes(qq.id) ? (
                     <button
@@ -181,13 +200,18 @@ function CardItem({
   );
 }
 
-/** 해결책형 카드를 불편함 문장으로 바꾸기 (AI 제안은 고쳐 쓸 수 있음) */
+/** 해결책 모양 카드를 불편함 문장으로 바꾸기. 사용자가 직접 쓰고, 신선의 예시는 원할 때만 가져온다. */
 function RevertSuggestion({ suggestion, onApply }: { suggestion: string; onApply: (t: string) => Promise<void> }) {
-  const [text, setText] = useState(suggestion);
+  const [text, setText] = useState("");
   return (
     <div className="revert">
-      <p className="small">불편함으로 바꿔 적어 볼까요? 고쳐 써도 돼요.</p>
-      <textarea rows={2} value={text} onChange={(e) => setText(e.target.value)} />
+      <p className="small">이 아이디어 밑에 있는 불편함을 내 말로 적어 볼까요?</p>
+      <textarea rows={2} value={text} placeholder="그때 무엇이 불편했나요?" onChange={(e) => setText(e.target.value)} />
+      {suggestion && !text && (
+        <button className="link small" onClick={() => setText(suggestion)}>
+          막히면 신선의 예시 가져오기
+        </button>
+      )}
       <button className="primary" disabled={!text.trim()} onClick={() => onApply(text.trim())}>
         이 문장으로 바꾸기
       </button>
@@ -200,10 +224,12 @@ function Guide({
   idea,
   cardTexts,
   onSave,
+  onMission,
 }: {
   idea: Idea;
   cardTexts: string[];
   onSave: (text: string, from: { question_log_id: number }) => Promise<void>;
+  onMission: (q?: Question) => void;
 }) {
   const [qs, setQs] = useState<Question[]>([]);
   const [loading, setLoading] = useState(false);
@@ -265,15 +291,23 @@ function Guide({
             <QuestionBubble
               question={q}
               onChange={(nq) => setQs((xs) => xs.map((x) => (x.id === nq.id ? nq : x)))}
-              afterAnswer={(qq) =>
-                qq.answer_text && !cardTexts.includes(qq.answer_text) ? (
-                  <button className="link small" onClick={() => onSave(qq.answer_text!, { question_log_id: qq.id })}>
-                    + 이 답을 문제 인식 카드로 심기
-                  </button>
-                ) : (
-                  <span className="muted small">카드로 심었어요</span>
-                )
-              }
+              stuck={DISCOVER_TOOLS(() => onMission(q))}
+              afterAnswer={(qq) => (
+                <div className="row">
+                  {qq.answer_text && !cardTexts.includes(qq.answer_text) ? (
+                    <button className="link small" onClick={() => onSave(qq.answer_text!, { question_log_id: qq.id })}>
+                      + 이 답을 문제 인식 카드로 심기
+                    </button>
+                  ) : (
+                    <span className="muted small">카드로 심었어요</span>
+                  )}
+                  {(lensOf(qq) === "verify" || looksGuess(qq.answer_text ?? "")) && (
+                    <button className="link small" onClick={() => onMission(qq)}>
+                      + 직접 확인할 현장 미션으로
+                    </button>
+                  )}
+                </div>
+              )}
             />
           </div>
         ))}

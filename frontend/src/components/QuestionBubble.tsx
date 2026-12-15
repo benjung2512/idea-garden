@@ -1,21 +1,31 @@
 import { useState } from "react";
 import { api } from "../api";
 import type { Question } from "../types";
+import StuckHelp, { looksStuck, type StuckTool } from "./StuckHelp";
 
 interface Props {
   question: Question;
   onChange: (q: Question) => void;
   /** 답한 뒤 아래에 보여 줄 추가 동작 (예: 답을 새 카드로) */
   afterAnswer?: (q: Question) => React.ReactNode;
+  /** 답하기 전 막혔을 때 고를 도구 */
+  stuck?: StuckTool[];
 }
 
 /** 정원의 신선이 던진 질문 하나. 답하기 + 좋아요/별로/건너뛰기 (question_logs에 기록) */
-export default function QuestionBubble({ question: q, onChange, afterAnswer }: Props) {
+export default function QuestionBubble({ question: q, onChange, afterAnswer, stuck }: Props) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [stuckOpen, setStuckOpen] = useState(false);
 
   async function submit() {
     if (!text.trim()) return;
+    // "모르겠어요·막혀요"는 답으로 저장하지 않고 도구를 먼저 보여 준다
+    if (stuck?.length && looksStuck(text)) {
+      setStuckOpen(true);
+      setText("");
+      return;
+    }
     setBusy(true);
     try {
       onChange(await api.answer(q.id, text.trim()));
@@ -57,6 +67,7 @@ export default function QuestionBubble({ question: q, onChange, afterAnswer }: P
           </button>
         </div>
       )}
+      {!q.answer_text && !skipped && stuck && <StuckHelp tools={stuck} open={stuckOpen} />}
       <div className="rate">
         <button className={q.feedback === "like" ? "on" : ""} onClick={() => rate("like")} title="좋은 질문">
           👍

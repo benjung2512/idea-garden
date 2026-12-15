@@ -3,6 +3,8 @@ import { api, ApiError } from "../api";
 import AskList from "../components/AskList";
 import FiveWhysPanel from "../components/FiveWhysPanel";
 import Scale from "../components/Scale";
+import StuckHelp from "../components/StuckHelp";
+import { DEFINE_TOOLS } from "../stuck";
 import type { Card, Cluster, Definition, DefinitionDraft, EvalRow, Question } from "../types";
 
 type Section = "whys" | "paradox" | "eval" | "define";
@@ -43,7 +45,7 @@ export default function ClusterDetail({
       {section === "whys" && <FiveWhysPanel cluster={cluster} cards={cards} />}
       {section === "paradox" && <Paradox cluster={cluster} />}
       {section === "eval" && <Evaluation cluster={cluster} />}
-      {section === "define" && <DefineForm cluster={cluster} onGoGrow={onGoGrow} />}
+      {section === "define" && <DefineForm cluster={cluster} onGoGrow={onGoGrow} onSection={setSection} />}
     </section>
   );
 }
@@ -124,7 +126,15 @@ function Evaluation({ cluster }: { cluster: Cluster }) {
 
 const EMPTY: DefinitionDraft = { who: "", need: "", insight: "", hmw_text: "", draft_log_id: null };
 
-function DefineForm({ cluster, onGoGrow }: { cluster: Cluster; onGoGrow: () => void }) {
+function DefineForm({
+  cluster,
+  onGoGrow,
+  onSection,
+}: {
+  cluster: Cluster;
+  onGoGrow: () => void;
+  onSection: (s: Section) => void;
+}) {
   const [form, setForm] = useState<DefinitionDraft>(EMPTY);
   const [versions, setVersions] = useState<Definition[]>([]);
   const [loading, setLoading] = useState(false);
@@ -178,7 +188,7 @@ function DefineForm({ cluster, onGoGrow }: { cluster: Cluster; onGoGrow: () => v
 
   return (
     <div className="define">
-      <p className="muted small">지금까지의 답을 한 문장으로 모아요. 직접 써도 되고, 신선의 초안을 고쳐 써도 돼요.</p>
+      <p className="muted small">지금까지의 답을 내 말로 한 문장에 모아요. 막히면 아래 도구를 골라 써 보세요.</p>
       <div className="def-preview">
         <b>{form.who || "[누구]"}</b>는 <b>{form.need || "[무엇]"}</b>이 필요하다. 왜냐하면{" "}
         <b>{form.insight || "[인사이트]"}</b>
@@ -188,10 +198,9 @@ function DefineForm({ cluster, onGoGrow }: { cluster: Cluster; onGoGrow: () => v
       {field("insight", "왜냐하면 (인사이트)", "5Whys의 가장 깊은 답")}
       {field("hmw_text", "HMW: 어떻게 하면 ~할 수 있을까?", "어떻게 하면 …할 수 있을까?")}
       {error && <p className="error">{error}</p>}
+      <StuckHelp tools={DEFINE_TOOLS({ whys: () => onSection("whys"), eval: () => onSection("eval"), draft })} />
+      {loading && <p className="muted small">초안 만드는 중…</p>}
       <div className="row">
-        <button className="ghost" disabled={loading} onClick={draft}>
-          {loading ? "초안 만드는 중…" : "신선의 초안 받기"}
-        </button>
         <button className="primary" disabled={!ready} onClick={save}>
           저장 (v{(versions[0]?.version ?? 0) + 1})
         </button>

@@ -107,12 +107,14 @@ def edit_solution(
 
 @router.delete("/solutions/{solution_id}", status_code=204)
 def delete_solution(solution_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    from app.models import SolutionScore
+    from app.models import SolutionScore, SolutionTest
 
     s = own_solution(db, user, solution_id)
     score = db.get(SolutionScore, s.id)
     if score:
         db.delete(score)
+    for t in db.scalars(select(SolutionTest).where(SolutionTest.solution_id == s.id)).all():
+        db.delete(t)
     db.delete(s)
     db.commit()
 

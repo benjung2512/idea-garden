@@ -80,6 +80,9 @@ class Idea(Base):
     raw_text: Mapped[str] = mapped_column(Text)
     input_type: Mapped[str] = mapped_column(String(10), default="text")  # text | voice
     growing_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # 다른 주제를 키우다 "방금 떠오른 아이디어"로 적은 기록이면 그 주제와 단계
+    origin_idea_id: Mapped[int | None] = mapped_column(ForeignKey("ideas.id"), nullable=True)
+    origin_stage: Mapped[str | None] = mapped_column(String(20), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -102,6 +105,27 @@ class ProblemCard(Base):
     embedding: Mapped[list[float] | None] = mapped_column(Embedding, nullable=True)
     stage: Mapped[str] = mapped_column(String(20), default="discover")
     source: Mapped[str] = mapped_column(String(10), default="user")  # user | ai
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Mission(Base):
+    """Discover 현장 미션: 동료에게 묻기·검색하기·직접 관찰하기처럼 앱 밖에서 해야 하는 활동.
+
+    문장은 고정 틀을 사용자가 고쳐 쓴다(AI 없음). 하고 나서 적은 결과는 Discover 카드(lens=verify)가 된다.
+    """
+
+    __tablename__ = "missions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    idea_id: Mapped[int] = mapped_column(ForeignKey("ideas.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(10))  # ask | search | observe
+    text: Mapped[str] = mapped_column(Text)
+    question_log_id: Mapped[int | None] = mapped_column(Integer)  # 어떤 질문에서 나왔는지
+    status: Mapped[str] = mapped_column(String(10), default="todo")  # todo | done | dropped
+    result: Mapped[str | None] = mapped_column(Text)
+    card_id: Mapped[int | None] = mapped_column(ForeignKey("problem_cards.id", ondelete="SET NULL"), nullable=True)
+    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -251,6 +275,29 @@ class SolutionScore(Base):
     # [{"text": "...", "checked": false, "source": "ai"|"user"}]
     assumptions: Mapped[list | None] = mapped_column(JSON)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class SolutionTest(Base):
+    """Deliver의 가장 작은 테스트: 가설·할 일(시제품)·성공 기준·실패하면 돌아갈 단계 → 며칠 뒤 결과·배운 것·판단.
+
+    AI는 쓰지 않는다. 모든 칸은 사용자가 쓴다.
+    """
+
+    __tablename__ = "solution_tests"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    solution_id: Mapped[int] = mapped_column(ForeignKey("solutions.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    hypothesis: Mapped[str] = mapped_column(Text)
+    action: Mapped[str] = mapped_column(Text)
+    success_criterion: Mapped[str] = mapped_column(Text)
+    on_fail: Mapped[str] = mapped_column(String(10))  # discover | define | develop
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)  # 결과를 물어볼 날
+    result: Mapped[str | None] = mapped_column(Text)
+    learned: Mapped[str | None] = mapped_column(Text)
+    decision: Mapped[str | None] = mapped_column(String(10))  # keep | modify | drop
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class OneLineCard(Base):

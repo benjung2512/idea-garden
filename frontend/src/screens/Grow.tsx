@@ -4,14 +4,23 @@ import QuestionBubble from "../components/QuestionBubble";
 import Scale from "../components/Scale";
 import OneLine from "../components/OneLine";
 import FeedCard from "../components/FeedCard";
-import type { Definition, FeedItem, OneLineCard, Question, Score, Solution } from "../types";
+import StuckHelp from "../components/StuckHelp";
+import type { Definition, FailStage, FeedItem, OneLineCard, Question, Score, Solution, SolutionTest } from "../types";
 import { SCAMPER_KO } from "../types";
+import { DELIVER_TOOLS, DEVELOP_TOOLS } from "../stuck";
 
-type Step = "develop" | "deliver" | "card";
+type Step = "develop" | "deliver" | "test" | "card";
+
+export interface GrowNav {
+  /** 테스트가 실패했을 때 발견·정의 단계로 돌아가기 */
+  onGoStage: (s: "discover" | "define") => void;
+  /** 지금 발전(develop)인지 전달(deliver)인지 위로 알려 준다 (떠오른 아이디어 출처) */
+  onStep: (s: "develop" | "deliver") => void;
+}
 
 /** 키우기: 문제 정의 → Develop(해결책·SCAMPER) → Deliver(NUF·가정·한 문장 카드) */
 /** 발전·전달 단계: 이 주제에서 정의한 문제마다 해결책 → 고르기 → 한 문장 카드 */
-export default function Grow({ ideaId }: { ideaId: number }) {
+export default function Grow({ ideaId, nav }: { ideaId: number; nav: GrowNav }) {
   const [defs, setDefs] = useState<Definition[]>([]);
   const [open, setOpen] = useState<Definition | null>(null);
 
@@ -24,6 +33,7 @@ export default function Grow({ ideaId }: { ideaId: number }) {
     return (
       <DefinitionWork
         def={open}
+        nav={nav}
         onBack={() => {
           setOpen(null);
           reload();
@@ -73,9 +83,13 @@ export function GardenExtras() {
   );
 }
 
-function DefinitionWork({ def, onBack }: { def: Definition; onBack: () => void }) {
-  const [step, setStep] = useState<Step>("develop");
+function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; onBack: () => void }) {
+  const [step, setStepRaw] = useState<Step>("develop");
   const [solutions, setSolutions] = useState<Solution[]>([]);
+  const setStep = (s: Step) => {
+    setStepRaw(s);
+    nav.onStep(s === "develop" ? "develop" : "deliver");
+  };
 
   useEffect(() => {
     api.solutions(def.id).then(setSolutions);
@@ -94,17 +108,28 @@ function DefinitionWork({ def, onBack }: { def: Definition; onBack: () => void }
       </div>
       <div className="seg">
         <button className={step === "develop" ? "on" : ""} onClick={() => setStep("develop")}>
-          1. 해결책 쓰기
+          1. 해결책
         </button>
         <button className={step === "deliver" ? "on" : ""} onClick={() => setStep("deliver")}>
           2. 고르기
         </button>
+        <button className={step === "test" ? "on" : ""} onClick={() => setStep("test")}>
+          3. 테스트
+        </button>
         <button className={step === "card" ? "on" : ""} onClick={() => setStep("card")}>
-          3. 한 문장 카드
+          4. 카드
         </button>
       </div>
       {step === "develop" && <Develop def={def} solutions={solutions} setSolutions={setSolutions} />}
       {step === "deliver" && <Deliver solutions={solutions} />}
+      {step === "test" && (
+        <TestStep
+          def={def}
+          solutions={solutions}
+          onNewSolution={(sol) => setSolutions((ss) => [...ss, sol])}
+          onGoBack={(st) => (st === "develop" ? setStep("develop") : nav.onGoStage(st))}
+        />
+      )}
       {step === "card" && <CardStep def={def} solutions={solutions} />}
     </section>
   );
@@ -131,8 +156,8 @@ function Develop({
     api.scamperList(def.id).then(setCards);
   }, [def.id]);
 
-  async function add(text: string, qid?: number) {
-    const s = await api.addSolution(def.id, text, qid);
+  async function add(text: string, qid?: number, type?: string) {
+    const s = await api.addSolution(def.id, text, qid, type);
     setSolutions((ss) => [...ss, s]);
     if (qid) setCards((cs) => cs.map((c) => (c.id === qid ? { ...c, answer_text: text } : c)));
   }
@@ -141,7 +166,7 @@ function Develop({
     setLoading(true);
     setError("");
     try {
-      const n = await api.scamperCards(def.id, 4);
+      const n = await api.scamperCards(def.id, 1); // 한 장씩 뽑아야 생각이 이어진다
       setCards((cs) => [...cs, ...n]);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "카드를 받지 못했어요");
@@ -161,7 +186,7 @@ function Develop({
 
   return (
     <div>
-      <p className="muted small">먼저 떠오르는 해결책을 직접 적어 보세요. 막히면 SCAMPER 카드를 받아요.</p>
+      <p className="muted small">먼저 떠오르는 해결책을 직접 적어 보세요. 엉뚱해도, 앱이 아니어도 괜찮아요.</p>
       <div className="composer">
         <textarea
           rows={2}
@@ -215,6 +240,10 @@ function Develop({
         </button>
       )}
 
+      <StuckHelp tools={DEVELOP_TOOLS(scamper)} />
+
+      <ConcreteCards onUse={(t, type) => add(t, undefined, type)} />
+
       <Similar def={def} />
 
       <h3>SCAMPER 카드</h3>
@@ -225,7 +254,7 @@ function Develop({
       </div>
       {error && <p className="error">{error}</p>}
       <button className="ghost" disabled={loading} onClick={scamper}>
-        {loading ? "카드를 고르는 중…" : open.length ? "카드 더 받기" : "SCAMPER 카드 받기"}
+        {loading ? "카드를 고르는 중…" : "SCAMPER 카드 한 장 뽑기"}
       </button>
     </div>
   );
@@ -254,6 +283,63 @@ function ScamperCard({ q, onUse, onChange }: { q: Question; onUse: (t: string) =
           {q.feedback === "like" ? "좋은 카드 ✓" : "좋은 카드"}
         </button>
       </div>
+    </div>
+  );
+}
+
+/** 구체화 카드 세 장 (고정 질문, AI 없음): 막연한 말을 실제 이름으로, 어려운 가정을 없애 줄 파트너, 전달 경로 */
+const CONCRETE: { type: string; title: string; q: string }[] = [
+  {
+    type: "concrete_name",
+    title: "실제 이름으로",
+    q: "해결책 속 막연한 말(장소, 가게, 사람, 물건)을 실제 이름으로 바꾸면 어떻게 되나요? 예: 근처 가게 → 학교 앞 편의점",
+  },
+  {
+    type: "concrete_partner",
+    title: "손잡을 곳",
+    q: "이 해결책에서 가장 어려운 부분을 이미 해결하고 있는 회사나 사람은 누구인가요? 그곳과 손잡으면 어떻게 달라지나요?",
+  },
+  {
+    type: "concrete_channel",
+    title: "전달 경로",
+    q: "이 해결책은 사용자 손에 어떻게 전달되나요? 어디서 처음 만나고, 무엇을 받게 되나요?",
+  },
+];
+
+function ConcreteCards({ onUse }: { onUse: (text: string, type: string) => Promise<void> }) {
+  return (
+    <details className="concrete">
+      <summary>
+        <h3>구체화 카드 3장</h3>
+        <span className="muted small">실제 이름으로 · 손잡을 곳 · 전달 경로</span>
+      </summary>
+      <p className="muted small">떠올린 해결책 하나를 골라 이 질문들로 다듬어 보세요. 다듬은 해결책은 새 해결책으로 심어요.</p>
+      <div className="scamper-grid">
+        {CONCRETE.map((c) => (
+          <ConcreteCard key={c.type} c={c} onUse={onUse} />
+        ))}
+      </div>
+    </details>
+  );
+}
+
+function ConcreteCard({ c, onUse }: { c: (typeof CONCRETE)[number]; onUse: (text: string, type: string) => Promise<void> }) {
+  const [text, setText] = useState("");
+  return (
+    <div className="scamper">
+      <span className="scamper-type">{c.title}</span>
+      <p>{c.q}</p>
+      <textarea rows={2} placeholder="다듬은 해결책" value={text} onChange={(e) => setText(e.target.value)} />
+      <button
+        className="primary"
+        disabled={!text.trim()}
+        onClick={async () => {
+          await onUse(text.trim(), c.type);
+          setText("");
+        }}
+      >
+        해결책으로 심기
+      </button>
     </div>
   );
 }
@@ -368,6 +454,271 @@ function NufRow({ solution, score, onScore }: { solution: Solution; score?: Scor
   );
 }
 
+// ---------------- Deliver: 가장 작은 테스트 ----------------
+
+const FAIL_OPTIONS: { key: FailStage; label: string; hint: string }[] = [
+  { key: "develop", label: "발전으로", hint: "다른 해결책을 테스트해요" },
+  { key: "define", label: "정의로", hint: "문제 정의나 HMW를 다시 봐요" },
+  { key: "discover", label: "발견으로", hint: "사람과 상황을 더 알아봐요" },
+];
+const FAIL_KO = Object.fromEntries(FAIL_OPTIONS.map((o) => [o.key, o.label])) as Record<FailStage, string>;
+const DAYS = [
+  { n: 0, label: "오늘" },
+  { n: 3, label: "3일 뒤" },
+  { n: 7, label: "1주 뒤" },
+  { n: 14, label: "2주 뒤" },
+];
+const DECISION_KO = { keep: "유지", modify: "수정", drop: "버리기" } as const;
+
+/**
+ * Deliver는 완성이 아니라 작게 시험해 보는 단계.
+ * 가설 · 할 일(시제품) · 성공 기준 · 실패하면 갈 곳 → 며칠 뒤 결과 · 배운 것 · 유지/수정/버리기. 모두 사용자가 쓴다.
+ */
+function TestStep({
+  def,
+  solutions,
+  onNewSolution,
+  onGoBack,
+}: {
+  def: Definition;
+  solutions: Solution[];
+  onNewSolution: (s: Solution) => void;
+  onGoBack: (s: FailStage) => void;
+}) {
+  const [scores, setScores] = useState<Record<number, Score>>({});
+  const [sid, setSid] = useState<number | null>(null);
+  const [tests, setTests] = useState<SolutionTest[]>([]);
+  const [hypothesis, setHypothesis] = useState("");
+  const [action, setAction] = useState("");
+  const [criterion, setCriterion] = useState("");
+  const [onFail, setOnFail] = useState<FailStage | null>(null);
+  const [days, setDays] = useState(7);
+  const [justSaved, setJustSaved] = useState<SolutionTest | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+
+  useEffect(() => {
+    api.scores(def.id).then((ss) => {
+      setScores(Object.fromEntries(ss.map((x) => [x.solution_id, x])));
+      const best = ss.filter((x) => x.total !== null).sort((a, b) => b.total! - a.total!)[0];
+      setSid((cur) => cur ?? best?.solution_id ?? solutions[0]?.id ?? null);
+    });
+  }, [def.id, solutions]);
+
+  useEffect(() => {
+    setJustSaved(null);
+    if (sid) api.tests(sid).then(setTests);
+  }, [sid]);
+
+  if (solutions.length === 0) return <p className="empty">먼저 해결책을 적어 주세요.</p>;
+
+  const assumptions = sid ? scores[sid]?.assumptions ?? [] : [];
+  const ready = sid && hypothesis.trim() && action.trim() && criterion.trim() && onFail;
+
+  async function save() {
+    if (!ready) return;
+    const t = await api.addTest(sid!, {
+      hypothesis: hypothesis.trim(),
+      action: action.trim(),
+      success_criterion: criterion.trim(),
+      on_fail: onFail!,
+      check_after_days: days,
+    });
+    setTests((ts) => [...ts, t]);
+    setJustSaved(t);
+    setFormOpen(false);
+    setHypothesis("");
+    setAction("");
+    setCriterion("");
+    setOnFail(null);
+  }
+
+  return (
+    <div className="tests">
+      <p className="muted small">
+        전달 단계는 완성해서 내놓는 게 아니라 작게 시험해 보는 단계예요. 이번 주에, 돈을 거의 안 쓰고 해 볼 수 있는 테스트 하나를 정해요.
+      </p>
+
+      <label className="field">
+        <span>테스트할 해결책</span>
+        <select value={sid ?? ""} onChange={(e) => setSid(Number(e.target.value))}>
+          {solutions.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.text}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      {tests.map((t) => (
+        <TestCard key={t.id} t={t} onChange={(nt) => setTests((ts) => ts.map((x) => (x.id === nt.id ? nt : x)))} onGoBack={onGoBack} />
+      ))}
+
+      {justSaved && <PartnerPrompt def={def} hypothesis={justSaved.hypothesis} onNewSolution={onNewSolution} />}
+
+      {tests.length > 0 && !formOpen ? (
+        <button className="ghost" onClick={() => setFormOpen(true)}>
+          + 이 해결책으로 테스트 하나 더
+        </button>
+      ) : (
+        <>
+          <h3>{tests.length ? "새 테스트" : "가장 작은 테스트"}</h3>
+          <label className="field">
+            <span>1. 확인할 가설: 이 해결책이 통하려면 무엇이 사실이어야 하나요?</span>
+            <textarea rows={2} value={hypothesis} onChange={(e) => setHypothesis(e.target.value)} />
+          </label>
+          {assumptions.length > 0 && (
+            <div className="pick">
+              <span className="small muted">가정 체크리스트에서 고르기:</span>
+              {assumptions.map((a, i) => (
+                <button key={i} className={`pill${hypothesis === a.text ? " on" : ""}`} onClick={() => setHypothesis(a.text)}>
+                  {a.text}
+                </button>
+              ))}
+            </div>
+          )}
+          <label className="field">
+            <span>2. 할 일: 누구에게, 어디서, 무엇을 들고 해 보나요? (앱 없이 사람이 흉내 내도 돼요)</span>
+            <textarea rows={2} value={action} onChange={(e) => setAction(e.target.value)} />
+          </label>
+          <label className="field">
+            <span>3. 성공 기준: 해 보기 전에 숫자로 (무엇 중 몇 개인지까지)</span>
+            <textarea rows={2} value={criterion} onChange={(e) => setCriterion(e.target.value)} />
+          </label>
+          <div className="field">
+            <span>4. 기준에 못 미치면 어디로 돌아갈까요?</span>
+            <div className="choice-col">
+              {FAIL_OPTIONS.map((o) => (
+                <button key={o.key} className={`pill${onFail === o.key ? " on" : ""}`} onClick={() => setOnFail(o.key)}>
+                  {o.label} <span className="muted small">· {o.hint}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="field">
+            <span>결과는 언제 물어볼까요?</span>
+            <div className="pick">
+              {DAYS.map((d) => (
+                <button key={d.n} className={`pill${days === d.n ? " on" : ""}`} onClick={() => setDays(d.n)}>
+                  {d.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <StuckHelp tools={DELIVER_TOOLS} />
+          <button className="primary wide" disabled={!ready} onClick={save}>
+            테스트 계획 저장
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** 테스트를 정한 뒤: 가장 어려운 가정을 없애 줄 곳을 떠올리면 발전 단계의 새 해결책이 된다. */
+function PartnerPrompt({
+  def,
+  hypothesis,
+  onNewSolution,
+}: {
+  def: Definition;
+  hypothesis: string;
+  onNewSolution: (s: Solution) => void;
+}) {
+  const [text, setText] = useState("");
+  const [added, setAdded] = useState(false);
+  if (added) return <p className="small muted">🌿 새 해결책으로 심었어요. 발전 단계에서 볼 수 있어요.</p>;
+  return (
+    <div className="partner card">
+      <p className="small">
+        가설 "{hypothesis}"을(를) 확인하기 어렵다면, <b>누구와 손잡으면 쉬워질까요?</b>
+      </p>
+      <textarea rows={2} placeholder="떠오른 해결책 (안 떠오르면 그냥 넘어가도 돼요)" value={text} onChange={(e) => setText(e.target.value)} />
+      <button
+        className="ghost"
+        disabled={!text.trim()}
+        onClick={async () => {
+          onNewSolution(await api.addSolution(def.id, text.trim(), undefined, "concrete_partner"));
+          setAdded(true);
+        }}
+      >
+        새 해결책으로 심기
+      </button>
+    </div>
+  );
+}
+
+function TestCard({
+  t,
+  onChange,
+  onGoBack,
+}: {
+  t: SolutionTest;
+  onChange: (t: SolutionTest) => void;
+  onGoBack: (s: FailStage) => void;
+}) {
+  const [result, setResult] = useState(t.result ?? "");
+  const [learned, setLearned] = useState(t.learned ?? "");
+  const [error, setError] = useState("");
+  const due = new Date(t.due_at);
+  const isDue = due.getTime() <= Date.now();
+
+  async function decide(decision: "keep" | "modify" | "drop") {
+    setError("");
+    try {
+      onChange(await api.editTest(t.id, { result: result.trim(), learned: learned.trim(), decision }));
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "저장하지 못했어요");
+    }
+  }
+
+  return (
+    <div className={`test card${t.decision ? " decided" : ""}`}>
+      <dl className="test-lines">
+        <dt>가설</dt>
+        <dd>{t.hypothesis}</dd>
+        <dt>할 일</dt>
+        <dd>{t.action}</dd>
+        <dt>성공 기준</dt>
+        <dd>{t.success_criterion}</dd>
+        <dt>못 미치면</dt>
+        <dd>{FAIL_KO[t.on_fail as FailStage]}</dd>
+      </dl>
+      {t.decision ? (
+        <>
+          <p className="small">
+            결과: {t.result}
+            {t.learned && <> · 배운 것: {t.learned}</>}
+          </p>
+          <p>
+            <span className="badge">{DECISION_KO[t.decision]}</span>
+          </p>
+          {t.decision !== "keep" && (
+            <button className="ghost" onClick={() => onGoBack(t.on_fail as FailStage)}>
+              {FAIL_KO[t.on_fail as FailStage]} 돌아가기
+            </button>
+          )}
+        </>
+      ) : (
+        <>
+          <p className="small muted">
+            {isDue ? "테스트 해 보셨어요? 결과를 적어 주세요." : `${due.toLocaleDateString("ko-KR")}에 결과를 물어볼게요. 미리 적어도 돼요.`}
+          </p>
+          <textarea rows={2} placeholder="결과 (숫자 그대로)" value={result} onChange={(e) => setResult(e.target.value)} />
+          <textarea rows={2} placeholder="배운 것" value={learned} onChange={(e) => setLearned(e.target.value)} />
+          {error && <p className="error">{error}</p>}
+          <div className="row">
+            {(Object.keys(DECISION_KO) as (keyof typeof DECISION_KO)[]).map((k) => (
+              <button key={k} className={k === "keep" ? "primary" : "ghost"} disabled={!result.trim()} onClick={() => decide(k)}>
+                {DECISION_KO[k]}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 // ---------------- 한 문장 카드 ----------------
 
 const THEMES = ["forest", "clay", "harbour", "ink"];
@@ -427,7 +778,9 @@ function CardStep({ def, solutions }: { def: Definition; solutions: Solution[] }
 
   return (
     <div>
-      <p className="muted small">카드에 담을 해결책을 고르고, 처음 보는 사람도 바로 이해할 한 문장으로 다듬어요.</p>
+      <p className="muted small">
+        카드에 담을 해결책을 고르고, 처음 보는 사람도 바로 이해할 한 문장으로 다듬어요. 테스트 결과를 보고 유지·수정을 정한 뒤에 다듬으면 더 좋아요.
+      </p>
       <div className="pick col">
         {solutions.map((s) => (
           <label key={s.id} className="check">
@@ -441,11 +794,10 @@ function CardStep({ def, solutions }: { def: Definition; solutions: Solution[] }
         ))}
       </div>
       <textarea rows={2} placeholder="한 문장" value={sentence} onChange={(e) => setSentence(e.target.value)} />
-      <div className="row">
-        <button className="ghost" disabled={!picked.length || loading} onClick={draft}>
-          {loading ? "다듬는 중…" : "신선의 초안 받기"}
-        </button>
-      </div>
+      {picked.length > 0 && (
+        <StuckHelp tools={[{ key: "draft", label: "문장이 안 써져요 → 신선의 초안 보기", onPick: draft }]} />
+      )}
+      {loading && <p className="muted small">다듬는 중…</p>}
       <div className="row style-pick">
         {THEMES.map((t) => (
           <button key={t} className={`swatch t-${t} ${theme === t ? "on" : ""}`} onClick={() => setTheme(t)} aria-label={t} />
