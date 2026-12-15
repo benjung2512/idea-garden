@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { DueTest, Idea, Mission, Stage } from "../types";
 import { STAGE_KO } from "../types";
+import { Focus } from "../components/Focus";
 
 /** 메인: 앱을 열면 바로 빈 입력창. 불편함·아이디어를 자유롭게 쌓아 두고, 키우고 싶은 하나를 고른다. */
 export default function Notes({ onGrow }: { onGrow: (idea: Idea) => void }) {
@@ -13,6 +14,7 @@ export default function Notes({ onGrow }: { onGrow: (idea: Idea) => void }) {
 
   const [due, setDue] = useState<DueTest[]>([]);
   const [missions, setMissions] = useState<{ mission: Mission; idea_text: string }[]>([]);
+  const [todoAt, setTodoAt] = useState<number | null>(null); // 해 볼 일을 한 장씩 볼 때 위치
 
   useEffect(() => {
     api.ideas().then(setIdeas);
@@ -49,6 +51,56 @@ export default function Notes({ onGrow }: { onGrow: (idea: Idea) => void }) {
     }
   }
 
+  // 해 볼 일: 한 장씩
+  const todos = [
+    ...due.map((d) => ({
+      key: `t${d.test.id}`,
+      kicker: `테스트 결과 · ${d.idea_text ?? ""}`,
+      title: d.test.action,
+      sub: `해결책: ${d.solution_text}`,
+      button: "결과 적으러 가기",
+      ideaId: d.idea_id,
+    })),
+    ...missions.map(({ mission: m, idea_text }) => ({
+      key: `m${m.id}`,
+      kicker: `현장 미션 · ${idea_text}`,
+      title: m.text,
+      sub: undefined as string | undefined,
+      button: "했어요, 결과 적기",
+      ideaId: m.idea_id as number | null,
+    })),
+  ];
+  if (todoAt !== null && todos[todoAt]) {
+    const t = todos[todoAt];
+    return (
+      <section>
+        <Focus
+          kicker={`${todoAt + 1}/${todos.length} · ${t.kicker}`}
+          title={t.title}
+          sub={t.sub}
+          links={
+            <>
+              {todoAt < todos.length - 1 && (
+                <button className="link small" onClick={() => setTodoAt(todoAt + 1)}>
+                  다음 일
+                </button>
+              )}
+              <button className="link small" onClick={() => setTodoAt(null)}>
+                기록하기로
+              </button>
+            </>
+          }
+        >
+          {t.ideaId && (
+            <button className="primary wide" onClick={() => openIdea(t.ideaId!)}>
+              {t.button}
+            </button>
+          )}
+        </Focus>
+      </section>
+    );
+  }
+
   return (
     <section>
       <div className="composer">
@@ -71,36 +123,10 @@ export default function Notes({ onGrow }: { onGrow: (idea: Idea) => void }) {
       </div>
       <p className="muted small">Enter로 바로 심어요. 여러 개 쌓아 두고, 키우고 싶은 걸 골라 더블 다이아몬드로 발전시켜요.</p>
 
-      {(due.length > 0 || missions.length > 0) && (
-        <div className="todo">
-          <h3>해 볼 일</h3>
-          {due.map((d) => (
-            <div key={`t${d.test.id}`} className="todo-item">
-              <p className="small">
-                🧪 <b>테스트 해 보셨어요?</b> {d.test.action}
-              </p>
-              <p className="small muted">
-                {d.idea_text} · {d.solution_text}
-              </p>
-              {d.idea_id && (
-                <button className="ghost" onClick={() => openIdea(d.idea_id!)}>
-                  결과 적으러 가기
-                </button>
-              )}
-            </div>
-          ))}
-          {missions.map(({ mission: m, idea_text }) => (
-            <div key={`m${m.id}`} className="todo-item">
-              <p className="small">
-                {{ ask: "🗣️", search: "🔎", observe: "👀" }[m.kind]} {m.text}
-              </p>
-              <p className="small muted">{idea_text}</p>
-              <button className="ghost" onClick={() => openIdea(m.idea_id)}>
-                했어요, 결과 적기
-              </button>
-            </div>
-          ))}
-        </div>
+      {due.length + missions.length > 0 && (
+        <button className="todo-line" onClick={() => setTodoAt(0)}>
+          🧪 해 볼 일 {due.length + missions.length}개 <span aria-hidden>→</span>
+        </button>
       )}
 
       {ideas.length === 0 && <p className="empty">아직 심은 씨앗이 없어요.</p>}

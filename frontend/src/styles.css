@@ -1236,3 +1236,116 @@ main {
 main {
   padding-bottom: calc(var(--s-6) + 56px); /* 떠오른 아이디어 버튼에 마지막 내용이 가리지 않게 */
 }
+
+/* ---------------- 한 화면에 생각 하나 ---------------- */
+.focus {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  padding: var(--s-5) 0 var(--s-4);
+  min-height: 52vh;
+}
+.focus-note {
+  font-size: var(--t-small);
+  color: var(--action);
+  background: var(--soft);
+  border-radius: var(--r-btn);
+  padding: var(--s-1) var(--s-3);
+  align-self: flex-start;
+  margin: 0;
+}
+.focus-kicker {
+  font-size: var(--t-label);
+  font-weight: 600;
+  color: var(--muted);
+  margin: 0;
+}
+.focus-title {
+  font-size: var(--t-h2);
+  line-height: 1.4;
+  margin: 0;
+  word-break: keep-all;
+}
+.focus-sub {
+  color: var(--muted);
+  margin: 0;
+  line-height: 1.5;
+}
+.focus-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.focus-body textarea {
+  width: 100%;
+  font-size: 17px;
+}
+.focus-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-4);
+  margin-top: auto;
+  padding-top: var(--s-4);
+  border-top: 1px solid var(--line);
+}
+.choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  min-height: 56px;
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--paper);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.choice.on,
+.choice:active {
+  border-color: var(--ink);
+}
+.choice-hint {
+  font-size: var(--t-small);
+  font-weight: 400;
+  color: var(--muted);
+}
+.plain-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.plain-list li {
+  padding: var(--s-2) 0;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  gap: var(--s-2);
+  align-items: baseline;
+}
+.plain-list li .x {
+  margin-left: auto;
+}
+.todo-line {
+  width: 100%;
+  min-height: 48px;
+  margin: var(--s-3) 0;
+  padding: 0 var(--s-4);
+  border: 0;
+  border-radius: var(--r-md);
+  background: var(--warn-soft);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  cursor: pointer;
+}
+.spark-link {
+  align-self: flex-start;
+  margin-top: var(--s-1);
+}

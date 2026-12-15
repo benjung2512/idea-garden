@@ -62,6 +62,7 @@ function Journey({ idea, onBack }: { idea: Idea; onBack: () => void }) {
       <div className="seed">
         <span className="small muted">키우는 중</span>
         <p>{idea.raw_text}</p>
+        <SparkButton ideaId={idea.id} stage={stage === "grow" ? growStep : stage} />
       </div>
       <div className="seg stages">
         {STAGES.map((s) => (
@@ -73,7 +74,6 @@ function Journey({ idea, onBack }: { idea: Idea; onBack: () => void }) {
       {stage === "discover" && <Discover idea={idea} onNext={() => setStage("define")} />}
       {stage === "define" && <Define idea={idea} onGoGrow={() => setStage("grow")} />}
       {stage === "grow" && <Grow ideaId={idea.id} nav={{ onGoStage: setStage, onStep: setGrowStep }} />}
-      <SparkButton ideaId={idea.id} stage={stage === "grow" ? growStep : stage} />
     </section>
   );
 }

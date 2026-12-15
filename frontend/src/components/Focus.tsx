@@ -1,0 +1,138 @@
+import { useState, type ReactNode } from "react";
+import type { StuckTool } from "./StuckHelp";
+
+/**
+ * 한 화면에 생각 하나: 작은 머리말, 질문(또는 미션) 하나, 입력 하나, 버튼 하나.
+ * 목록·도구·다른 길은 아래 작은 링크로만 둔다.
+ */
+export function Focus({
+  kicker,
+  title,
+  sub,
+  note,
+  children,
+  links,
+}: {
+  kicker?: ReactNode;
+  title: ReactNode;
+  sub?: ReactNode;
+  note?: ReactNode;
+  children?: ReactNode;
+  links?: ReactNode;
+}) {
+  return (
+    <div className="focus">
+      {note && <p className="focus-note">{note}</p>}
+      {kicker && <p className="focus-kicker">{kicker}</p>}
+      <h2 className="focus-title">{title}</h2>
+      {sub && <p className="focus-sub">{sub}</p>}
+      {children && <div className="focus-body">{children}</div>}
+      {links && <div className="focus-links">{links}</div>}
+    </div>
+  );
+}
+
+/** 고르기 한 줄 (선택지형 화면) */
+export function Choice({ children, hint, onClick, on }: { children: ReactNode; hint?: ReactNode; onClick: () => void; on?: boolean }) {
+  return (
+    <button className={`choice${on ? " on" : ""}`} onClick={onClick}>
+      <span>{children}</span>
+      {hint && <span className="choice-hint">{hint}</span>}
+    </button>
+  );
+}
+
+/** 글 한 칸 + 버튼 하나. Enter로 넘어간다 (Shift+Enter는 줄바꿈). */
+export function Answer({
+  placeholder,
+  button,
+  onSubmit,
+  initial = "",
+  allowEmpty = false,
+}: {
+  placeholder?: string;
+  button: string;
+  onSubmit: (text: string) => Promise<void> | void;
+  initial?: string;
+  allowEmpty?: boolean;
+}) {
+  const [text, setText] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  async function go() {
+    if (!allowEmpty && !text.trim()) return;
+    setBusy(true);
+    try {
+      await onSubmit(text.trim());
+      setText("");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <textarea
+        rows={3}
+        autoFocus
+        value={text}
+        placeholder={placeholder ?? "떠오르는 대로 적어 보세요"}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            go();
+          }
+        }}
+      />
+      <button className="primary wide" disabled={busy || (!allowEmpty && !text.trim())} onClick={go}>
+        {button}
+      </button>
+    </>
+  );
+}
+
+/** "막혔어요" 화면: 도구를 한 줄씩 고르고, 고른 도구 하나만 보여 준다. */
+export function StuckScreen({ tools, onClose, kicker }: { tools: StuckTool[]; onClose: () => void; kicker?: ReactNode }) {
+  const [picked, setPicked] = useState<StuckTool | null>(null);
+  if (picked?.body)
+    return (
+      <Focus kicker={kicker} title={picked.label.split("→").pop()!.trim()} sub={picked.body}>
+        <button className="primary wide" onClick={onClose}>
+          질문으로 돌아가기
+        </button>
+        <button className="link small" onClick={() => setPicked(null)}>
+          다른 도구 보기
+        </button>
+      </Focus>
+    );
+  return (
+    <Focus
+      kicker={kicker}
+      title="어디서 막혔나요?"
+      links={
+        <button className="link small" onClick={onClose}>
+          돌아가기
+        </button>
+      }
+    >
+      {tools.map((t) => (
+        <Choice
+          key={t.key}
+          onClick={() => {
+            if (t.onPick) t.onPick();
+            else setPicked(t);
+          }}
+        >
+          {t.label}
+        </Choice>
+      ))}
+    </Focus>
+  );
+}
+
+export function Loading({ text = "신선이 생각하는 중…" }: { text?: string }) {
+  return (
+    <div className="focus">
+      <p className="muted">{text}</p>
+    </div>
+  );
+}

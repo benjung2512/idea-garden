@@ -31,8 +31,8 @@ export default function SparkButton({ ideaId, stage }: { ideaId: number; stage: 
 
   if (!open)
     return (
-      <button className="spark-fab" onClick={() => setOpen(true)} aria-label="방금 떠오른 아이디어 적기">
-        ✨ 떠오른 아이디어
+      <button className="link small spark-link" onClick={() => setOpen(true)} aria-label="방금 떠오른 아이디어 적기">
+        ✨ 떠오른 아이디어 적기
       </button>
     );
 
