@@ -1,0 +1,24 @@
+id: assumptions
+version: 1
+stage: deliver
+question_type: assumptions
+kind: structured
+temperature: 0.4
+task: |
+  사용자가 고른 해결책이 실제로 통하려면 "참이어야 하는 가정"을 3~5개 뽑는다.
+  각 가정은 확인할 수 있는 짧은 문장으로 쓴다 (예: "통학생은 버스를 기다리는 동안 휴대폰을 본다").
+  사람(누가 원한다), 행동(실제로 쓴다), 실현(만들 수 있다), 지속(돈·시간이 된다) 쪽을 고루 섞는다.
+  해결책을 고치거나 새로 제안하지 않는다.
+  출력: {"assumptions": ["가정1", "가정2", ...]}
+user_template: |
+  문제 정의: {definition}
+  HMW: {hmw}
+  해결책: {solution}
+output_schema:
+  type: object
+  properties:
+    assumptions:
+      type: array
+      items: {type: string}
+  required: [assumptions]
+fixed_questions: []

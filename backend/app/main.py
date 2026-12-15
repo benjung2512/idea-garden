@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import auth, define, discover, questions
+from app.api import auth, define, define_more, deliver, develop, discover, questions
 from app.core.config import Settings, get_settings
 from app.core.db import init_engine
 from app.deps import build_state
@@ -30,7 +30,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    for r in (auth.router, discover.router, define.router, questions.router):
+    for r in (
+        auth.router,
+        discover.router,
+        define.router,
+        define_more.router,
+        develop.router,
+        deliver.router,
+        questions.router,
+    ):
         app.include_router(r, prefix="/api")
 
     @app.get("/api/health")

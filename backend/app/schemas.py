@@ -97,3 +97,145 @@ class FiveWhysOut(BaseModel):
     depth: int  # 지금까지 답한 "왜"의 수
     question: QuestionOut | None
     history: list[QuestionOut]
+
+
+# ---------------- Define 나머지 ----------------
+
+
+class LinkIn(BaseModel):
+    cluster_ids: list[int] = Field(min_length=2, max_length=6)
+
+
+class EvalRow(BaseModel):
+    criterion: str
+    label: str
+    user_score: int | None
+    ai_score: int | None
+    ai_reason: str | None
+
+
+class EvalIn(BaseModel):
+    scores: dict[str, int]  # criterion → 1~5
+
+
+class DefinitionDraft(BaseModel):
+    who: str
+    need: str
+    insight: str
+    hmw_text: str
+    draft_log_id: int | None = None  # AI 초안에서 출발했으면 그 질문 로그 id
+
+
+class DefinitionIn(BaseModel):
+    who: str = Field(min_length=1)
+    need: str = Field(min_length=1)
+    insight: str = Field(min_length=1)
+    hmw_text: str = Field(min_length=1)
+    draft_log_id: int | None = None
+
+
+class DefinitionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    cluster_id: int
+    who: str
+    need: str
+    insight: str
+    hmw_text: str
+    version: int
+    source: str
+    created_at: datetime
+
+
+class DefinitionState(BaseModel):
+    latest: DefinitionOut | None
+    versions: list[DefinitionOut]
+
+
+# ---------------- Develop ----------------
+
+ScamperType = Literal["substitute", "combine", "adapt", "modify", "put_to_other_use", "eliminate", "reverse"]
+
+
+class SolutionIn(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+    scamper_type: ScamperType | None = None
+    question_log_id: int | None = None  # SCAMPER 카드에 답하며 쓴 해결책이면 그 카드 id
+
+
+class SolutionPatch(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+
+
+class SolutionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    definition_id: int
+    text: str
+    scamper_type: str | None
+    question_log_id: int | None
+    group_id: int | None
+    source: str
+    created_at: datetime
+
+
+class ScamperIn(BaseModel):
+    count: int = Field(default=4, ge=1, le=7)
+
+
+class SolutionGroup(BaseModel):
+    group_id: int
+    solutions: list[SolutionOut]
+
+
+# ---------------- Deliver ----------------
+
+
+class Assumption(BaseModel):
+    text: str
+    checked: bool = False
+    source: Literal["ai", "user"] = "user"
+
+
+class ScoreIn(BaseModel):
+    new: int | None = Field(default=None, ge=1, le=5)
+    useful: int | None = Field(default=None, ge=1, le=5)
+    feasible: int | None = Field(default=None, ge=1, le=5)
+    assumptions: list[Assumption] | None = None
+
+
+class ScoreOut(BaseModel):
+    solution_id: int
+    new: int | None
+    useful: int | None
+    feasible: int | None
+    total: int | None
+    assumptions: list[Assumption]
+
+
+class CardDraft(BaseModel):
+    sentence: str
+    reason: str | None
+    draft_log_id: int | None
+
+
+class CardIn(BaseModel):
+    sentence: str = Field(min_length=1, max_length=200)
+    solution_ids: list[int] = Field(default_factory=list)
+    style: dict | None = None
+    draft_log_id: int | None = None
+
+
+class CardOutFinal(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    definition_id: int
+    sentence: str
+    solution_ids: list[int]
+    style: dict | None
+    version: int
+    source: str
+    created_at: datetime

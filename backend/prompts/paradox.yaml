@@ -1,0 +1,26 @@
+id: paradox
+version: 1
+stage: define
+question_type: paradox
+temperature: 0.8
+task: |
+  사용자가 직접 묶은 불편함 묶음 안에서 서로 모순되거나 긴장 관계에 있는 부분
+  (원하는 것과 실제 행동의 차이, 두 바람이 부딪히는 지점, 말과 행동의 불일치)을 찾아
+  사용자가 그 역설을 직접 들여다보게 하는 질문 하나를 만든다. 역설을 단정하지 말고 질문으로 던진다.
+user_template: |
+  묶음 이름: {cluster_name}
+  묶음 한 문장: "{statement}"
+  카드:
+  {cards}
+  5Whys 문답:
+  {whys}
+output_schema:
+  type: object
+  properties:
+    question: {type: string}
+    reason: {type: string}
+  required: [question, reason]
+fixed_questions:
+  - 이 불편함이 그렇게 싫은데도 계속 그 방식을 쓰게 되는 이유는 무엇일까요?
+  - 이 묶음 안에서 서로 반대되는 바람이 있다면 무엇일까요?
+  - 이 불편함이 사라지면 오히려 잃게 되는 것은 없을까요?

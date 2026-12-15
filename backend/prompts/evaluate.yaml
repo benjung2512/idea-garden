@@ -1,0 +1,37 @@
+id: evaluate
+version: 1
+stage: define
+question_type: evaluate
+kind: structured
+temperature: 0.2
+task: |
+  사용자의 불편함 묶음을 다섯 기준으로 1~5점 평가하고, 기준마다 이유를 한 문장으로 쓴다.
+  사용자가 쓴 카드와 문답에 근거가 있는 만큼만 점수를 준다. 근거가 부족하면 낮게 주고 그렇다고 쓴다.
+  - frequency(빈도): 이 불편함이 얼마나 자주 일어나는가
+  - severity(심각도): 겪을 때 얼마나 크게 손해·고통을 주는가
+  - alternative(대안 불만족): 지금 쓰는 방법·대안이 얼마나 불만족스러운가
+  - vision_fit(비전 적합성): 사용자가 이 문제를 계속 붙잡을 이유가 글에서 드러나는가
+  - evidence(근거 강도): 실제 경험·관찰로 뒷받침되는가 (추측이면 낮게)
+  출력: {"scores": {"frequency": {"score": 1~5 정수, "reason": "..."}, "severity": {...},
+  "alternative": {...}, "vision_fit": {...}, "evidence": {...}}}
+user_template: |
+  묶음 이름: {cluster_name}
+  묶음 한 문장: "{statement}"
+  카드:
+  {cards}
+  5Whys 문답:
+  {whys}
+output_schema:
+  type: object
+  properties:
+    scores:
+      type: object
+      properties:
+        frequency: {type: object, properties: {score: {type: integer}, reason: {type: string}}, required: [score, reason]}
+        severity: {type: object, properties: {score: {type: integer}, reason: {type: string}}, required: [score, reason]}
+        alternative: {type: object, properties: {score: {type: integer}, reason: {type: string}}, required: [score, reason]}
+        vision_fit: {type: object, properties: {score: {type: integer}, reason: {type: string}}, required: [score, reason]}
+        evidence: {type: object, properties: {score: {type: integer}, reason: {type: string}}, required: [score, reason]}
+      required: [frequency, severity, alternative, vision_fit, evidence]
+  required: [scores]
+fixed_questions: []

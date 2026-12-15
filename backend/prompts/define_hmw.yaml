@@ -1,0 +1,32 @@
+id: define_hmw
+version: 1
+stage: define
+question_type: define_hmw
+kind: structured
+temperature: 0.4
+task: |
+  이번 작업은 질문이 아니라, 사용자가 지금까지 쓴 말을 문제 정의 문장과 HMW로 정리하는 초안 작업이다.
+  - 문제 정의: "[who]는 [need]이 필요하다. 왜냐하면 [insight]"
+    who: 구체적인 사람 (예: "아침 9시 수업이 있는 통학생")
+    need: 동사로 쓴 필요 (해결책·제품 이름을 쓰지 않는다)
+    insight: 5Whys 답에서 드러난 가장 깊은 이유
+  - hmw: "어떻게 하면 ~할 수 있을까?" 한 문장. 너무 넓지도 좁지도 않게, 해결책을 정해 두지 않는다.
+  사용자의 표현을 최대한 그대로 살린다. 사용자가 쓰지 않은 사실을 지어내지 않는다.
+  출력: {"who": "...", "need": "...", "insight": "...", "hmw": "..."}
+user_template: |
+  묶음 이름: {cluster_name}
+  묶음 한 문장: "{statement}"
+  카드:
+  {cards}
+  5Whys 문답:
+  {whys}
+  사용자가 매긴 평가: {evaluation}
+output_schema:
+  type: object
+  properties:
+    who: {type: string}
+    need: {type: string}
+    insight: {type: string}
+    hmw: {type: string}
+  required: [who, need, insight, hmw]
+fixed_questions: []

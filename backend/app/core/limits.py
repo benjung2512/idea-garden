@@ -22,7 +22,7 @@ def questions_today(db: Session, user_id: int) -> int:
         select(func.count(QuestionLog.id)).where(
             QuestionLog.user_id == user_id,
             QuestionLog.created_at >= kst_day_start_utc(),
-            QuestionLog.question_type != "solution_detect",  # 판별 로그는 질문이 아님
+            QuestionLog.question_text != "",  # 판별·평가·초안 같은 구조화 로그는 질문이 아님
         )
     ) or 0
 

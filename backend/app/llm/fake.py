@@ -8,6 +8,8 @@ _QUESTIONS = {
     "concrete": "그 불편함을 마지막으로 겪은 건 언제, 어디에서였나요?",
     "revert": "이 아이디어를 떠올리게 한 불편한 순간은 어떤 장면이었나요?",
     "5whys": "왜 그게 문제라고 느껴졌을까요?",
+    "link": "두 묶음을 겪는 사람이 같은 사람이라면 어떤 하루일까요?",
+    "paradox": "그렇게 불편한데도 계속 그 방식을 쓰는 이유는 무엇일까요?",
 }
 
 
@@ -19,6 +21,23 @@ class FakeProvider(Provider):
         if pid == "solution_detect":
             is_solution = any(k in prompt.user for k in ("앱", "만들", "서비스", "기능", "하면 좋겠"))
             out = {"is_solution_form": is_solution, "reason": "가짜 판별"}
+        elif pid == "evaluate":
+            keys = ("frequency", "severity", "alternative", "vision_fit", "evidence")
+            out = {"scores": {k: {"score": 3, "reason": "(가짜) 근거가 보통이에요"} for k in keys}}
+        elif pid == "define_hmw":
+            out = {
+                "who": "(가짜) 아침 수업이 있는 통학생",
+                "need": "기다리는 시간을 덜 불안하게 보내는 것",
+                "insight": "늦을지 모른다는 불확실성이 추위보다 더 힘들기 때문이다",
+                "hmw": "어떻게 하면 통학생이 기다리는 시간을 덜 불안하게 보낼 수 있을까?",
+            }
+        elif pid == "scamper":
+            types = [t.strip() for t in prompt.user.rsplit("만들 카드 유형:", 1)[-1].split(",")]
+            out = {"cards": [{"type": t, "question": f"(가짜 {t}) 이걸 바꿔 본다면 어떨까요? #{random.randint(1, 999)}"} for t in types]}
+        elif pid == "assumptions":
+            out = {"assumptions": ["(가짜) 사람들이 이 문제를 자주 겪는다", "(가짜) 사람들이 기꺼이 써 본다", "(가짜) 적은 비용으로 만들 수 있다"]}
+        elif pid == "one_line_card":
+            out = {"sentence": "(가짜) 통학생의 불안한 기다림을 미리 알림으로 여유로운 아침으로", "reason": "가짜 응답"}
         elif pid == "revert":
             out = {
                 "question": _QUESTIONS["revert"],
@@ -27,7 +46,7 @@ class FakeProvider(Provider):
             }
         else:
             q = _QUESTIONS.get(pid, "조금 더 구체적으로 말해 줄래요?")
-            if pid == "5whys":
+            if pid in ("5whys", "link", "paradox"):
                 q = f"{q} ({random.randint(1, 999)})"
             out = {"question": q, "reason": "가짜 응답"}
         return ProviderResult(text=json.dumps(out, ensure_ascii=False), tokens_in=10, tokens_out=10)
