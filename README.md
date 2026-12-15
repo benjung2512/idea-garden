@@ -3,9 +3,14 @@
 일상에서 떠올린 불편함과 아이디어가 사라지지 않도록, **AI가 사용자에게 질문하며** 더블 다이아몬드
 (Discover → Define → Develop → Deliver) 과정을 함께 걷는 앱입니다.
 
-지금 저장소는 **첫 세로 사이클**까지 동작합니다.
+지금 저장소는 네 단계를 처음부터 끝까지 돌 수 있습니다 (정보 피드는 아직).
 
-> 폰에서 아이디어 여러 개를 적고 → 묶음을 하나 만들고 → 5Whys 질문을 5번 받아 답하면 → 모든 기록이 DB에 남는다.
+| 단계 | 화면 | 사용자가 하는 일 | AI가 하는 일 |
+|---|---|---|---|
+| Discover | 기록하기 | 떠오른 불편함을 바로 적기 | 구체적 경험 질문, 해결책형이면 불편함으로 되돌리기 |
+| Define | 묶어 보기 → 들여다보기 | 직접 묶기, 한 문장, 5개 기준 점수, 문제 정의·HMW 쓰기 | 요청 시 가까운 카드, 5Whys·역설·연결고리 질문, 점수 의견, 문제 정의 초안 |
+| Develop | 키우기 → 해결책 쓰기 | 해결책 직접 쓰기 | SCAMPER 카드 질문, 비슷한 해결책 정리(임베딩) |
+| Deliver | 키우기 → 고르기·한 문장 카드 | NUF 점수, 가정 체크, 한 문장 다듬기 | 가정 3~5개 제안, 한 문장 초안 |
 
 설계와 계획:
 - [더블 다이아몬드 가이딩 하이브리드 AI 설계](https://claude.ai/artifact/P2vsKon5k65hxQGxLoCjPS)
@@ -46,7 +51,7 @@ npm run dev                                            # http://localhost:5173
 1. [Google AI Studio](https://aistudio.google.com/)에서 Gemini API 키 발급 → `.env`의 `GEMINI_API_KEY`
 2. (폴백용) OpenAI API 키 발급, 크레딧 충전, **콘솔에서 프로젝트 월 예산 한도 설정** → `OPENAI_API_KEY`
 3. `.env`에서 `LLM_MODE=live`
-4. `OPENAI_MONTHLY_BUDGET_USD`를 콘솔 예산과 같은 값으로 (금액 미정, 예시 20)
+4. `OPENAI_MONTHLY_BUDGET_USD`(월 5달러로 결정)를 OpenAI 콘솔 프로젝트 예산과 같은 값으로
 
 ### 실제 임베딩(multilingual-e5-small) 켜기
 
@@ -75,13 +80,13 @@ idea-garden/
 ├─ backend/                 Python FastAPI
 │  ├─ app/
 │  │  ├─ main.py            앱 진입점, 라우터 등록, 시작 시 모델 로드
-│  │  ├─ models.py          DB 테이블 (users, ideas, problem_cards, clusters, cluster_members, question_logs)
+│  │  ├─ models.py          DB 테이블 (계획서의 데이터 구조, feed_items 제외)
 │  │  ├─ schemas.py         API 입출력 형식
 │  │  ├─ deps.py            전역 객체 조립 (임베딩, 라우터, 프롬프트, LLM 클라이언트)
 │  │  ├─ router.py          라우팅 표(config/routing.yaml) 읽기 → question_type별 등급
 │  │  ├─ prompts.py         prompts/ 파일 읽기·조립
-│  │  ├─ api/               HTTP 엔드포인트 (auth, discover, define, questions)
-│  │  ├─ services/questions.py  질문 파이프라인: 라우팅→프롬프트→LLM→검증→로그 저장
+│  │  ├─ api/               HTTP 엔드포인트 (auth, discover, define, define_more, develop, deliver, questions)
+│  │  ├─ services/questions.py  질문 파이프라인(ask), 구조화 출력(generate_structured), SCAMPER(ask_scamper)
 │  │  ├─ llm/               제공사 추상화
 │  │  │  ├─ base.py         Provider 인터페이스, 오류 종류
 │  │  │  ├─ client.py       LLMClient: 폴백·429 차단 기억·월 비용 상한·강등
@@ -102,8 +107,9 @@ idea-garden/
 │  └─ src/
 │     ├─ api.ts             백엔드 호출 (VITE_API_BASE, 기본 /api)
 │     ├─ types.ts
-│     ├─ screens/           Login, Discover(기록하기), Define(묶어 보기)
-│     └─ components/        QuestionBubble(질문·답·평가), FiveWhysPanel
+│     ├─ styles.css         디자인 시스템 (토큰·버튼·카드 한 벌, 아래 'UI 규칙')
+│     ├─ screens/           Login, Discover(기록하기), Define(묶어 보기), ClusterDetail(들여다보기), Grow(키우기)
+│     └─ components/        QuestionBubble, AskList, FiveWhysPanel, Scale(1~5점), OneLine(한 문장 카드)
 ├─ data/feed_seed/          정보 피드 사례 CSV (다음 단계)
 └─ docker-compose.yml       로컬 PostgreSQL + pgvector
 ```
@@ -153,9 +159,38 @@ idea-garden/
 | POST/DELETE | `/api/clusters/{id}/members` | 카드 넣기/빼기 (added_by: user/hint) |
 | GET | `/api/clusters/{id}/hints` | 가까운 카드 3개 (요청할 때만) |
 | GET/POST | `/api/clusters/{id}/fivewhys[/next]` | 5Whys 상태 / 다음 질문 |
+| GET/POST | `/api/clusters/{id}/paradox` | 역설 질문 목록 / 받기 |
+| GET/POST | `/api/links` | 연결고리 질문 목록 / 받기 (`cluster_ids` 2개 이상) |
+| GET/PUT | `/api/clusters/{id}/evaluation` | 5개 기준 점수 (사용자) |
+| POST | `/api/clusters/{id}/evaluation/ai` | AI 의견 (사용자가 다 매긴 뒤에만, AI엔 사용자 점수를 안 보냄) |
+| GET/POST | `/api/clusters/{id}/definition` | 문제 정의 버전 목록 / 새 버전 저장 (source: user·ai·edited) |
+| POST | `/api/clusters/{id}/definition/draft` | 문제 정의·HMW 초안 (저장 안 함) |
+| GET | `/api/definitions` | 묶음별 최신 문제 정의 |
+| GET/POST | `/api/definitions/{id}/solutions` | 해결책 (SCAMPER 카드 답이면 `question_log_id`) |
+| PATCH/DELETE | `/api/solutions/{id}` | 해결책 고치기·지우기 |
+| GET/POST | `/api/definitions/{id}/scamper` | SCAMPER 카드 목록 / 받기 (안 받은 유형부터) |
+| POST | `/api/definitions/{id}/solutions/group` | 비슷한 해결책 묶기 (group_id) |
+| GET | `/api/definitions/{id}/scores` | 해결책별 NUF·가정 |
+| PUT | `/api/solutions/{id}/score` | NUF 점수, 가정 체크리스트 저장 |
+| POST | `/api/solutions/{id}/assumptions/ai` | AI 가정 제안 (기존 목록 뒤에 붙임) |
+| POST | `/api/definitions/{id}/cards/draft` | 한 문장 카드 초안 |
+| GET/POST | `/api/definitions/{id}/cards` | 한 문장 카드 버전 / 저장 (style JSON) |
+| GET | `/api/one-line-cards` | 내 정원 (문제 정의별 최신 카드) |
 | POST | `/api/questions/{id}/answer`, `/feedback` | 답하기, 좋아요/별로/건너뛰기 |
 
 자세한 형식은 서버를 켜고 `http://localhost:8000/docs`.
+
+## UI 규칙
+
+[taste-skill](https://github.com/Leonxlnx/taste-skill)의 디자인 시스템 규칙을 앱 화면에 맞게 가져왔습니다
+(이 스킬은 원래 랜딩 페이지용이라, 페이지 구성 규칙은 빼고 시스템 규칙만). 모두 `frontend/src/styles.css` 맨 위 토큰에 있습니다.
+
+- 팔레트 "Clay and pine": 바탕 `#efe9e0`, 한 단계 `#e2d9cb`, 글자 `#22261f`, 보조 `#5f6158`, 강조 `#2e5b44` 하나
+- 화면 90~95%는 무채색, 강조색은 주 버튼·포커스·선택 표시에만. 보라 계열은 쓰지 않음
+- 간격 4·8·12·16·24·32·48·64, 모서리 10/16/24 + 버튼은 알약형, 버튼(채움·테두리·글자)·카드·헤어라인 한 벌씩
+- 본문 16px 이상, 13px 미만 글자 없음, 터치 영역 44px, 한글 글꼴 Pretendard(내장)
+- 모션: 버튼 hover 시 1px 위로, 누르면 1px 아래·0.985배 (150/120/90ms), 링크 카드 2px. 정밀 포인터에서만, 모션 줄이기 설정이면 정지
+- 버튼 문구는 동사 + 목적어 ("카드 심기", "질문 받기")
 
 ## 함께 개발하는 방법
 
@@ -190,11 +225,10 @@ idea-garden/
 - [ ] 백엔드 Oracle VM + HTTPS, `CORS_ORIGINS`에 프론트 주소
 - [ ] 팀원 2명이 각자 아이디어 10개로 한 사이클 시험, 불편한 점과 나쁜 질문 기록
 
-**이후 단계**: Define 나머지(연결고리·역설·평가·문제 정의/HMW) → Develop(SCAMPER) → 정보 피드 v0 → Deliver.
+**이후 단계**: 정보 피드 v0 (수동 사례 30~50개 + 유사도 검색, Develop에서 막혔을 때 노출) → 베타 운영 준비(리워드, 푸시, 개인정보 동의) → 경량화 전환.
 
 ## 아직 정하지 않은 것 (설정값으로 열어 둠)
 
-- OpenAI 월 비용 상한 (`OPENAI_MONTHLY_BUDGET_USD`, 예시 20)
 - 사용자별 하루 AI 질문 한도 (`DAILY_AI_QUESTION_LIMIT`, 예시 30)
 - 질문 로그 학습 동의를 필수로 할지 (지금은 선택)
 - 묶음 힌트를 자동으로 띄울지 (지금은 버튼을 눌러야 보임)

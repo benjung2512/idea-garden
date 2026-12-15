@@ -43,3 +43,78 @@ export interface FiveWhys {
   question: Question | null;
   history: Question[];
 }
+
+export interface EvalRow {
+  criterion: string;
+  label: string;
+  user_score: number | null;
+  ai_score: number | null;
+  ai_reason: string | null;
+}
+
+export interface Definition {
+  id: number;
+  cluster_id: number;
+  who: string;
+  need: string;
+  insight: string;
+  hmw_text: string;
+  version: number;
+  source: string;
+  created_at: string;
+}
+
+export interface DefinitionDraft {
+  who: string;
+  need: string;
+  insight: string;
+  hmw_text: string;
+  draft_log_id: number | null;
+}
+
+export interface Solution {
+  id: number;
+  definition_id: number;
+  text: string;
+  scamper_type: string | null;
+  question_log_id: number | null;
+  group_id: number | null;
+  source: string;
+  created_at: string;
+}
+
+export interface Assumption {
+  text: string;
+  checked: boolean;
+  source: "ai" | "user";
+}
+
+export interface Score {
+  solution_id: number;
+  new: number | null;
+  useful: number | null;
+  feasible: number | null;
+  total: number | null;
+  assumptions: Assumption[];
+}
+
+export interface OneLineCard {
+  id: number;
+  definition_id: number;
+  sentence: string;
+  solution_ids: number[];
+  style: { theme?: string; emoji?: string } | null;
+  version: number;
+  source: string;
+  created_at: string;
+}
+
+export const SCAMPER_KO: Record<string, string> = {
+  substitute: "대체하기",
+  combine: "결합하기",
+  adapt: "적용하기",
+  modify: "바꾸기",
+  put_to_other_use: "다른 용도",
+  eliminate: "없애기",
+  reverse: "뒤집기",
+};

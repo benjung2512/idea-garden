@@ -10,15 +10,16 @@ import {
   type DragEndEvent,
 } from "@dnd-kit/core";
 import { api, ApiError } from "../api";
-import FiveWhysPanel from "../components/FiveWhysPanel";
-import type { Card, Cluster, Hint } from "../types";
+import AskList from "../components/AskList";
+import ClusterDetail from "./ClusterDetail";
+import type { Card, Cluster, Hint, Question } from "../types";
 
 /** Define: 사용자가 직접 카드를 끌어 묶음에 넣는다. AI는 요청할 때만 힌트를 준다. */
-export default function Define() {
+export default function Define({ onGoGrow }: { onGoGrow: () => void }) {
   const [cards, setCards] = useState<Card[]>([]);
   const [clusters, setClusters] = useState<Cluster[]>([]);
   const [selected, setSelected] = useState<number | null>(null); // 탭으로 고른 카드 (드래그 대안)
-  const [whysFor, setWhysFor] = useState<Cluster | null>(null);
+  const [detailFor, setDetailFor] = useState<Cluster | null>(null);
   const [newName, setNewName] = useState("");
 
   const sensors = useSensors(
@@ -59,12 +60,14 @@ export default function Define() {
     setNewName("");
   }
 
-  if (whysFor) {
+  if (detailFor) {
+    const cl = clusters.find((c) => c.id === detailFor.id) ?? detailFor;
     return (
-      <FiveWhysPanel
-        cluster={whysFor}
-        cards={whysFor.card_ids.map((id) => cardById.get(id)).filter((c): c is Card => !!c)}
-        onBack={() => setWhysFor(null)}
+      <ClusterDetail
+        cluster={cl}
+        cards={cl.card_ids.map((id) => cardById.get(id)).filter((c): c is Card => !!c)}
+        onBack={() => setDetailFor(null)}
+        onGoGrow={onGoGrow}
       />
     );
   }
@@ -115,9 +118,10 @@ export default function Define() {
               await api.deleteCluster(cl.id);
               setClusters((cs) => cs.filter((x) => x.id !== cl.id));
             }}
-            onWhys={() => setWhysFor(cl)}
+            onOpen={() => setDetailFor(cl)}
           />
         ))}
+        {clusters.length >= 2 && <Links clusters={clusters} />}
       </section>
     </DndContext>
   );
@@ -158,7 +162,7 @@ function ClusterBox({
   onAddHint,
   onChange,
   onDelete,
-  onWhys,
+  onOpen,
 }: {
   cluster: Cluster;
   cards: Card[];
@@ -167,7 +171,7 @@ function ClusterBox({
   onAddHint: (cardId: number) => void;
   onChange: (c: Cluster) => void;
   onDelete: () => void;
-  onWhys: () => void;
+  onOpen: () => void;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: `cluster-${cluster.id}` });
   const [statement, setStatement] = useState(cluster.statement ?? "");
@@ -229,8 +233,8 @@ function ClusterBox({
         <button className="ghost" onClick={loadHints}>
           비슷한 카드 보기
         </button>
-        <button className="primary" disabled={!ready} onClick={onWhys} title={ready ? "" : "카드와 한 문장이 필요해요"}>
-          5Whys 시작
+        <button className="primary" disabled={!ready} onClick={onOpen} title={ready ? "" : "카드와 한 문장이 필요해요"}>
+          들여다보기 (5Whys·문제 정의)
         </button>
       </div>
       {error && <p className="error">{error}</p>}
@@ -253,6 +257,37 @@ function ClusterBox({
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+/** 묶음 여러 개 사이의 연결고리 질문 */
+function Links({ clusters }: { clusters: Cluster[] }) {
+  const [picked, setPicked] = useState<number[]>([]);
+  const [qs, setQs] = useState<Question[]>([]);
+  useEffect(() => {
+    api.linkList().then(setQs);
+  }, []);
+  const toggle = (id: number) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+  return (
+    <div className="links">
+      <h3>묶음 사이 연결고리</h3>
+      <p className="muted small">두 개 이상 고르면, 묶음들 사이에 숨은 연결을 묻는 질문을 받아요.</p>
+      <div className="pick">
+        {clusters.map((c) => (
+          <label key={c.id} className={`pill ${picked.includes(c.id) ? "on" : ""}`}>
+            <input type="checkbox" checked={picked.includes(c.id)} onChange={() => toggle(c.id)} />
+            {c.name}
+          </label>
+        ))}
+      </div>
+      <AskList
+        questions={qs}
+        setQuestions={setQs}
+        onAsk={() => api.linkAsk(picked)}
+        askLabel="연결고리 질문 받기"
+        disabled={picked.length < 2}
+      />
     </div>
   );
 }

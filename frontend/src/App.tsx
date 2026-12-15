@@ -3,8 +3,9 @@ import { api, auth } from "./api";
 import Login from "./screens/Login";
 import Discover from "./screens/Discover";
 import Define from "./screens/Define";
+import Grow from "./screens/Grow";
 
-type Tab = "discover" | "define";
+type Tab = "discover" | "define" | "grow";
 
 export default function App() {
   const [nickname, setNickname] = useState<string | null>(null);
@@ -26,7 +27,7 @@ export default function App() {
   return (
     <div className="app">
       <header className="top">
-        <strong>🌱 아이디어 정원</strong>
+        <span className="brand">🌱 아이디어 정원</span>
         <button
           className="link"
           onClick={() => {
@@ -37,13 +38,20 @@ export default function App() {
           {nickname} · 나가기
         </button>
       </header>
-      <main>{tab === "discover" ? <Discover /> : <Define />}</main>
+      <main>
+        {tab === "discover" && <Discover />}
+        {tab === "define" && <Define onGoGrow={() => setTab("grow")} />}
+        {tab === "grow" && <Grow />}
+      </main>
       <nav className="tabs">
         <button className={tab === "discover" ? "on" : ""} onClick={() => setTab("discover")}>
           기록하기
         </button>
         <button className={tab === "define" ? "on" : ""} onClick={() => setTab("define")}>
           묶어 보기
+        </button>
+        <button className={tab === "grow" ? "on" : ""} onClick={() => setTab("grow")}>
+          키우기
         </button>
       </nav>
     </div>

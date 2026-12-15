@@ -13,7 +13,7 @@ export default function FiveWhysPanel({
 }: {
   cluster: Cluster;
   cards: Card[];
-  onBack: () => void;
+  onBack?: () => void;
 }) {
   const [state, setState] = useState<FiveWhys | null>(null);
   const [loading, setLoading] = useState(false);
@@ -63,9 +63,11 @@ export default function FiveWhysPanel({
 
   return (
     <section>
-      <button className="link" onClick={onBack}>
-        ← 묶음으로
-      </button>
+      {onBack && (
+        <button className="link" onClick={onBack}>
+          ← 묶음으로
+        </button>
+      )}
       <div className="whys-head">
         <h2>{cluster.name}</h2>
         <p>“{cluster.statement}”</p>

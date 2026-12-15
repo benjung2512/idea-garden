@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     llm_mode: str = "live"  # live | fake (fake는 키 없이 고정 질문으로 동작)
     gemini_api_key: str = ""
     openai_api_key: str = ""
-    openai_monthly_budget_usd: float = 20.0  # 금액 미정, 설정 예시값
+    openai_monthly_budget_usd: float = 5.0  # 2026-12-15 결정: 월 5달러
     budget_alert_ratio: float = 0.8
     llm_timeout_sec: float = 30.0
 
