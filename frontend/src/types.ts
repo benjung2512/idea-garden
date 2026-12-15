@@ -24,8 +24,20 @@ export interface Question {
   created_at: string;
 }
 
+/** 메인 기록. growing_since가 있으면 더블 다이아몬드로 키우는 중 */
+export interface Idea {
+  id: number;
+  raw_text: string;
+  growing_since: string | null;
+  card_count: number;
+  cluster_count: number;
+  definition_count: number;
+  created_at: string;
+}
+
 export interface Cluster {
   id: number;
+  idea_id: number | null;
   name: string;
   statement: string | null;
   card_ids: number[];

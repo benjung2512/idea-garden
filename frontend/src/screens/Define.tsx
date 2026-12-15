@@ -12,10 +12,10 @@ import {
 import { api, ApiError } from "../api";
 import AskList from "../components/AskList";
 import ClusterDetail from "./ClusterDetail";
-import type { Card, Cluster, Hint, Question } from "../types";
+import type { Card, Cluster, Hint, Idea, Question } from "../types";
 
 /** Define: 사용자가 직접 카드를 끌어 묶음에 넣는다. AI는 요청할 때만 힌트를 준다. */
-export default function Define({ onGoGrow }: { onGoGrow: () => void }) {
+export default function Define({ idea, onGoGrow }: { idea: Idea; onGoGrow: () => void }) {
   const [cards, setCards] = useState<Card[]>([]);
   const [clusters, setClusters] = useState<Cluster[]>([]);
   const [selected, setSelected] = useState<number | null>(null); // 탭으로 고른 카드 (드래그 대안)
@@ -28,9 +28,9 @@ export default function Define({ onGoGrow }: { onGoGrow: () => void }) {
   );
 
   useEffect(() => {
-    api.cards().then(setCards);
-    api.clusters().then(setClusters);
-  }, []);
+    api.cards(idea.id).then(setCards);
+    api.clusters(idea.id).then(setClusters);
+  }, [idea.id]);
 
   const cardById = new Map(cards.map((c) => [c.id, c]));
   const clustered = new Set(clusters.flatMap((c) => c.card_ids));
@@ -55,7 +55,7 @@ export default function Define({ onGoGrow }: { onGoGrow: () => void }) {
   async function create() {
     const name = newName.trim();
     if (!name) return;
-    const c = await api.createCluster(name);
+    const c = await api.createCluster(idea.id, name);
     setClusters((cs) => [...cs, c]);
     setNewName("");
   }
@@ -76,12 +76,12 @@ export default function Define({ onGoGrow }: { onGoGrow: () => void }) {
     <DndContext sensors={sensors} onDragEnd={onDragEnd}>
       <section>
         <p className="muted small">
-          비슷한 불편함끼리 직접 묶어 보세요. 카드를 끌어다 놓거나, 카드를 누른 뒤 묶음의 “여기에 넣기”를 눌러요.
+          발견 단계에서 넓게 적은 문제 인식을 이제 좁힐 차례예요. 비슷한 것끼리 직접 묶어 보세요. 카드를 끌어다 놓거나, 카드를 누른 뒤 묶음의 “여기에 넣기”를 눌러요.
         </p>
 
-        <h3>내 카드</h3>
+        <h3>발견한 문제 인식</h3>
         <div className="pool">
-          {cards.length === 0 && <p className="empty">기록하기 탭에서 먼저 카드를 심어 주세요.</p>}
+          {cards.length === 0 && <p className="empty">발견 단계에서 먼저 문제 인식을 적어 주세요.</p>}
           {cards.map((c) => (
             <DraggableCard
               key={c.id}
@@ -121,7 +121,7 @@ export default function Define({ onGoGrow }: { onGoGrow: () => void }) {
             onOpen={() => setDetailFor(cl)}
           />
         ))}
-        {clusters.length >= 2 && <Links clusters={clusters} />}
+        {clusters.length >= 2 && <Links ideaId={idea.id} clusters={clusters} />}
       </section>
     </DndContext>
   );
@@ -262,11 +262,11 @@ function ClusterBox({
 }
 
 /** 묶음 여러 개 사이의 연결고리 질문 */
-function Links({ clusters }: { clusters: Cluster[] }) {
+function Links({ ideaId, clusters }: { ideaId: number; clusters: Cluster[] }) {
   const [picked, setPicked] = useState<number[]>([]);
   const [qs, setQs] = useState<Question[]>([]);
   useEffect(() => {
-    api.linkList().then(setQs);
+    api.linkList(ideaId).then(setQs);
   }, []);
   const toggle = (id: number) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
   return (

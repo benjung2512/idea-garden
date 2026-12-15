@@ -5,12 +5,17 @@
 
 지금 저장소는 네 단계를 처음부터 끝까지 돌 수 있고, 정보 피드는 목업 버전(예시 사례 30개)입니다.
 
+**흐름:** 메인(기록하기)에 불편함·아이디어를 자유롭게 쌓아 두고, 그중 발전시키고 싶은 하나를 골라
+"이걸 키우기"를 누르면 그 기록을 주제로 더블 다이아몬드가 시작됩니다. 발견 단계에서 그 주제의 문제 인식을
+넓게 발산하고, 정의 단계에서 발산한 것들을 비슷한 것끼리 묶어 수렴합니다.
+
 | 단계 | 화면 | 사용자가 하는 일 | AI가 하는 일 |
 |---|---|---|---|
-| Discover | 기록하기 | 떠오른 불편함을 바로 적기 | 구체적 경험 질문, 해결책형이면 불편함으로 되돌리기 |
-| Define | 묶어 보기 → 들여다보기 | 직접 묶기, 한 문장, 5개 기준 점수, 문제 정의·HMW 쓰기 | 요청 시 가까운 카드, 5Whys·역설·연결고리 질문, 점수 의견, 문제 정의 초안 |
-| Develop | 키우기 → 해결책 쓰기 | 해결책 직접 쓰기 | SCAMPER 카드 질문, 비슷한 해결책 정리(임베딩) |
-| Deliver | 키우기 → 고르기·한 문장 카드 | NUF 점수, 가정 체크, 한 문장 다듬기 | 가정 3~5개 제안, 한 문장 초안 |
+| (메인) | 기록하기 | 떠오른 불편함·아이디어를 바로 적기, 키울 것 고르기 | 없음 |
+| Discover | 키우기 → 1. 발견 | 고른 주제에서 문제 인식을 넓게 적기 | 구체적 경험 질문, 해결책형이면 불편함으로 되돌리기 |
+| Define | 키우기 → 2. 정의 → 들여다보기 | 직접 묶기, 한 문장, 5개 기준 점수, 문제 정의·HMW 쓰기 | 요청 시 가까운 카드, 5Whys·역설·연결고리 질문, 점수 의견, 문제 정의 초안 |
+| Develop | 키우기 → 3. 발전·전달 → 해결책 쓰기 | 해결책 직접 쓰기 | SCAMPER 카드 질문, 비슷한 해결책 정리(임베딩) |
+| Deliver | 키우기 → 3. 발전·전달 → 고르기·한 문장 카드 | NUF 점수, 가정 체크, 한 문장 다듬기 | 가정 3~5개 제안, 한 문장 초안 |
 | 정보 피드 | 키우기 → 비슷한 사례 / 사례 둘러보기 | 사례 펼쳐 보기, 도움 여부 | 문제 정의와 본질이 비슷한 사례 3개 (임베딩, light) |
 
 설계와 계획:
@@ -122,7 +127,7 @@ idea-garden/
 │     ├─ api.ts             백엔드 호출 (VITE_API_BASE, 기본 /api)
 │     ├─ types.ts
 │     ├─ styles.css         디자인 시스템 (토큰·버튼·카드 한 벌, 아래 'UI 규칙')
-│     ├─ screens/           Login, Discover(기록하기), Define(묶어 보기), ClusterDetail(들여다보기), Grow(키우기)
+│     ├─ screens/           Login, Notes(기록하기), Journeys(키우기 목록·단계), Discover(1. 발견), Define(2. 정의), ClusterDetail(들여다보기), Grow(3. 발전·전달)
 │     └─ components/        QuestionBubble, AskList, FiveWhysPanel, Scale(1~5점), OneLine(한 문장 카드)
 ├─ data/feed_seed/          정보 피드 사례 CSV (지금은 목업 예시 30개, 서버 시작 때 피드가 비어 있으면 자동 적재)
 └─ docker-compose.yml       로컬 PostgreSQL + pgvector
@@ -165,21 +170,24 @@ idea-garden/
 | 메서드 | 경로 | 설명 |
 |---|---|---|
 | POST | `/api/auth/login` | 초대 코드 + 닉네임 + 동의 → 토큰 |
-| POST | `/api/ideas` | 원문 저장 + 문제 카드 생성(임베딩) |
-| GET | `/api/cards` | 내 카드 |
+| GET/POST | `/api/ideas[?growing=true\|false]` | 메인 기록 목록 / 저장 (원문만, AI 없음) |
+| GET/PATCH/DELETE | `/api/ideas/{id}` | 기록 하나 (키우는 중인 기록은 못 지움) |
+| POST | `/api/ideas/{id}/grow` | 이 기록으로 더블 다이아몬드 시작, 기록 문장이 첫 발견 카드가 됨 |
+| GET/POST | `/api/ideas/{id}/cards` | 발견 단계 카드 목록 / 추가 (임베딩) |
 | POST | `/api/cards/{id}/question` | 다음 질문 (해결책형이면 revert, 아니면 concrete) |
 | POST | `/api/cards/{id}/revert` | 해결책형 → 불편함 문장으로 (원문은 reverted_from) |
-| GET/POST/PATCH/DELETE | `/api/clusters...` | 묶음 만들기·이름·한 문장·삭제 |
-| POST/DELETE | `/api/clusters/{id}/members` | 카드 넣기/빼기 (added_by: user/hint) |
-| GET | `/api/clusters/{id}/hints` | 가까운 카드 3개 (요청할 때만) |
+| GET/POST | `/api/ideas/{id}/clusters` | 이 주제의 묶음 목록 / 만들기 |
+| PATCH/DELETE | `/api/clusters/{id}` | 묶음 이름·한 문장·삭제 |
+| POST/DELETE | `/api/clusters/{id}/members` | 카드 넣기/빼기 (같은 주제의 카드만, added_by: user/hint) |
+| GET | `/api/clusters/{id}/hints` | 같은 주제에서 가까운 카드 3개 (요청할 때만) |
 | GET/POST | `/api/clusters/{id}/fivewhys[/next]` | 5Whys 상태 / 다음 질문 |
 | GET/POST | `/api/clusters/{id}/paradox` | 역설 질문 목록 / 받기 |
-| GET/POST | `/api/links` | 연결고리 질문 목록 / 받기 (`cluster_ids` 2개 이상) |
+| GET/POST | `/api/links[?idea_id=]` | 연결고리 질문 목록 / 받기 (같은 주제의 `cluster_ids` 2개 이상) |
 | GET/PUT | `/api/clusters/{id}/evaluation` | 5개 기준 점수 (사용자) |
 | POST | `/api/clusters/{id}/evaluation/ai` | AI 의견 (사용자가 다 매긴 뒤에만, AI엔 사용자 점수를 안 보냄) |
 | GET/POST | `/api/clusters/{id}/definition` | 문제 정의 버전 목록 / 새 버전 저장 (source: user·ai·edited) |
 | POST | `/api/clusters/{id}/definition/draft` | 문제 정의·HMW 초안 (저장 안 함) |
-| GET | `/api/definitions` | 묶음별 최신 문제 정의 |
+| GET | `/api/definitions[?idea_id=]` | 묶음별 최신 문제 정의 |
 | GET/POST | `/api/definitions/{id}/solutions` | 해결책 (SCAMPER 카드 답이면 `question_log_id`) |
 | PATCH/DELETE | `/api/solutions/{id}` | 해결책 고치기·지우기 |
 | GET/POST | `/api/definitions/{id}/scamper` | SCAMPER 카드 목록 / 받기 (안 받은 유형부터) |

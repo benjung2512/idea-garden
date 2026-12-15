@@ -3,13 +3,12 @@ from sqlalchemy import select
 
 from app.core.db import get_db
 from app.models import FeedReaction
+from tests.helpers import cluster, grow
 
 
 def _definition(client, auth):
-    ids = [client.post("/api/ideas", json={"raw_text": t}, headers=auth).json()["id"]
-           for t in ["버스가 언제 올지 몰라 추운 정류장에서 오래 기다린다"]]
-    c = client.post("/api/clusters", json={"name": "버스"}, headers=auth).json()
-    client.post(f"/api/clusters/{c['id']}/members", json={"card_id": ids[0]}, headers=auth)
+    idea_id, ids = grow(client, auth, ["버스가 언제 올지 몰라 추운 정류장에서 오래 기다린다"])
+    c = {"id": cluster(client, auth, idea_id, "버스", ids)}
     d = {"who": "통학생", "need": "버스가 언제 올지 알고 덜 기다리는 것",
          "insight": "버스가 언제 올지 몰라 추운 정류장에서 오래 기다린다", "hmw_text": "어떻게 하면?"}
     return client.post(f"/api/clusters/{c['id']}/definition", json=d, headers=auth).json()["id"]

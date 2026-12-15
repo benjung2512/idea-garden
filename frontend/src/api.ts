@@ -7,6 +7,7 @@ import type {
   EvalRow,
   FeedItem,
   FiveWhys,
+  Idea,
   Hint,
   OneLineCard,
   Question,
@@ -91,9 +92,17 @@ export const api = {
     req<{ token: string; user_id: number; nickname: string }>("POST", "/auth/login", b),
   me: () => req<{ nickname: string }>("GET", "/auth/me"),
 
-  // Discover
-  createIdea: (raw_text: string) => req<Card>("POST", "/ideas", { raw_text }),
-  cards: () => req<Card[]>("GET", "/cards"),
+  // 메인 기록 → 하나 골라 키우기
+  ideas: (growing?: boolean) => req<Idea[]>("GET", `/ideas${growing === undefined ? "" : `?growing=${growing}`}`),
+  idea: (id: number) => req<Idea>("GET", `/ideas/${id}`),
+  createIdea: (raw_text: string) => req<Idea>("POST", "/ideas", { raw_text }),
+  editIdea: (id: number, raw_text: string) => req<Idea>("PATCH", `/ideas/${id}`, { raw_text }),
+  deleteIdea: (id: number) => req<void>("DELETE", `/ideas/${id}`),
+  grow: (id: number) => req<Idea>("POST", `/ideas/${id}/grow`),
+
+  // Discover (키우는 주제 안에서 발산)
+  cards: (ideaId: number) => req<Card[]>("GET", `/ideas/${ideaId}/cards`),
+  addCard: (ideaId: number, text: string) => req<Card>("POST", `/ideas/${ideaId}/cards`, { text }),
   editCard: (id: number, text: string) => req<Card>("PATCH", `/cards/${id}`, { text }),
   deleteCard: (id: number) => req<void>("DELETE", `/cards/${id}`),
   cardQuestion: (id: number) => req<Question>("POST", `/cards/${id}/question`),
@@ -106,8 +115,8 @@ export const api = {
     req<Question>("POST", `/questions/${qid}/feedback`, { feedback }),
 
   // Define
-  clusters: () => req<Cluster[]>("GET", "/clusters"),
-  createCluster: (name: string) => req<Cluster>("POST", "/clusters", { name }),
+  clusters: (ideaId: number) => req<Cluster[]>("GET", `/ideas/${ideaId}/clusters`),
+  createCluster: (ideaId: number, name: string) => req<Cluster>("POST", `/ideas/${ideaId}/clusters`, { name }),
   updateCluster: (id: number, b: { name?: string; statement?: string }) => req<Cluster>("PATCH", `/clusters/${id}`, b),
   deleteCluster: (id: number) => req<void>("DELETE", `/clusters/${id}`),
   addMember: (id: number, card_id: number, added_by: "user" | "hint" = "user") =>
@@ -120,7 +129,7 @@ export const api = {
   // Define 나머지
   paradoxList: (id: number) => req<Question[]>("GET", `/clusters/${id}/paradox`),
   paradoxAsk: (id: number) => req<Question>("POST", `/clusters/${id}/paradox`),
-  linkList: () => req<Question[]>("GET", "/links"),
+  linkList: (ideaId: number) => req<Question[]>("GET", `/links?idea_id=${ideaId}`),
   linkAsk: (cluster_ids: number[]) => req<Question>("POST", "/links", { cluster_ids }),
   evaluation: (id: number) => req<EvalRow[]>("GET", `/clusters/${id}/evaluation`),
   setEvaluation: (id: number, scores: Record<string, number>) =>
@@ -129,7 +138,7 @@ export const api = {
   definition: (id: number) => req<{ latest: Definition | null; versions: Definition[] }>("GET", `/clusters/${id}/definition`),
   definitionDraft: (id: number) => req<DefinitionDraft>("POST", `/clusters/${id}/definition/draft`),
   saveDefinition: (id: number, d: DefinitionDraft) => req<Definition>("POST", `/clusters/${id}/definition`, d),
-  definitions: () => req<Definition[]>("GET", "/definitions"),
+  definitions: (ideaId?: number) => req<Definition[]>("GET", `/definitions${ideaId ? `?idea_id=${ideaId}` : ""}`),
 
   // Develop
   solutions: (did: number) => req<Solution[]>("GET", `/definitions/${did}/solutions`),

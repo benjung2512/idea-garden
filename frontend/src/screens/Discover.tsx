@@ -1,26 +1,25 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api";
 import QuestionBubble from "../components/QuestionBubble";
-import type { Card, Question } from "../types";
+import type { Card, Idea, Question } from "../types";
 
-/** Discover 발산: 앱을 열면 바로 빈 입력창 → 카드 목록 → 카드마다 신선의 질문 */
-export default function Discover() {
+/** Discover 발산: 고른 주제(기록 하나) 안에서 문제 인식을 넓게 적는다. 카드마다 신선의 질문. */
+export default function Discover({ idea, onNext }: { idea: Idea; onNext: () => void }) {
   const [cards, setCards] = useState<Card[]>([]);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    api.cards().then(setCards);
-    inputRef.current?.focus();
-  }, []);
+    api.cards(idea.id).then(setCards);
+  }, [idea.id]);
 
   async function save() {
     const text = draft.trim();
     if (!text) return;
     setSaving(true);
     try {
-      const card = await api.createIdea(text);
+      const card = await api.addCard(idea.id, text);
       setCards((cs) => [card, ...cs]);
       setDraft("");
       inputRef.current?.focus();
@@ -30,7 +29,7 @@ export default function Discover() {
   }
 
   async function saveAsCard(text: string) {
-    const card = await api.createIdea(text);
+    const card = await api.addCard(idea.id, text);
     setCards((cs) => [card, ...cs]);
   }
 
@@ -40,12 +39,15 @@ export default function Discover() {
 
   return (
     <section>
+      <p className="muted small">
+        이 주제에서 불편한 점을 최대한 넓게 적어 보세요. 누가, 언제, 어디서 불편한지 떠오르는 대로요. 카드를 누르면 신선이 질문해요.
+      </p>
       <div className="composer">
         <textarea
           ref={inputRef}
-          rows={3}
+          rows={2}
           value={draft}
-          placeholder="오늘 불편했던 것, 떠오른 생각을 그냥 적어 보세요"
+          placeholder="이 주제에서 또 불편한 점"
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -55,17 +57,22 @@ export default function Discover() {
           }}
         />
         <button className="primary" disabled={saving || !draft.trim()} onClick={save}>
-          심기
+          적기
         </button>
       </div>
-      <p className="muted small">Enter로 바로 심어요. 정리는 나중에 해도 괜찮아요.</p>
 
-      {cards.length === 0 && <p className="empty">아직 심은 씨앗이 없어요.</p>}
       <ul className="cards">
         {cards.map((c) => (
           <CardItem key={c.id} card={c} onCard={replace} onNewCard={saveAsCard} />
         ))}
       </ul>
+      {cards.length >= 3 ? (
+        <button className="ghost wide" onClick={onNext}>
+          충분히 적었어요 → 비슷한 것끼리 묶기
+        </button>
+      ) : (
+        <p className="muted small">세 가지 이상 적으면 다음 단계(묶기)로 갈 수 있어요.</p>
+      )}
     </section>
   );
 }

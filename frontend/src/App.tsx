@@ -1,16 +1,17 @@
 import { useEffect, useState } from "react";
 import { api, auth, IS_DEMO } from "./api";
 import Login from "./screens/Login";
-import Discover from "./screens/Discover";
-import Define from "./screens/Define";
-import Grow from "./screens/Grow";
+import Notes from "./screens/Notes";
+import Journeys from "./screens/Journeys";
+import type { Idea } from "./types";
 
-type Tab = "discover" | "define" | "grow";
+type Tab = "notes" | "grow";
 
 export default function App() {
   const [nickname, setNickname] = useState<string | null>(null);
   const [checking, setChecking] = useState(!!auth.token);
-  const [tab, setTab] = useState<Tab>("discover");
+  const [tab, setTab] = useState<Tab>("notes");
+  const [growing, setGrowing] = useState<Idea | null>(null); // 키우기 탭에서 열어 둔 기록
 
   useEffect(() => {
     if (!auth.token) return;
@@ -40,18 +41,27 @@ export default function App() {
         </button>
       </header>
       <main>
-        {tab === "discover" && <Discover />}
-        {tab === "define" && <Define onGoGrow={() => setTab("grow")} />}
-        {tab === "grow" && <Grow />}
+        {tab === "notes" && (
+          <Notes
+            onGrow={(idea) => {
+              setGrowing(idea);
+              setTab("grow");
+            }}
+          />
+        )}
+        {tab === "grow" && <Journeys key={growing?.id ?? 0} open={growing} onOpen={setGrowing} />}
       </main>
       <nav className="tabs">
-        <button className={tab === "discover" ? "on" : ""} onClick={() => setTab("discover")}>
+        <button className={tab === "notes" ? "on" : ""} onClick={() => setTab("notes")}>
           기록하기
         </button>
-        <button className={tab === "define" ? "on" : ""} onClick={() => setTab("define")}>
-          묶어 보기
-        </button>
-        <button className={tab === "grow" ? "on" : ""} onClick={() => setTab("grow")}>
+        <button
+          className={tab === "grow" ? "on" : ""}
+          onClick={() => {
+            if (tab === "grow") setGrowing(null); // 키우기 탭을 다시 누르면 목록으로
+            setTab("grow");
+          }}
+        >
           키우기
         </button>
       </nav>

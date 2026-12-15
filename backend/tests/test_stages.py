@@ -6,22 +6,20 @@ from app.api.develop import group_solutions
 from app.core.db import get_db
 from app.llm.client import AllProvidersFailed
 from app.models import QuestionLog, Solution
-
-
-def _cluster(client, auth, name, texts, statement):
-    ids = [client.post("/api/ideas", json={"raw_text": t}, headers=auth).json()["id"] for t in texts]
-    c = client.post("/api/clusters", json={"name": name}, headers=auth).json()
-    for i in ids:
-        client.post(f"/api/clusters/{c['id']}/members", json={"card_id": i}, headers=auth)
-    client.patch(f"/api/clusters/{c['id']}", json={"statement": statement}, headers=auth)
-    return c["id"]
+from tests.helpers import cluster, grow
 
 
 @pytest.fixture
 def two_clusters(client, auth):
-    a = _cluster(client, auth, "대중교통 대기", ["버스가 언제 올지 몰라 추운 데서 기다린다", "정류장에 앉을 곳이 없다"],
-                 "버스를 기다리는 시간이 춥고 불안하다")
-    b = _cluster(client, auth, "마감 놓침", ["과제 마감일을 자꾸 잊는다"], "해야 할 일을 자꾸 잊는다")
+    """한 주제(통학) 안에서 발산한 카드를 두 묶음으로 수렴."""
+    idea_id, ids = grow(client, auth, [
+        "통학이 힘들다",
+        "버스가 언제 올지 몰라 추운 데서 기다린다",
+        "정류장에 앉을 곳이 없다",
+        "통학하느라 과제 마감일을 자꾸 잊는다",
+    ])
+    a = cluster(client, auth, idea_id, "대중교통 대기", ids[1:3], "버스를 기다리는 시간이 춥고 불안하다")
+    b = cluster(client, auth, idea_id, "마감 놓침", ids[3:], "해야 할 일을 자꾸 잊는다")
     # 5Whys 두 번 답해 두기
     for i in range(2):
         q = client.post(f"/api/clusters/{a}/fivewhys/next", headers=auth).json()["question"]

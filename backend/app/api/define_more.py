@@ -112,8 +112,13 @@ async def paradox_ask(
 
 
 @router.get("/links", response_model=list[QuestionOut])
-def link_list(db: Session = Depends(get_db), user: User = Depends(current_user)):
-    return _questions(db, user, "link", "cluster_set")
+def link_list(idea_id: int | None = None, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """연결고리 질문 목록. idea_id를 주면 그 주제의 묶음에서 나온 질문만."""
+    qs = _questions(db, user, "link", "cluster_set")
+    if idea_id is None:
+        return qs
+    ids = set(db.scalars(select(Cluster.id).where(Cluster.idea_id == idea_id, Cluster.user_id == user.id)))
+    return [q for q in qs if q.target_id in ids]
 
 
 @router.post("/links", response_model=QuestionOut)
@@ -127,6 +132,8 @@ async def link_ask(
     if len(ids) < 2:
         raise HTTPException(400, "묶음을 두 개 이상 골라 주세요")
     clusters = [own_cluster(db, user, i) for i in ids]
+    if len({c.idea_id for c in clusters}) > 1:
+        raise HTTPException(400, "같은 주제 안의 묶음끼리만 이어 볼 수 있어요")
     check_daily_limit(db, user.id, state.settings.daily_ai_question_limit)
     blocks = [
         f"[묶음 #{c.id}] {c.name}: {c.statement or '(한 문장 없음)'}\n{cluster_cards_text(c)}" for c in clusters
@@ -315,12 +322,13 @@ def definition_save(
 
 
 @router.get("/definitions", response_model=list[DefinitionOut])
-def my_definitions(db: Session = Depends(get_db), user: User = Depends(current_user)):
-    """묶음마다 최신 버전 하나씩 (Develop 화면 목록)."""
+def my_definitions(idea_id: int | None = None, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """묶음마다 최신 버전 하나씩 (Develop 화면 목록). idea_id를 주면 그 주제의 것만."""
+    q = select(ProblemDefinition).where(ProblemDefinition.user_id == user.id)
+    if idea_id is not None:
+        q = q.where(ProblemDefinition.cluster_id.in_(select(Cluster.id).where(Cluster.idea_id == idea_id)))
     all_defs = db.scalars(
-        select(ProblemDefinition)
-        .where(ProblemDefinition.user_id == user.id)
-        .order_by(ProblemDefinition.cluster_id, ProblemDefinition.version.desc())
+        q.order_by(ProblemDefinition.cluster_id, ProblemDefinition.version.desc())
     ).all()
     latest: dict[int, ProblemDefinition] = {}
     for d in all_defs:
