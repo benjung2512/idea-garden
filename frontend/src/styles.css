@@ -895,3 +895,61 @@ main {
   flex-wrap: nowrap;
   flex-shrink: 0;
 }
+
+/* ---------------- 정보 피드 ---------------- */
+.feed {
+  margin: var(--s-5) 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  align-items: stretch;
+}
+.feed > .ghost {
+  align-self: flex-start;
+}
+.feed .pick {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  margin: 0 calc(-1 * var(--s-4));
+  padding: 0 var(--s-4) var(--s-1);
+}
+.feed .pick .pill {
+  flex: 0 0 auto;
+}
+.feed-card {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+.feed-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: var(--s-4);
+  min-height: 44px;
+}
+.feed-problem {
+  color: var(--muted);
+  font-size: var(--t-small);
+}
+.feed-body {
+  border-top: 1px solid var(--line);
+  padding: var(--s-3) var(--s-4) var(--s-2);
+}
+.feed-label {
+  display: block;
+  font-size: var(--t-label);
+  font-weight: 600;
+  color: var(--action);
+  margin-bottom: var(--s-1);
+}
+.ghost.on {
+  border-color: var(--action);
+  color: var(--action);
+  opacity: 1;
+}

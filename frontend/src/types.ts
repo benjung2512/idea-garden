@@ -118,3 +118,13 @@ export const SCAMPER_KO: Record<string, string> = {
   eliminate: "없애기",
   reverse: "뒤집기",
 };
+
+export interface FeedItem {
+  id: number;
+  title: string;
+  problem: string;
+  solution: string;
+  tags: string[];
+  source_url: string | null;
+  is_mock: boolean;
+}

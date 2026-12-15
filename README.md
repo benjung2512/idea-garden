@@ -3,7 +3,7 @@
 일상에서 떠올린 불편함과 아이디어가 사라지지 않도록, **AI가 사용자에게 질문하며** 더블 다이아몬드
 (Discover → Define → Develop → Deliver) 과정을 함께 걷는 앱입니다.
 
-지금 저장소는 네 단계를 처음부터 끝까지 돌 수 있습니다 (정보 피드는 아직).
+지금 저장소는 네 단계를 처음부터 끝까지 돌 수 있고, 정보 피드는 목업 버전(예시 사례 30개)입니다.
 
 | 단계 | 화면 | 사용자가 하는 일 | AI가 하는 일 |
 |---|---|---|---|
@@ -11,6 +11,7 @@
 | Define | 묶어 보기 → 들여다보기 | 직접 묶기, 한 문장, 5개 기준 점수, 문제 정의·HMW 쓰기 | 요청 시 가까운 카드, 5Whys·역설·연결고리 질문, 점수 의견, 문제 정의 초안 |
 | Develop | 키우기 → 해결책 쓰기 | 해결책 직접 쓰기 | SCAMPER 카드 질문, 비슷한 해결책 정리(임베딩) |
 | Deliver | 키우기 → 고르기·한 문장 카드 | NUF 점수, 가정 체크, 한 문장 다듬기 | 가정 3~5개 제안, 한 문장 초안 |
+| 정보 피드 | 키우기 → 비슷한 사례 / 사례 둘러보기 | 사례 펼쳐 보기, 도움 여부 | 문제 정의와 본질이 비슷한 사례 3개 (임베딩, light) |
 
 설계와 계획:
 - [더블 다이아몬드 가이딩 하이브리드 AI 설계](https://claude.ai/artifact/P2vsKon5k65hxQGxLoCjPS)
@@ -110,7 +111,7 @@ idea-garden/
 │     ├─ styles.css         디자인 시스템 (토큰·버튼·카드 한 벌, 아래 'UI 규칙')
 │     ├─ screens/           Login, Discover(기록하기), Define(묶어 보기), ClusterDetail(들여다보기), Grow(키우기)
 │     └─ components/        QuestionBubble, AskList, FiveWhysPanel, Scale(1~5점), OneLine(한 문장 카드)
-├─ data/feed_seed/          정보 피드 사례 CSV (다음 단계)
+├─ data/feed_seed/          정보 피드 사례 CSV (지금은 목업 예시 30개, 서버 시작 때 피드가 비어 있으면 자동 적재)
 └─ docker-compose.yml       로컬 PostgreSQL + pgvector
 ```
 
@@ -176,6 +177,9 @@ idea-garden/
 | POST | `/api/definitions/{id}/cards/draft` | 한 문장 카드 초안 |
 | GET/POST | `/api/definitions/{id}/cards` | 한 문장 카드 버전 / 저장 (style JSON) |
 | GET | `/api/one-line-cards` | 내 정원 (문제 정의별 최신 카드) |
+| GET | `/api/feed?tag=` | 사례 둘러보기 |
+| GET | `/api/definitions/{id}/feed` | 비슷한 사례 3개 (보여 준 기록 shown 저장) |
+| POST | `/api/feed/{id}/reaction` | open / helpful / not_helpful |
 | POST | `/api/questions/{id}/answer`, `/feedback` | 답하기, 좋아요/별로/건너뛰기 |
 
 자세한 형식은 서버를 켜고 `http://localhost:8000/docs`.
@@ -206,7 +210,7 @@ idea-garden/
 |---|---|---|
 | DB·FastAPI 뼈대, LLM 어댑터·라우터·question_logs, 프롬프트 | yoonsu | `app/llm/`, `app/services/`, `prompts/` |
 | 임베딩 서비스, 묶음 힌트, 유사도 검색 | 박성철 | `app/ml/embedder.py`, `api/define.py: hints` |
-| 정보 피드 사례 수집·적재 스크립트 | 박성철 | `data/feed_seed/` (다음 단계) |
+| 정보 피드 실제 사례 수집·적재 | 박성철 | `data/feed_seed/`, `scripts/load_feed.py` |
 | Oracle 서버 구축과 배포 | 박성철 (yoonsu 검토) | 아래 '다음 할 일' |
 | React PWA 화면 | yoonsu 주도, 박성철 일부 | `frontend/src/screens/` |
 
@@ -225,7 +229,7 @@ idea-garden/
 - [ ] 백엔드 Oracle VM + HTTPS, `CORS_ORIGINS`에 프론트 주소
 - [ ] 팀원 2명이 각자 아이디어 10개로 한 사이클 시험, 불편한 점과 나쁜 질문 기록
 
-**이후 단계**: 정보 피드 v0 (수동 사례 30~50개 + 유사도 검색, Develop에서 막혔을 때 노출) → 베타 운영 준비(리워드, 푸시, 개인정보 동의) → 경량화 전환.
+**이후 단계**: 정보 피드 목업 사례를 실제 사례 30~50개로 교체(`python -m scripts.load_feed <csv> --real`) → 베타 운영 준비(리워드, 푸시, 개인정보 동의) → 경량화 전환.
 
 ## 아직 정하지 않은 것 (설정값으로 열어 둠)
 

@@ -5,10 +5,11 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import auth, define, define_more, deliver, develop, discover, questions
+from app.api import auth, define, define_more, deliver, develop, discover, feed, questions
 from app.core.config import Settings, get_settings
-from app.core.db import init_engine
+from app.core.db import get_db, init_engine
 from app.deps import build_state
+from app.services.feed import seed_mock_if_empty
 
 logging.basicConfig(level=logging.INFO)
 
@@ -21,6 +22,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         init_engine(settings.database_url)
         # 임베딩 모델은 여기서 한 번만 로드한다.
         app.state.app_state = build_state(settings)
+        if settings.feed_autoseed:
+            # 피드가 비어 있으면 목업 사례를 넣는다 (테이블이 아직 없으면 건너뜀)
+            db = next(get_db())
+            try:
+                n = seed_mock_if_empty(db, app.state.app_state.embedder)
+                if n:
+                    logging.getLogger("feed").info("목업 사례 %d개를 넣었어요", n)
+            except Exception as e:  # noqa: BLE001
+                db.rollback()
+                logging.getLogger("feed").warning("목업 사례 적재 건너뜀: %s", e)
+            finally:
+                db.close()
         yield
 
     app = FastAPI(title="Idea Garden API", version="0.1.0", lifespan=lifespan)
@@ -37,6 +50,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         define_more.router,
         develop.router,
         deliver.router,
+        feed.router,
         questions.router,
     ):
         app.include_router(r, prefix="/api")
