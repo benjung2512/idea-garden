@@ -1418,3 +1418,47 @@ main {
 .demo-limit span {
   flex: 1;
 }
+
+/* 위쪽 머리말의 "떠오른 아이디어 적기" */
+.top .spark-link {
+  margin: 0 auto 0 var(--s-3);
+  align-self: center;
+  font-size: var(--t-small);
+}
+.top .brand,
+.top .spark-link,
+.top > .link {
+  white-space: nowrap;
+}
+.top > .link {
+  font-size: var(--t-small);
+}
+@media (max-width: 430px) {
+  .top-name { display: none; }
+}
+
+/* 막혔어요에서 본 힌트: 답하는 동안 질문 아래에 */
+.focus-hint {
+  display: flex;
+  gap: var(--s-2);
+  align-items: flex-start;
+  background: var(--soft);
+  border-radius: var(--r-sm);
+  padding: var(--s-2) var(--s-3);
+  font-size: var(--t-small);
+  line-height: 1.55;
+}
+.focus-hint span {
+  flex: 1;
+}
+
+/* 역설 질문 앞: 지금까지 나눈 이야기 */
+.recap {
+  background: var(--soft);
+  border-radius: var(--r-sm);
+  padding: var(--s-2) var(--s-3);
+  font-size: var(--t-small);
+  line-height: 1.55;
+}
+.recap p { margin: 0 0 8px; }
+.recap p:last-child { margin-bottom: 0; }

@@ -12,7 +12,10 @@ export function Focus({
   note,
   children,
   links,
+  hint,
 }: {
+  /** "막혔어요"에서 본 힌트: 답하는 동안 질문 아래에 계속 보여 준다 */
+  hint?: { title: string; body: string; onClose: () => void } | null;
   kicker?: ReactNode;
   title: ReactNode;
   sub?: ReactNode;
@@ -26,6 +29,16 @@ export function Focus({
       {kicker && <p className="focus-kicker">{kicker}</p>}
       <h2 className="focus-title">{title}</h2>
       {sub && <p className="focus-sub">{sub}</p>}
+      {hint && (
+        <div className="focus-hint">
+          <span>
+            💡 <b>{hint.title}</b> {hint.body}
+          </span>
+          <button className="x" aria-label="힌트 닫기" onClick={hint.onClose}>
+            ×
+          </button>
+        </div>
+      )}
       {children && <div className="focus-body">{children}</div>}
       {links && <div className="focus-links">{links}</div>}
     </div>
@@ -103,12 +116,21 @@ export function Answer({
 }
 
 /** "막혔어요" 화면: 도구를 한 줄씩 고르고, 고른 도구 하나만 보여 준다. */
-export function StuckScreen({ tools, onClose, kicker }: { tools: StuckTool[]; onClose: () => void; kicker?: ReactNode }) {
+export function StuckScreen({
+  tools,
+  onClose,
+  kicker,
+}: {
+  tools: StuckTool[];
+  /** 안내형 도구를 보고 돌아가면 그 도구를 넘겨 준다 (질문 화면에 힌트로 띄울 수 있게) */
+  onClose: (seen?: StuckTool) => void;
+  kicker?: ReactNode;
+}) {
   const [picked, setPicked] = useState<StuckTool | null>(null);
   if (picked?.body)
     return (
       <Focus kicker={kicker} title={picked.label.split("→").pop()!.trim()} sub={picked.body}>
-        <button className="primary wide" onClick={onClose}>
+        <button className="primary wide" onClick={() => onClose(picked)}>
           질문으로 돌아가기
         </button>
         <button className="link small" onClick={() => setPicked(null)}>
@@ -121,7 +143,7 @@ export function StuckScreen({ tools, onClose, kicker }: { tools: StuckTool[]; on
       kicker={kicker}
       title="어디서 막혔나요?"
       links={
-        <button className="link small" onClick={onClose}>
+        <button className="link small" onClick={() => onClose()}>
           돌아가기
         </button>
       }

@@ -23,8 +23,9 @@ export default function Define({ idea, onGoGrow }: { idea: Idea; onGoGrow: () =>
   const [clusters, setClusters] = useState<Cluster[]>([]);
   const [selected, setSelected] = useState<number[]>([]); // 탭으로 고른 카드들 (잇기 / 드래그 대안)
   const [detailFor, setDetailFor] = useState<Cluster | null>(null);
-  // 잇기 → 이름. 묶음을 한 문장으로 적는 건 "이 묶음 파고들기"의 첫 질문에서 한다.
-  const [naming, setNaming] = useState<{ ids: number[] } | null>(null);
+  // 여러 묶음을 먼저 다 잇고 → 다 묶으면 차례로 이름 짓기. 묶음 한 문장은 "이 묶음 파고들기"의 첫 질문에서.
+  const [pending, setPending] = useState<number[][]>([]); // 이름 짓기 전의 이은 묶음들
+  const [naming, setNaming] = useState<number | null>(null); // 이름 짓는 중인 pending 번호
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -38,6 +39,7 @@ export default function Define({ idea, onGoGrow }: { idea: Idea; onGoGrow: () =>
 
   const cardById = new Map(cards.map((c) => [c.id, c]));
   const clustered = new Set(clusters.flatMap((c) => c.card_ids));
+  const linked = new Set(pending.flat());
 
   function replace(c: Cluster) {
     setClusters((cs) => cs.map((x) => (x.id === c.id ? c : x)));
@@ -63,36 +65,47 @@ export default function Define({ idea, onGoGrow }: { idea: Idea; onGoGrow: () =>
     }
   }
 
-  async function createLinked(ids: number[], name: string) {
+  async function nameGroup(i: number, name: string) {
     let c = await api.createCluster(idea.id, name);
-    for (const id of ids) c = await api.addMember(c.id, id);
+    for (const id of pending[i]) c = await api.addMember(c.id, id);
     setClusters((cs) => [...cs, c]);
-    setSelected([]);
-    setNaming(null);
+    if (i + 1 < pending.length) setNaming(i + 1);
+    else {
+      setPending([]);
+      setNaming(null);
+    }
   }
 
-  if (naming) {
-    const linked = naming.ids.map((id) => cardById.get(id)).filter((c): c is Card => !!c);
-    const list = (
-      <ul className="plain-list">
-        {linked.map((c) => (
-          <li key={c.id}>{c.text}</li>
-        ))}
-      </ul>
-    );
+  if (naming !== null && pending[naming]) {
+    const group = pending[naming].map((id) => cardById.get(id)).filter((c): c is Card => !!c);
     return (
       <Focus
-        kicker={`정의 · 묶기 · 이은 카드 ${linked.length}장`}
+        kicker={`정의 · 이름 짓기 ${naming + 1}/${pending.length}`}
         title="이 카드들을 한마디로 부른다면?"
         sub="카드들에 공통으로 흐르는 것을 짧은 이름으로요."
         links={
-          <button className="link small" onClick={() => setNaming(null)}>
-            카드 다시 고르기
+          <button
+            className="link small"
+            onClick={() => {
+              setPending((ps) => ps.slice(naming)); // 이미 이름 지은 묶음은 만들어졌고, 남은 것만 다시 고친다
+              setNaming(null);
+            }}
+          >
+            묶기로 돌아가기
           </button>
         }
       >
-        {list}
-        <Answer key="name" placeholder="예: 묻기 부담, 기다리는 불안" button="묶음 만들기" onSubmit={(t) => createLinked(naming.ids, t.slice(0, 80))} />
+        <ul className="plain-list">
+          {group.map((c) => (
+            <li key={c.id}>{c.text}</li>
+          ))}
+        </ul>
+        <Answer
+          key={naming}
+          placeholder="예: 묻기 부담, 기다리는 불안"
+          button={naming + 1 < pending.length ? "다음 묶음" : "이름 짓기 끝"}
+          onSubmit={(t) => nameGroup(naming, t.slice(0, 80))}
+        />
       </Focus>
     );
   }
@@ -116,7 +129,7 @@ export default function Define({ idea, onGoGrow }: { idea: Idea; onGoGrow: () =>
     <DndContext sensors={sensors} onDragEnd={onDragEnd}>
       <section>
         <p className="muted small">
-          발견 단계에서 넓게 적은 문제 인식을 이제 좁힐 차례예요. 먼저 비슷하다고 느끼는 카드끼리 눌러서 이어 보세요. 이름은 이은 다음에 붙여요.
+          발견 단계에서 넓게 적은 문제 인식을 이제 좁힐 차례예요. 비슷하다고 느끼는 카드끼리 눌러서 잇고, 다른 묶음도 계속 이어 보세요. 다 묶은 뒤에 이름을 붙여요.
         </p>
 
         <h3>발견한 문제 인식</h3>
@@ -126,9 +139,9 @@ export default function Define({ idea, onGoGrow }: { idea: Idea; onGoGrow: () =>
             <DraggableCard
               key={c.id}
               card={c}
-              inCluster={clustered.has(c.id)}
+              inCluster={clustered.has(c.id) || linked.has(c.id)}
               selected={selected.includes(c.id)}
-              onSelect={() => toggle(c.id)}
+              onSelect={() => !linked.has(c.id) && toggle(c.id)}
             />
           ))}
         </div>
@@ -138,10 +151,54 @@ export default function Define({ idea, onGoGrow }: { idea: Idea; onGoGrow: () =>
             <button className="ghost" onClick={() => setSelected([])}>
               취소
             </button>
-            <button className="primary" onClick={() => setNaming({ ids: selected })}>
+            <button
+              className="primary"
+              onClick={() => {
+                setPending((ps) => [...ps, selected]);
+                setSelected([]);
+              }}
+            >
               {selected.length === 1 ? "이 카드로 묶음 시작" : `${selected.length}장 잇기`}
             </button>
           </div>
+        )}
+
+        {pending.length > 0 && (
+          <>
+            <h3>이은 묶음 {pending.length}개 · 이름 짓기 전</h3>
+            {pending.map((g, i) => (
+              <div key={i} className="cluster">
+                <div className="members">
+                  {g.map((id) => (
+                    <span key={id} className="chip in">
+                      {cardById.get(id)?.text}
+                      <button
+                        className="x"
+                        aria-label="빼기"
+                        onClick={() => setPending((ps) => ps.map((x, j) => (j === i ? x.filter((y) => y !== id) : x)).filter((x) => x.length))}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+                {selected.length > 0 && (
+                  <button
+                    className="ghost"
+                    onClick={() => {
+                      setPending((ps) => ps.map((x, j) => (j === i ? [...x, ...selected] : x)));
+                      setSelected([]);
+                    }}
+                  >
+                    고른 카드 여기에 더 잇기
+                  </button>
+                )}
+              </div>
+            ))}
+            <button className="primary wide" onClick={() => setNaming(0)}>
+              다 묶었어요 → 이름 짓기
+            </button>
+          </>
         )}
 
         {clusters.length > 0 && <h3>묶음</h3>}

@@ -3,11 +3,27 @@ import { api, ApiError } from "../api";
 import { Answer, Choice, Focus, Loading, StuckScreen } from "../components/Focus";
 import { looksStuck } from "../components/StuckHelp";
 import Scale from "../components/Scale";
+import type { StuckTool } from "../components/StuckHelp";
 import type { Card, Cluster, Definition, DefinitionDraft, EvalRow, FiveWhys, Question } from "../types";
 import { DEFINE_TOOLS } from "../stuck";
 
 const MAX_WHYS = 5;
 
+/** 고른 원인 여러 개를 한 문장으로: 문장 기호를 덜어 내고 "그리고"로 잇는다 (사용자가 고쳐 쓴다) */
+const joinCauses = (parts: string[]) =>
+  parts
+    .map((p) => p.replace(/[.,!?;:"'“”‘’…·~]/g, "").replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .join(" 그리고 ");
+
+/** 본질 찾기에서 고르고 적은 것: 다시 고르기를 해도 남아 있다 */
+interface RootState {
+  picked: string[]; // 고른 원인 (답 문장 그대로)
+  extras: string[]; // "그래도 남는 불편함"에서 더 적은 원인
+  merged: string; // 합친 문장 (마지막으로 적은 것)
+  mergedKey: string; // 그 문장을 합칠 때 고른 원인들
+  pain: string; // 페인 포인트
+}
 type Field = "who" | "need" | "insight" | "hmw_text";
 const FIELDS: { key: Field; title: string; placeholder: string; hint?: string }[] = [
   {
@@ -27,7 +43,7 @@ type Screen =
   | { s: "root" }
   | { s: "check"; root: string }
   | { s: "missing"; root: string }
-  | { s: "lost"; root: string }
+  | { s: "pain"; root: string }
   | { s: "field"; i: number }
   | { s: "stuck"; from: Screen }
   | { s: "paradox"; from: Screen }
@@ -52,7 +68,11 @@ export default function ClusterDetail({
   const [form, setForm] = useState<DefinitionDraft>({ who: "", need: "", insight: "", hmw_text: "", draft_log_id: null });
   const [version, setVersion] = useState(0);
   /** 본질 찾기에서 사용자가 고르거나 적은 것 (문제 정의 칸에 그대로 이어 붙인다) */
-  const [essence, setEssence] = useState<{ root: string; lost: string } | null>(null);
+  const [essence, setEssence] = useState<{ root: string; pain: string } | null>(null);
+  const [roots, setRoots] = useState<RootState>({ picked: [], extras: [], merged: "", mergedKey: "", pain: "" });
+  /** "막혔어요"에서 본 안내 (답하는 동안 계속 보이게) */
+  const [seen, setSeen] = useState<StuckTool | null>(null);
+  const hint = seen?.body ? { title: seen.label.split("→").pop()!.trim(), body: seen.body, onClose: () => setSeen(null) } : null;
 
   useEffect(() => {
     api.definition(cluster.id).then((d) => {
@@ -85,7 +105,10 @@ export default function ClusterDetail({
     return (
       <StuckScreen
         kicker={kicker}
-        onClose={() => setScreen(from)}
+        onClose={(t) => {
+          if (t?.body) setSeen(t);
+          setScreen(from);
+        }}
         tools={[
           ...(from.s === "whys" || from.s === "missing"
             ? [
@@ -97,7 +120,15 @@ export default function ClusterDetail({
       />
     );
   }
-  if (screen.s === "paradox") return <ParadoxFocus cluster={cluster} kicker={kicker} onDone={() => setScreen(screen.from)} />;
+  if (screen.s === "paradox")
+    return (
+      <ParadoxFocus
+        cluster={cluster}
+        kicker={kicker}
+        root={"root" in screen.from ? screen.from.root : undefined}
+        onDone={() => setScreen(screen.from)}
+      />
+    );
   if (screen.s === "eval") return <EvalFocus cluster={cluster} kicker={kicker} onDone={() => setScreen(screen.from)} />;
 
   if (screen.s === "statement")
@@ -106,6 +137,7 @@ export default function ClusterDetail({
         kicker={`${kicker} · 왜 0/${MAX_WHYS}`}
         title="이 카드들에서 가장 불편한 점을 한 문장으로 적어 볼래요?"
         sub="누가, 어떤 상황에서, 무엇이 불편한지. 이 문장에서 첫 번째 “왜”가 시작돼요."
+        hint={hint}
         links={back}
       >
         <ul className="plain-list">
@@ -130,6 +162,7 @@ export default function ClusterDetail({
       <WhysFocus
         cluster={cluster}
         kicker={kicker}
+        hint={hint}
         extraLinks={back}
         onStuck={() => setScreen({ s: "stuck", from: { s: "whys" } })}
         onDone={() => setScreen({ s: "root" })}
@@ -151,6 +184,8 @@ export default function ClusterDetail({
             </button>
           </>
         }
+        state={roots}
+        onState={setRoots}
         onPick={(root) => setScreen({ s: "check", root })}
       />
     );
@@ -160,6 +195,7 @@ export default function ClusterDetail({
       <Focus
         kicker={`${kicker} · 본질 찾기 2/3`}
         title="이 원인이 사라진다면, 처음 불편함도 사라질까요?"
+        hint={hint}
         sub={
           <>
             원인: <b>{screen.root}</b>
@@ -173,7 +209,7 @@ export default function ClusterDetail({
           </button>
         }
       >
-        <Choice hint="이게 본질에 가까워요" onClick={() => setScreen({ s: "lost", root: screen.root })}>
+        <Choice hint="이게 본질에 가까워요" onClick={() => setScreen({ s: "pain", root: screen.root })}>
           대부분 사라져요
         </Choice>
         <Choice hint="빠진 원인을 하나 더 찾아봐요" onClick={() => setScreen({ s: "missing", root: screen.root })}>
@@ -191,6 +227,7 @@ export default function ClusterDetail({
         kicker={`${kicker} · 본질 찾기 2/3`}
         title="그래도 남는 불편함은 무엇 때문일까요?"
         sub={`지금 고른 원인: ${screen.root}`}
+        hint={hint}
         links={
           <>
             <button className="link small" onClick={() => setScreen({ s: "stuck", from: screen })}>
@@ -207,18 +244,27 @@ export default function ClusterDetail({
           button="이 원인으로 다시 보기"
           onSubmit={(t) => {
             if (looksStuck(t)) return setScreen({ s: "stuck", from: screen });
-            setScreen({ s: "check", root: `${screen.root}, 그리고 ${t}` });
+            // 더 적은 원인은 다시 고르기 화면에도 남겨 두고, 고른 것으로 표시한다
+            setRoots((r) => ({ ...r, extras: [...r.extras, t], picked: [...r.picked, t] }));
+            setScreen({ s: "check", root: joinCauses([screen.root, t]) });
           }}
         />
       </Focus>
     );
 
-  if (screen.s === "lost")
+  if (screen.s === "pain")
     return (
       <Focus
         kicker={`${kicker} · 본질 찾기 3/3`}
-        title="이 원인 때문에 사람들이 정말 잃고 있는 것은 무엇인가요?"
-        sub={`원인: ${screen.root} · 시간, 돈, 마음 편함, 관계, 자신감처럼 방법이 아닌 것으로`}
+        title="이 원인 때문에 사람들이 가장 괴로운 순간은 언제인가요?"
+        sub={
+          <>
+            원인: {screen.root}
+            <br />
+            이런 순간을 페인 포인트(pain point)라고 해요. 짜증이 나거나, 시간·돈을 버리거나, 결국 포기하게 되는 바로 그 장면이에요.
+          </>
+        }
+        hint={hint}
         links={
           <button className="link small" onClick={() => setScreen({ s: "check", root: screen.root })}>
             이전
@@ -226,10 +272,12 @@ export default function ClusterDetail({
         }
       >
         <Answer
-          placeholder="잃고 있는 것"
+          initial={roots.pain}
+          placeholder="예: 매장에서 직원과 눈이 마주쳤는데 뭘 물어야 할지 몰라 그냥 나오는 순간"
           button="문제 정의 쓰러 가기"
-          onSubmit={(lost) => {
-            setEssence({ root: screen.root, lost });
+          onSubmit={(pain) => {
+            setRoots((r) => ({ ...r, pain }));
+            setEssence({ root: screen.root, pain });
             // 빈 칸이면 사용자가 고른 원인을 "막고 있는 것" 칸에 미리 넣는다 (사용자 말 그대로)
             setForm((f) => ({ ...f, insight: f.insight || screen.root }));
             setScreen({ s: "field", i: 0 });
@@ -245,9 +293,10 @@ export default function ClusterDetail({
       <Focus
         kicker={`${kicker} · 문제 정의 ${screen.i + 1}/${FIELDS.length}`}
         title={f.title}
+        hint={hint}
         sub={
           f.key === "need" && essence ? (
-            <>본질 찾기에서 적은, 사람들이 잃고 있는 것: <b>{essence.lost}</b></>
+            <>본질 찾기에서 적은 페인 포인트: <b>{essence.pain}</b></>
           ) : f.key === "insight" && essence ? (
             <>본질 찾기에서 고른 원인: <b>{essence.root}</b></>
           ) : f.hint ? (
@@ -324,12 +373,14 @@ export default function ClusterDetail({
 function WhysFocus({
   cluster,
   kicker,
+  hint,
   extraLinks,
   onStuck,
   onDone,
 }: {
   cluster: Cluster;
   kicker: string;
+  hint: React.ComponentProps<typeof Focus>["hint"];
   extraLinks: React.ReactNode;
   onStuck: () => void;
   onDone: () => void;
@@ -377,6 +428,7 @@ function WhysFocus({
     <Focus
       kicker={`${kicker} · 왜 ${answered.length + 1}/${MAX_WHYS}`}
       title={q.question_text}
+      hint={hint}
       sub={prev ? (answered.length ? `방금 적은 답: ${prev}` : `묶음: ${prev}`) : undefined}
       links={
         <>
@@ -406,12 +458,17 @@ function WhysFocus({
   );
 }
 
-/** 역설 질문 한 장 (막혔을 때 도구) */
-function ParadoxFocus({ cluster, kicker, onDone }: { cluster: Cluster; kicker: string; onDone: () => void }) {
+/** 역설 질문 한 장 (막혔을 때 도구). 무슨 이야기를 나누던 중이었는지 먼저 보여 준다. */
+function ParadoxFocus({ cluster, kicker, root, onDone }: { cluster: Cluster; kicker: string; root?: string; onDone: () => void }) {
   const [q, setQ] = useState<Question | null>(null);
+  const [recent, setRecent] = useState<{ q: string; a: string }[]>([]);
   const [error, setError] = useState("");
   useEffect(() => {
     api.paradoxAsk(cluster.id).then(setQ, (e) => setError(e instanceof ApiError ? e.message : "질문을 가져오지 못했어요"));
+    api.fiveWhys(cluster.id).then(
+      (s) => setRecent(s.history.filter((h) => h.answer_text).slice(-2).map((h) => ({ q: h.question_text, a: h.answer_text! }))),
+      () => setRecent([]),
+    );
   }, [cluster.id]);
   if (error) return <Focus kicker={kicker} title="질문을 가져오지 못했어요" sub={error} links={<button className="link small" onClick={onDone}>돌아가기</button>} />;
   if (!q) return <Loading />;
@@ -425,6 +482,27 @@ function ParadoxFocus({ cluster, kicker, onDone }: { cluster: Cluster; kicker: s
         </button>
       }
     >
+      <div className="recap">
+        <p className="muted small">지금까지 나눈 이야기</p>
+        {(cluster.statement || cluster.name) && (
+          <p>
+            처음 불편함: <b>{cluster.statement || cluster.name}</b>
+          </p>
+        )}
+        {recent.map((r, i) => (
+          <p key={i} className="small">
+            {r.q}
+            <br />
+            <span className="muted">내 답: </span>
+            {r.a}
+          </p>
+        ))}
+        {root && (
+          <p className="small">
+            지금 보고 있던 원인: <b>{root}</b>
+          </p>
+        )}
+      </div>
       <Answer
         button="답하고 돌아가기"
         onSubmit={async (text) => {
@@ -515,28 +593,42 @@ function EvalFocus({ cluster, kicker, onDone }: { cluster: Cluster; kicker: stri
 /**
  * 본질 찾기 1: 5 Whys에서 직접 적은 답 중 "이게 진짜 원인" 을 사용자가 고른다 (AI는 고르지 않는다).
  * 여러 개를 고르면 한 문장으로 합쳐 적는 화면이 이어진다.
+ * 고른 것·더 적은 원인·합친 문장은 부모가 들고 있어서 "다시 고르기" 를 해도 사라지지 않는다.
  */
 function RootPick({
   cluster,
   kicker,
   extraLinks,
+  state,
+  onState,
   onPick,
 }: {
   cluster: Cluster;
   kicker: string;
   extraLinks: React.ReactNode;
+  state: RootState;
+  onState: (fn: (s: RootState) => RootState) => void;
   onPick: (root: string) => void;
 }) {
   const [answers, setAnswers] = useState<string[] | null>(null);
-  const [picked, setPicked] = useState<number[]>([]);
   const [merging, setMerging] = useState(false);
   useEffect(() => {
     api.fiveWhys(cluster.id).then((s) => setAnswers(s.history.map((q) => q.answer_text ?? "").filter(Boolean)));
   }, [cluster.id]);
   if (!answers) return <Loading />;
-  const chosen = [...picked].sort((a, b) => a - b).map((i) => answers[i]);
+  const options = [
+    ...answers.map((text, i) => ({ text, label: `왜 ${i + 1}` })),
+    ...state.extras.filter((t) => !answers.includes(t)).map((text) => ({ text, label: "내가 더 적은 원인" })),
+  ];
+  const picked = state.picked.filter((t) => options.some((o) => o.text === t));
+  const chosen = options.filter((o) => picked.includes(o.text)).map((o) => o.text);
+  const toggle = (t: string) =>
+    onState((s) => ({ ...s, picked: s.picked.includes(t) ? s.picked.filter((x) => x !== t) : [...s.picked, t] }));
 
-  if (merging)
+  if (merging) {
+    const auto = joinCauses(chosen);
+    const key = chosen.join("\n");
+    const prev = state.mergedKey === key ? state.merged : "";
     return (
       <Focus
         kicker={`${kicker} · 원인 합치기`}
@@ -553,37 +645,58 @@ function RootPick({
             <li key={i}>{a}</li>
           ))}
         </ul>
-        <Answer initial={chosen.join(", 그리고 ")} placeholder="합친 원인 한 문장" button="이 원인으로 보기" onSubmit={(t) => onPick(t)} />
+        <Answer
+          key={prev ? "prev" : "auto"}
+          initial={prev || auto}
+          placeholder="합친 원인 한 문장"
+          button="이 원인으로 보기"
+          onSubmit={(t) => {
+            onState((s) => ({ ...s, merged: t, mergedKey: key }));
+            onPick(t);
+          }}
+        />
+        {prev && prev !== auto && (
+          <button className="link small" onClick={() => onState((s) => ({ ...s, merged: "", mergedKey: "" }))}>
+            지난번에 쓴 문장 말고 새로 합치기
+          </button>
+        )}
       </Focus>
     );
+  }
 
   return (
     <Focus
       kicker={kicker}
-      title={answers.length ? "적은 답 중에 \"이게 진짜 원인이다\" 싶은 것을 고르세요" : "이 불편함의 진짜 원인은 무엇일까요?"}
-      sub={answers.length ? "가장 깊은 답이 아니어도 괜찮아요. 여러 개를 고르면 하나로 합쳐요." : cluster.statement ?? undefined}
+      title={options.length ? "적은 답 중에 “이게 진짜 원인이다” 싶은 것을 고르세요" : "이 불편함의 진짜 원인은 무엇일까요?"}
+      sub={
+        options.length
+          ? picked.length
+            ? "전에 고른 것은 그대로 남아 있어요. 여러 개를 고르면 하나로 합쳐요."
+            : "가장 깊은 답이 아니어도 괜찮아요. 여러 개를 고르면 하나로 합쳐요."
+          : cluster.statement ?? undefined
+      }
       links={extraLinks}
     >
-      {answers.map((a, i) => (
+      {options.map((o) => (
         <Choice
-          key={i}
-          on={picked.includes(i)}
-          hint={`왜 ${i + 1}${picked.includes(i) ? " · 골랐어요" : ""}`}
-          onClick={() => setPicked((xs) => (xs.includes(i) ? xs.filter((x) => x !== i) : [...xs, i]))}
+          key={o.text}
+          on={picked.includes(o.text)}
+          hint={`${o.label}${picked.includes(o.text) ? " · 골랐어요" : ""}`}
+          onClick={() => toggle(o.text)}
         >
-          {a}
+          {o.text}
         </Choice>
       ))}
-      {answers.length > 0 && (
+      {options.length > 0 && (
         <button
           className="primary wide"
           disabled={!picked.length}
-          onClick={() => (picked.length === 1 ? onPick(chosen[0]) : setMerging(true))}
+          onClick={() => (chosen.length === 1 ? onPick(chosen[0]) : setMerging(true))}
         >
-          {picked.length > 1 ? `${picked.length}개 합치기` : "이 원인으로 보기"}
+          {chosen.length > 1 ? `${chosen.length}개 합치기` : "이 원인으로 보기"}
         </button>
       )}
-      {answers.length === 0 && <Answer placeholder="진짜 원인" button="다음" onSubmit={(t) => onPick(t)} />}
+      {options.length === 0 && <Answer placeholder="진짜 원인" button="다음" onSubmit={(t) => onPick(t)} />}
     </Focus>
   );
 }
