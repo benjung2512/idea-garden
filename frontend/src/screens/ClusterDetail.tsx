@@ -17,6 +17,7 @@ const FIELDS: { key: Field; title: string; placeholder: string }[] = [
 ];
 
 type Screen =
+  | { s: "statement" }
   | { s: "whys" }
   | { s: "root" }
   | { s: "check"; root: string }
@@ -30,7 +31,8 @@ type Screen =
 
 /** 묶음 하나 파고들기: 5 Whys 한 장씩 → 문제 정의 칸 하나씩. 다른 도구는 "막혔어요" 뒤에. */
 export default function ClusterDetail({
-  cluster,
+  cluster: initialCluster,
+  cards,
   onBack,
   onGoGrow,
 }: {
@@ -39,7 +41,9 @@ export default function ClusterDetail({
   onBack: () => void;
   onGoGrow: () => void;
 }) {
-  const [screen, setScreen] = useState<Screen>({ s: "whys" });
+  const [cluster, setCluster] = useState<Cluster>(initialCluster);
+  // 묶음 문장이 없으면 5 Whys의 출발점이 될 한 문장부터 묻는다
+  const [screen, setScreen] = useState<Screen>(initialCluster.statement?.trim() ? { s: "whys" } : { s: "statement" });
   const [form, setForm] = useState<DefinitionDraft>({ who: "", need: "", insight: "", hmw_text: "", draft_log_id: null });
   const [version, setVersion] = useState(0);
   /** 본질 찾기에서 사용자가 고르거나 적은 것 (문제 정의 칸에 그대로 이어 붙인다) */
@@ -90,6 +94,31 @@ export default function ClusterDetail({
   }
   if (screen.s === "paradox") return <ParadoxFocus cluster={cluster} kicker={kicker} onDone={() => setScreen(screen.from)} />;
   if (screen.s === "eval") return <EvalFocus cluster={cluster} kicker={kicker} onDone={() => setScreen(screen.from)} />;
+
+  if (screen.s === "statement")
+    return (
+      <Focus
+        kicker={`${kicker} · 왜 0/${MAX_WHYS}`}
+        title="이 카드들에서 가장 불편한 점을 한 문장으로 적어 볼래요?"
+        sub="누가, 어떤 상황에서, 무엇이 불편한지. 이 문장에서 첫 번째 “왜”가 시작돼요."
+        links={back}
+      >
+        <ul className="plain-list">
+          {cards.map((c) => (
+            <li key={c.id}>{c.text}</li>
+          ))}
+        </ul>
+        <Answer
+          initial={cluster.statement ?? ""}
+          placeholder="예: 와인을 고를 때 물어보기가 부담스럽다"
+          button="이 문장에서 시작하기"
+          onSubmit={async (t) => {
+            setCluster(await api.updateCluster(cluster.id, { statement: t }));
+            setScreen({ s: "whys" });
+          }}
+        />
+      </Focus>
+    );
 
   if (screen.s === "whys")
     return (

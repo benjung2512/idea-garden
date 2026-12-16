@@ -23,8 +23,8 @@ export default function Define({ idea, onGoGrow }: { idea: Idea; onGoGrow: () =>
   const [clusters, setClusters] = useState<Cluster[]>([]);
   const [selected, setSelected] = useState<number[]>([]); // 탭으로 고른 카드들 (잇기 / 드래그 대안)
   const [detailFor, setDetailFor] = useState<Cluster | null>(null);
-  // 잇기 → 이름 → 한 문장 (한 화면에 하나씩)
-  const [naming, setNaming] = useState<{ step: "name" | "statement"; ids: number[]; name: string } | null>(null);
+  // 잇기 → 이름. 묶음을 한 문장으로 적는 건 "이 묶음 파고들기"의 첫 질문에서 한다.
+  const [naming, setNaming] = useState<{ ids: number[] } | null>(null);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -63,8 +63,8 @@ export default function Define({ idea, onGoGrow }: { idea: Idea; onGoGrow: () =>
     }
   }
 
-  async function createLinked(ids: number[], name: string, statement: string) {
-    let c = await api.createCluster(idea.id, name, statement);
+  async function createLinked(ids: number[], name: string) {
+    let c = await api.createCluster(idea.id, name);
     for (const id of ids) c = await api.addMember(c.id, id);
     setClusters((cs) => [...cs, c]);
     setSelected([]);
@@ -80,40 +80,19 @@ export default function Define({ idea, onGoGrow }: { idea: Idea; onGoGrow: () =>
         ))}
       </ul>
     );
-    if (naming.step === "name")
-      return (
-        <Focus
-          kicker={`정의 · 묶기 · 이은 카드 ${linked.length}장`}
-          title="이 카드들을 한마디로 부른다면?"
-          sub="카드들에 공통으로 흐르는 것을 짧은 이름으로요."
-          links={
-            <button className="link small" onClick={() => setNaming(null)}>
-              카드 다시 고르기
-            </button>
-          }
-        >
-          {list}
-          <Answer key="name" placeholder="예: 묻기 부담, 기다리는 불안" button="다음" onSubmit={(t) => setNaming({ ...naming, step: "statement", name: t.slice(0, 80) })} />
-        </Focus>
-      );
     return (
       <Focus
-        kicker={`정의 · 묶기 · ${naming.name}`}
-        title="이 묶음을 한 문장으로 적어 볼래요?"
-        sub="누가, 어떤 상황에서, 무엇이 불편한지. 5 Whys를 시작할 때 필요해요."
+        kicker={`정의 · 묶기 · 이은 카드 ${linked.length}장`}
+        title="이 카드들을 한마디로 부른다면?"
+        sub="카드들에 공통으로 흐르는 것을 짧은 이름으로요."
         links={
-          <>
-            <button className="link small" onClick={() => createLinked(naming.ids, naming.name, "")}>
-              나중에 적을게요
-            </button>
-            <button className="link small" onClick={() => setNaming({ ...naming, step: "name" })}>
-              이전
-            </button>
-          </>
+          <button className="link small" onClick={() => setNaming(null)}>
+            카드 다시 고르기
+          </button>
         }
       >
         {list}
-        <Answer key="statement" placeholder="예: 와인을 고를 때 물어보기가 부담스럽다" button="묶음 만들기" onSubmit={(t) => createLinked(naming.ids, naming.name, t)} />
+        <Answer key="name" placeholder="예: 묻기 부담, 기다리는 불안" button="묶음 만들기" onSubmit={(t) => createLinked(naming.ids, t.slice(0, 80))} />
       </Focus>
     );
   }
@@ -124,7 +103,10 @@ export default function Define({ idea, onGoGrow }: { idea: Idea; onGoGrow: () =>
       <ClusterDetail
         cluster={cl}
         cards={cl.card_ids.map((id) => cardById.get(id)).filter((c): c is Card => !!c)}
-        onBack={() => setDetailFor(null)}
+        onBack={() => {
+          setDetailFor(null);
+          api.clusters(idea.id).then(setClusters); // 파고들며 적은 한 문장 반영
+        }}
         onGoGrow={onGoGrow}
       />
     );
@@ -156,7 +138,7 @@ export default function Define({ idea, onGoGrow }: { idea: Idea; onGoGrow: () =>
             <button className="ghost" onClick={() => setSelected([])}>
               취소
             </button>
-            <button className="primary" onClick={() => setNaming({ step: "name", ids: selected, name: "" })}>
+            <button className="primary" onClick={() => setNaming({ ids: selected })}>
               {selected.length === 1 ? "이 카드로 묶음 시작" : `${selected.length}장 잇기`}
             </button>
           </div>
@@ -231,14 +213,8 @@ function ClusterBox({
   onOpen: () => void;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: `cluster-${cluster.id}` });
-  const [statement, setStatement] = useState(cluster.statement ?? "");
   const [hints, setHints] = useState<Hint[] | null>(null);
   const [error, setError] = useState("");
-
-  async function saveStatement() {
-    if (statement.trim() === (cluster.statement ?? "")) return;
-    onChange(await api.updateCluster(cluster.id, { statement: statement.trim() }));
-  }
 
   async function loadHints() {
     setError("");
@@ -249,7 +225,7 @@ function ClusterBox({
     }
   }
 
-  const ready = cards.length > 0 && !!cluster.statement?.trim();
+  const ready = cards.length > 0;
 
   return (
     <div ref={setNodeRef} className={`cluster ${isOver ? "over" : ""}`}>
@@ -259,13 +235,7 @@ function ClusterBox({
           삭제
         </button>
       </div>
-      <textarea
-        rows={2}
-        placeholder="이 묶음을 한 문장으로 적어 보세요 (5Whys 전에 필요해요)"
-        value={statement}
-        onChange={(e) => setStatement(e.target.value)}
-        onBlur={saveStatement}
-      />
+      {cluster.statement && <p className="muted small">{cluster.statement}</p>}
       <div className="members">
         {cards.length === 0 && <p className="muted small">카드를 여기로 끌어 놓으세요</p>}
         {cards.map((c) => (
@@ -290,7 +260,7 @@ function ClusterBox({
         <button className="ghost" onClick={loadHints}>
           비슷한 카드 보기
         </button>
-        <button className="primary" disabled={!ready} onClick={onOpen} title={ready ? "" : "카드와 한 문장이 필요해요"}>
+        <button className="primary" disabled={!ready} onClick={onOpen} title={ready ? "" : "카드를 한 장 이상 넣어 주세요"}>
           이 묶음 파고들기
         </button>
       </div>
