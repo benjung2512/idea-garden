@@ -108,7 +108,7 @@ export default function Notes({ onGrow }: { onGrow: (idea: Idea) => void }) {
           ref={inputRef}
           rows={3}
           value={draft}
-          placeholder="오늘 불편했던 것, 떠오른 생각을 그냥 적어 보세요"
+          placeholder="오늘의 아이디어, 떠오른 생각을 그냥 적어 보세요"
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {

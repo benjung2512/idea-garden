@@ -16,10 +16,11 @@ type Screen =
   | { s: "cards" }
   | { s: "ready" };
 
-/** 정의로 넘어가자고 권하는 기준 (규칙만, AI 판단 없음): 카드 7장 이상 + 다섯 갈래 중 4갈래 이상, 또는 카드 10장 이상 */
-const READY_CARDS = 7;
+/** 정의로 넘어가자고 권하는 기준 (규칙만, AI 판단 없음): 카드 5장 이상 + 다섯 갈래 중 4갈래 이상, 또는 카드 8장 이상.
+ * 기준 전이라도 카드가 한 장이라도 있으면 사용자가 직접 넘어갈 수 있다. */
+const READY_CARDS = 5;
 const READY_LENSES = 4;
-const READY_CARDS_ANY = 10;
+const READY_CARDS_ANY = 8;
 /** "조금 더 모을게요" 뒤에는 카드가 이만큼 더 모이면 다시 권한다 */
 const ASK_AGAIN_AFTER = 3;
 const snoozeKey = (ideaId: number) => `idea-garden-discover-ready-${ideaId}`;
@@ -127,7 +128,7 @@ export default function Discover({ idea, onNext }: { idea: Idea; onNext: () => v
       <button className="link small" onClick={() => setScreen({ s: "cards" })}>
         모은 카드 {cards.length}장
       </button>
-      {ready && (
+      {cards.length > 0 && (
         <button className="link small" onClick={onNext}>
           정의로 넘어가기
         </button>
