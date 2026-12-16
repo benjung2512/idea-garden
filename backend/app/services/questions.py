@@ -66,7 +66,9 @@ async def ask(
     previous_questions: list[str] | None = None,
     fixed_index: int | None = None,
     fixed_pool: list[str] | None = None,
+    opener: str | None = None,
 ) -> Asked:
+    """opener가 있으면 AI를 부르지 않고 그 문장을 그대로 질문으로 쓴다 (갈래 첫 질문 등)."""
     route = state.router.route(question_type)
     spec = state.prompts.get(route.prompt)
     prompt = state.prompts.build(route.prompt, **variables)
@@ -77,7 +79,10 @@ async def ask(
     tokens_in = tokens_out = 0
     cost = 0.0
 
-    for attempt in (1, 2):  # 검증 실패 시 한 번 더
+    if opener:
+        data = {"question": opener, "reason": "여는 질문 (고정 후보 중 무작위)"}
+        reason_parts.append("→ 여는 질문")
+    for attempt in (1, 2) if not opener else ():  # 검증 실패 시 한 번 더
         try:
             res = await state.llm.generate(prompt, route.tier, spec.output_schema)
         except AllProvidersFailed as e:

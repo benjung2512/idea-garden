@@ -319,6 +319,7 @@ class TestIn(BaseModel):
 
     hypothesis: str = Field(min_length=1, max_length=1000)
     action: str = Field(min_length=1, max_length=1000)
+    audience: str | None = Field(default=None, max_length=500)
     success_criterion: str = Field(min_length=1, max_length=500)
     on_fail: FailStage
     check_after_days: int = Field(default=7, ge=0, le=60)
@@ -329,10 +330,13 @@ class TestPatch(BaseModel):
 
     hypothesis: str | None = Field(default=None, min_length=1, max_length=1000)
     action: str | None = Field(default=None, min_length=1, max_length=1000)
+    audience: str | None = Field(default=None, max_length=500)
     success_criterion: str | None = Field(default=None, min_length=1, max_length=500)
     on_fail: FailStage | None = None
     result: str | None = Field(default=None, max_length=2000)
     learned: str | None = Field(default=None, max_length=2000)
+    quote: str | None = Field(default=None, max_length=2000)
+    met: Literal["yes", "no", "unclear"] | None = None
     decision: Literal["keep", "modify", "drop"] | None = None
 
 
@@ -344,11 +348,14 @@ class TestOut(BaseModel):
     solution_id: int
     hypothesis: str
     action: str
+    audience: str | None = None
     success_criterion: str
     on_fail: str
     due_at: datetime
     result: str | None
     learned: str | None
+    met: str | None = None
+    quote: str | None = None
     decision: str | None
     decided_at: datetime | None
     created_at: datetime

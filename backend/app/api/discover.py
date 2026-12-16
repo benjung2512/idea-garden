@@ -5,6 +5,7 @@
 3. Discover: 그 주제 안에서 문제 인식을 발산한다 (POST /ideas/{id}/cards).
    카드마다 구체 질문(concrete) / 해결책형이면 되돌리기 질문(revert).
 """
+import random
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -17,6 +18,7 @@ from app.core.limits import check_daily_limit
 from app.core.security import current_user
 from app.deps import AppState
 from app.models import Cluster, ClusterMember, Idea, ProblemCard, ProblemDefinition, QuestionLog, User
+from app.services import rewards
 from app.schemas import CardOut, DiscoverAskIn, IdeaIn, IdeaOut, IdeaPatch, ProblemCardIn, QuestionOut, RevertIn
 from app.services.questions import ask, classify_solution_form
 
@@ -48,7 +50,12 @@ def idea_out(db: Session, idea: Idea) -> IdeaOut:
 
 
 @router.post("/ideas", response_model=IdeaOut)
-def create_idea(body: IdeaIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def create_idea(
+    body: IdeaIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+    state: AppState = Depends(get_state),
+):
     """메인 기록: 원문 그대로 저장만 한다. 정리는 키우기를 시작한 뒤에.
 
     다른 주제를 키우다 "방금 떠오른 아이디어"로 적은 것이면 origin_idea_id·origin_stage로 출처를 남긴다.
@@ -63,6 +70,8 @@ def create_idea(body: IdeaIn, db: Session = Depends(get_db), user: User = Depend
         origin_stage=body.origin_stage if body.origin_idea_id is not None else None,
     )
     db.add(idea)
+    db.flush()
+    rewards.grant_for_idea(db, state.settings, user.id, idea.id)  # 기록하면 리워드 (하루 상한)
     db.commit()
     return idea_out(db, idea)
 
@@ -198,7 +207,11 @@ async def discover_ask(
     answered = [q for q in logs if q.answer_text][-RECENT_QA:]
     qa = "\n".join(f"- Q: {q.question_text}\n  A: {q.answer_text}" for q in answered) or "(아직 없음)"
     same_lens = [q.question_text for q in logs if _lens_of(q) == lens]
-    pool = state.prompts.get("discover").fixed_map.get(lens) or []
+    spec = state.prompts.get("discover")
+    pool = spec.fixed_map.get(lens) or []
+    # 갈래의 첫 질문은 AI 없이, 사용자와 고른 가벼운 후보 중 하나를 무작위로
+    openers = spec.openers.get(lens) or []
+    opener = random.choice(openers) if openers and not same_lens else None
 
     asked = await ask(
         db,
@@ -218,6 +231,7 @@ async def discover_ask(
         previous_questions=[q.question_text for q in logs],
         fixed_index=len(same_lens),
         fixed_pool=list(pool) if isinstance(pool, list) else [pool],
+        opener=opener,
     )
     asked.log.raw_output = {**(asked.log.raw_output or {}), "lens": lens}
     db.commit()

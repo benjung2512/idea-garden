@@ -180,11 +180,17 @@ export interface SolutionTest {
   solution_id: number;
   hypothesis: string;
   action: string;
+  /** 누구에게, 몇 명 (성공 기준의 분모) */
+  audience: string | null;
   success_criterion: string;
   on_fail: FailStage;
   due_at: string;
   result: string | null;
   learned: string | null;
+  /** 기준과 비교해 사용자가 고른 것 */
+  met: "yes" | "no" | "unclear" | null;
+  /** 기억에 남는 반응·말 한마디 */
+  quote: string | null;
   decision: "keep" | "modify" | "drop" | null;
   decided_at: string | null;
   created_at: string;

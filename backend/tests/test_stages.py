@@ -204,3 +204,21 @@ def test_other_user_cannot_access_definition(client, auth, definition):
     h = {"Authorization": f"Bearer {other['token']}"}
     assert client.get(f"/api/definitions/{definition}/solutions", headers=h).status_code == 404
     assert client.post(f"/api/definitions/{definition}/scamper", json={}, headers=h).status_code == 404
+
+
+def test_discover_openers_random_first_question(client, auth):
+    """갈래의 첫 질문은 AI 없이 여는 질문 후보 중 하나, 두 번째부터는 평소대로."""
+    from tests.helpers import grow
+
+    idea_id, _ = grow(client, auth, ["와인 고를 때 뭘 사야 할지 모르겠다"])
+    openers = [
+        "이 아이디어가 떠오른 순간, 무슨 일이 있었어요?",
+        "이 불편함, 왜 생기는 것 같아요? 짐작이라도 괜찮아요.",
+        "이게 잘 될 것 같다고 느낀 이유를 한 줄로 적어 볼래요?",
+    ]
+    q1 = client.post(f"/api/ideas/{idea_id}/discover", json={"lens": "assumption"}, headers=auth).json()
+    assert q1["question_text"] in openers and q1["model_provider"] == "fixed"
+    q2 = client.post(f"/api/ideas/{idea_id}/discover", json={"lens": "assumption"}, headers=auth).json()
+    assert q2["question_text"] not in openers
+    v = client.post(f"/api/ideas/{idea_id}/discover", json={"lens": "verify"}, headers=auth).json()
+    assert "밖에서 확인" in v["question_text"]

@@ -34,10 +34,13 @@ interface DB {
   reactions: Json[];
   missions: Json[];
   tests: Json[];
+  rewards: Json[];
+  /** 체험판: "30개 더 쓰기"로 늘린 오늘 한도 { 날짜: 늘린 개수 } */
+  extraLimit?: Record<string, number>;
 }
 
 function fresh(): DB {
-  return { seq: 1, users: [], ideas: [], cards: [], clusters: [], questions: [], evals: [], defs: [], solutions: [], scores: {}, oneLine: [], feed: [], reactions: [], missions: [], tests: [] };
+  return { seq: 1, users: [], ideas: [], cards: [], clusters: [], questions: [], evals: [], defs: [], solutions: [], scores: {}, oneLine: [], feed: [], reactions: [], missions: [], tests: [], rewards: [] };
 }
 
 let mem: DB | null = null;
@@ -51,6 +54,7 @@ function load(): DB {
   }
   mem.missions ??= []; // 이전 버전에서 저장한 기록에도 새 칸을 붙인다
   mem.tests ??= [];
+  mem.rewards ??= [];
   if (!mem.feed.length) seedFeed(mem);
   return mem;
 }
@@ -117,11 +121,11 @@ function seedFeed(db: DB) {
 // ---------------- 고정 질문 (backend/prompts/*.yaml 과 같은 문구) ----------------
 const FIXED: Record<string, string[]> = {
   // 발견 단계 갈래별 질문 (backend/prompts/discover.yaml 의 fixed_map 과 같게)
-  "discover:assumption": ["이 주제에서 '당연히 그렇다'고 믿고 있는 것 하나는 무엇인가요?", "이 불편함이 생기는 이유를 지금은 무엇이라고 짐작하고 있나요?", "이게 정말 문제라고 생각하게 된 근거는 무엇인가요?", "같은 상황을 전혀 불편해하지 않는 사람이 있다면 왜일까요?"],
+  "discover:assumption": ["친구가 \"그거 진짜 불편해?\" 하고 물으면 뭐라고 답할 것 같아요?", "이 주제에서 '당연히 그렇다'고 믿고 있는 것 하나는 무엇인가요?", "이게 정말 문제라고 생각하게 된 근거는 무엇인가요?", "같은 상황을 전혀 불편해하지 않는 사람이 있다면 왜일까요?"],
   "discover:who": ["이 불편함을 나 말고 또 누가 겪고 있을까요?", "이 상황에서 가장 크게 손해 보는 사람은 누구인가요?", "이 불편함과 얽혀 있는 사람이나 기관을 떠올려 볼래요?", "이 불편함을 만드는 쪽에 있는 사람은 누구일까요?"],
-  "discover:context": ["하루 중 이 불편함이 시작되는 순간은 언제인가요?", "그 장면 바로 앞과 바로 뒤에는 무슨 일이 있나요?", "이 불편함이 가장 심해지는 장소나 조건은 어디인가요?", "마지막으로 이 불편을 겪은 날을 처음부터 따라가 볼래요?"],
+  "discover:context": ["하루 중 이 불편함을 경험하는 순간은 언제인가요?", "그 장면 바로 앞과 바로 뒤에는 무슨 일이 있나요?", "이 불편함이 가장 심해지는 장소나 조건은 어디인가요?", "마지막으로 이 불편을 겪은 날을 처음부터 따라가 볼래요?"],
   "discover:workaround": ["지금은 이 불편함을 어떻게 넘기고 있나요?", "이걸 버티느라 쓰는 시간이나 돈은 얼마나 되나요?", "이 문제를 덜어 주려는 서비스나 방법을 써 본 적 있나요?", "그 방법들이 여전히 아쉬운 점은 무엇인가요?"],
-  "discover:verify": ["이 불편함을 직접 물어볼 수 있는 사람 한 명은 누구인가요?", "그 사람에게 가장 먼저 묻고 싶은 것은 무엇인가요?", "직접 가서 지켜보면 좋을 장소와 시간은 언제인가요?", "지금 짐작 중에 가장 먼저 확인해 봐야 할 것은 무엇인가요?"],
+  "discover:verify": ["이 불편함이 진짜 있는지 밖에서 확인하려면, 누구에게 묻거나 어디를 찾아보면 될까요?", "누군가에게 물어본다면, 가장 먼저 묻고 싶은 것은 무엇인가요?", "직접 가서 지켜보면 좋을 장소와 시간은 언제인가요?", "지금 짐작 중에 가장 먼저 확인해 봐야 할 것은 무엇인가요?"],
   concrete: [
     "이 불편함을 마지막으로 겪은 건 언제였나요?",
     "그때 어디에서, 무엇을 하던 중이었나요?",
@@ -136,11 +140,11 @@ const FIXED: Record<string, string[]> = {
   ],
   revert: ["이 아이디어를 떠올린 순간, 무엇이 불편했나요?", "이게 없어서 곤란했던 장면이 있었나요?", "이 아이디어가 해결하려는 불편함을 한 문장으로 적어 볼래요?"],
   "5whys": [
-    "왜 그게 불편하다고 느껴졌을까요?",
-    "방금 말한 그 이유는 왜 생겼을까요?",
-    "그 상황이 계속 반복되는 이유는 무엇일까요?",
-    "사람들이 그걸 그냥 참고 넘어가는 이유는 무엇일까요?",
-    "결국 가장 밑바닥에 있는 이유는 무엇이라고 생각하나요?",
+    "이 일이 특히 불편하게 느껴지는 건 왜일까요?",
+    "방금 적은 일은 무엇 때문에 생기는 걸까요?",
+    "그 일이 한 번으로 끝나지 않고 자꾸 생기는 건 왜일까요?",
+    "다들 알면서도 그 방식을 바꾸지 않는 건 왜일까요?",
+    "결국 사람들이 이 일에서 진짜 바라는 건 뭘까요?",
   ],
   paradox: [
     "이 불편함이 그렇게 싫은데도 계속 그 방식을 쓰게 되는 이유는 무엇일까요?",
@@ -152,6 +156,15 @@ const FIXED: Record<string, string[]> = {
     "두 묶음의 불편함이 같은 순간에 함께 일어난 적이 있나요?",
     "한 묶음이 해결되면 다른 묶음에는 어떤 일이 생길까요?",
   ],
+};
+// 갈래별 첫 질문: 이 중 하나를 무작위로 (backend/prompts/discover.yaml 의 openers 와 같게)
+const OPENERS: Record<string, string[]> = {
+  assumption: [
+    "이 아이디어가 떠오른 순간, 무슨 일이 있었어요?",
+    "이 불편함, 왜 생기는 것 같아요? 짐작이라도 괜찮아요.",
+    "이게 잘 될 것 같다고 느낀 이유를 한 줄로 적어 볼래요?",
+  ],
+  verify: ["이 불편함이 진짜 있는지 밖에서 확인하려면, 누구에게 묻거나 어디를 찾아보면 될까요?"],
 };
 const SCAMPER: Record<string, string> = {
   substitute: "지금 떠올린 방법에서 사람, 장소, 도구 중 하나를 바꾼다면 무엇으로 바꿀 수 있을까요?",
@@ -185,10 +198,12 @@ const qOut = (q: Json) => {
 };
 
 const DAILY_LIMIT = 30;
+const REWARD = { per_idea: 1, idea_daily_max: 3, story_cost: 5 }; // backend/app/core/config.py 와 같게
 function checkLimit(db: DB, uid: number) {
   const today = new Date().toDateString();
   const n = db.questions.filter((q) => q.user_id === uid && q.question_text && new Date(q.created_at).toDateString() === today).length;
-  if (n >= DAILY_LIMIT) throw new DemoError(429, { code: "daily_limit", message: `오늘 받을 수 있는 질문 ${DAILY_LIMIT}개를 모두 썼어요.` });
+  const limit = DAILY_LIMIT + (db.extraLimit?.[today] ?? 0);
+  if (n >= limit) throw new DemoError(429, { code: "daily_limit", message: `오늘 받을 수 있는 질문 ${limit}개를 모두 썼어요.` });
 }
 
 // ---------------- 공통 조회 ----------------
@@ -277,6 +292,10 @@ on("POST", "/ideas", (_m, b, db, uid) => {
     origin_idea_id: b.origin_idea_id ?? null, origin_stage: b.origin_idea_id ? b.origin_stage ?? null : null, created_at: now(),
   };
   db.ideas.push(i);
+  // 기록하면 리워드 (하루 상한) — backend/app/services/rewards.py 와 같은 규칙
+  const today = new Date().toDateString();
+  if (db.rewards.filter((r) => r.user_id === uid && r.reason === "idea" && new Date(r.created_at).toDateString() === today).length < REWARD.idea_daily_max)
+    db.rewards.push({ user_id: uid, delta: REWARD.per_idea, reason: "idea", created_at: now() });
   return ideaOut(db, i);
 });
 on("GET", "/ideas", (_m, _b, db, uid) => {
@@ -335,7 +354,8 @@ on("POST", "/ideas/:id/discover", (m, b, db, uid) => {
   const count = (k: string) => logs.filter((q) => q.raw_output?.lens === k).length;
   const lens: string = b?.lens ?? LENS_ORDER.reduce((best, k) => (count(k) < count(best) ? k : best), LENS_ORDER[0]);
   const prev = logs.filter((q) => q.raw_output?.lens === lens).map((q) => q.question_text);
-  const text = pickFixed(`discover:${lens}`, prev, prev.length);
+  const openers = OPENERS[lens];
+  const text = !prev.length && openers ? openers[Math.floor(Math.random() * openers.length)] : pickFixed(`discover:${lens}`, prev, prev.length);
   return qOut(newQuestion(db, uid, "discover", "idea", i.id, text, { question: text, lens }));
 });
 on("PATCH", "/cards/:id", (m, b, db, uid) => {
@@ -436,10 +456,8 @@ on("POST", "/clusters/:id/fivewhys/next", (m, _b, db, uid) => {
   if (!c.statement?.trim()) throw new DemoError(400, "묶음을 한 문장으로 먼저 적어 주세요");
   checkLimit(db, uid);
   const prev = whys(db, c.id).map((q) => q.question_text);
-  const last = whys(db, c.id).filter((q) => q.answer_text).pop();
-  let text = pickFixed("5whys", prev, st.depth);
-  if (last && st.depth > 0) text = `“${last.answer_text.slice(0, 24)}” ${st.depth < 4 ? "그건 왜 그럴까요?" : "그 밑에는 어떤 이유가 있을까요?"}`;
-  if (prev.includes(text)) text = pickFixed("5whys", prev, st.depth);
+  // 깊이마다 보는 곳이 다른 고정 질문 (backend/prompts/fivewhys.yaml v2). 바로 앞 답은 화면이 질문 위에 보여 준다.
+  const text = pickFixed("5whys", prev, st.depth);
   newQuestion(db, uid, "5whys", "cluster", c.id, text);
   return whysState(db, c.id);
 });
@@ -711,10 +729,10 @@ on("POST", "/solutions/:id/tests", (m, b, db, uid) => {
   const s = own(db.solutions, uid, +m[1], "해결책");
   const days = b.check_after_days ?? 7;
   const t = {
-    id: id(db), solution_id: s.id, user_id: uid, hypothesis: b.hypothesis.trim(), action: b.action.trim(),
+    id: id(db), solution_id: s.id, user_id: uid, hypothesis: b.hypothesis.trim(), action: b.action.trim(), audience: b.audience?.trim() || null,
     success_criterion: b.success_criterion.trim(), on_fail: b.on_fail,
     due_at: new Date(Date.now() + days * 86400000).toISOString(),
-    result: null, learned: null, decision: null, decided_at: null, created_at: now(),
+    result: null, learned: null, met: null, quote: null, decision: null, decided_at: null, created_at: now(),
   };
   db.tests.push(t);
   return testOut(t);
@@ -722,13 +740,35 @@ on("POST", "/solutions/:id/tests", (m, b, db, uid) => {
 on("PATCH", "/tests/:id", (m, b, db, uid) => {
   const t = own(db.tests, uid, +m[1], "테스트");
   for (const k of ["hypothesis", "action", "success_criterion", "on_fail"]) if (b[k] !== undefined && b[k] !== null) t[k] = typeof b[k] === "string" ? b[k].trim() : b[k];
-  for (const k of ["result", "learned"]) if (b[k] !== undefined && b[k] !== null) t[k] = b[k].trim() || null;
+  if (b.met) t.met = b.met;
+  for (const k of ["result", "learned", "quote", "audience"]) if (b[k] !== undefined && b[k] !== null) t[k] = b[k].trim() || null;
   if (b.decision) {
     if (!(t.result ?? "").trim()) throw new DemoError(400, "결과를 먼저 적어 주세요");
     t.decision = b.decision;
     t.decided_at = now();
   }
   return testOut(t);
+});
+
+// 리워드 · AI 이야기 정리 (체험판은 AI 대신 적은 내용을 이어 붙인다)
+const balanceOf = (db: DB, uid: number) => db.rewards.filter((r) => r.user_id === uid).reduce((a, r) => a + r.delta, 0);
+on("GET", "/rewards", (_m, _b, db, uid) => ({ balance: balanceOf(db, uid), story_cost: REWARD.story_cost, per_idea: REWARD.per_idea, idea_daily_max: REWARD.idea_daily_max }));
+on("POST", "/definitions/:id/story", (m, _b, db, uid) => {
+  const d = own(db.defs, uid, +m[1], "문제 정의");
+  const have = balanceOf(db, uid);
+  if (have < REWARD.story_cost) throw new DemoError(402, { code: "not_enough_reward", message: `리워드가 부족해요 (보유 ${have} / 필요 ${REWARD.story_cost})` });
+  const sols = solsOf(db, d.id);
+  const ts = db.tests.filter((t) => sols.some((x) => x.id === t.solution_id));
+  const t = ts[ts.length - 1];
+  const card = db.oneLine.filter((c) => c.definition_id === d.id).sort((a, b) => b.version - a.version)[0];
+  let text = `${d.who}는 ${d.need}을(를) 원하지만, ${d.insight} 그래서 "${d.hmw_text}"라는 질문에서 출발해 ${sols[0]?.text ?? "해결책"}을(를) 떠올렸다.`;
+  text += t ? ` ${t.audience ?? "사람들"}에게 ${t.action}을(를) 해 보니 ${t.result ?? "아직 결과 전"}${t.learned ? `였고, ${t.learned}는 것을 알게 됐다.` : "."}` : " 아직 시험 전이다.";
+  if (card) text += ` 한 문장으로는 "${card.sentence}".`;
+  text = `(체험판 정리) ${text}`.slice(0, 300);
+  const q = newQuestion(db, uid, "story", "definition", d.id, "", { text });
+  q.question_text = "";
+  db.rewards.push({ user_id: uid, delta: -REWARD.story_cost, reason: "story", created_at: now() });
+  return { text, balance: balanceOf(db, uid), log_id: q.id };
 });
 
 // ---------------- 진입점 ----------------
@@ -738,6 +778,14 @@ export function demoLogin(nickname: string) {
   if (!u) db.users.push((u = { id: id(db), nickname }));
   save();
   return { token: `demo.${u.id}`, user_id: u.id, nickname: u.nickname };
+}
+
+/** 체험판 전용: 오늘 질문 한도를 30개 더 늘린다 */
+export function demoExtendLimit() {
+  const db = load();
+  const today = new Date().toDateString();
+  db.extraLimit = { [today]: (db.extraLimit?.[today] ?? 0) + DAILY_LIMIT };
+  save();
 }
 
 export function demoReset() {

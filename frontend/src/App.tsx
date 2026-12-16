@@ -3,7 +3,8 @@ import { api, auth, IS_DEMO } from "./api";
 import Login from "./screens/Login";
 import Notes from "./screens/Notes";
 import Journeys from "./screens/Journeys";
-import type { Idea } from "./types";
+import SparkButton from "./components/SparkButton";
+import type { Idea, Stage } from "./types";
 
 type Tab = "notes" | "grow";
 
@@ -12,6 +13,16 @@ export default function App() {
   const [checking, setChecking] = useState(!!auth.token);
   const [tab, setTab] = useState<Tab>("notes");
   const [growing, setGrowing] = useState<Idea | null>(null); // 키우기 탭에서 열어 둔 기록
+  const [stage, setStage] = useState<Stage | null>(null); // 키우는 주제의 지금 단계 (떠오른 아이디어 출처)
+  const [limitHit, setLimitHit] = useState(false); // 체험판: 하루 질문 한도에 닿음
+  const [refresh, setRefresh] = useState(0); // 한도를 늘린 뒤 화면을 다시 불러오기
+
+  useEffect(() => {
+    if (!IS_DEMO) return;
+    const on = () => setLimitHit(true);
+    window.addEventListener("demo-daily-limit", on);
+    return () => window.removeEventListener("demo-daily-limit", on);
+  }, []);
 
   useEffect(() => {
     if (!auth.token) return;
@@ -29,6 +40,8 @@ export default function App() {
     <div className="app">
       <header className="top">
         <span className="brand">🌱 아이디어 정원</span>
+        {/* 어느 화면에서든 떠오른 아이디어를 바로 적는다 */}
+        <SparkButton key={`${growing?.id ?? 0}-${stage ?? ""}`} ideaId={tab === "grow" && stage ? growing?.id : undefined} stage={tab === "grow" ? stage ?? undefined : undefined} />
         <button
           className="link"
           onClick={async () => {
@@ -37,10 +50,26 @@ export default function App() {
             setNickname(null);
           }}
         >
-          {nickname} · {IS_DEMO ? "처음부터" : "나가기"}
+          <span className="top-name">{nickname} · </span>
+          {IS_DEMO ? "처음부터" : "나가기"}
         </button>
       </header>
-      <main>
+      {limitHit && (
+        <div className="demo-limit">
+          <span className="small">오늘 질문을 다 썼어요. 체험판이라 더 쓸 수 있어요.</span>
+          <button
+            className="primary"
+            onClick={async () => {
+              (await import("./demo/mockApi")).demoExtendLimit();
+              setLimitHit(false);
+              setRefresh((r) => r + 1);
+            }}
+          >
+            30개 더 쓰기
+          </button>
+        </div>
+      )}
+      <main key={refresh}>
         {tab === "notes" && (
           <Notes
             onGrow={(idea) => {
@@ -49,7 +78,7 @@ export default function App() {
             }}
           />
         )}
-        {tab === "grow" && <Journeys key={growing?.id ?? 0} open={growing} onOpen={setGrowing} />}
+        {tab === "grow" && <Journeys key={growing?.id ?? 0} open={growing} onOpen={setGrowing} onStage={setStage} />}
       </main>
       <nav className="tabs">
         <button className={tab === "notes" ? "on" : ""} onClick={() => setTab("notes")}>

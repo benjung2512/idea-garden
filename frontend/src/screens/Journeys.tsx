@@ -8,6 +8,7 @@ import SparkButton from "../components/SparkButton";
 
 export type JourneyStage = "discover" | "define" | "grow";
 type Stage = JourneyStage;
+type FlowStage = import("../types").Stage;
 
 const STAGES: { key: Stage; label: string }[] = [
   { key: "discover", label: "1. 발견" },
@@ -19,9 +20,12 @@ const STAGES: { key: Stage; label: string }[] = [
 export default function Journeys({
   open,
   onOpen,
+  onStage,
 }: {
   open: Idea | null;
   onOpen: (idea: Idea | null) => void;
+  /** 지금 보고 있는 단계 (위쪽 "떠오른 아이디어 적기"가 출처로 남긴다) */
+  onStage: (s: FlowStage | null) => void;
 }) {
   const [ideas, setIdeas] = useState<Idea[]>([]);
 
@@ -29,7 +33,7 @@ export default function Journeys({
     if (!open) api.ideas(true).then(setIdeas);
   }, [open]);
 
-  if (open) return <Journey idea={open} onBack={() => onOpen(null)} />;
+  if (open) return <Journey idea={open} onBack={() => onOpen(null)} onStage={onStage} />;
 
   return (
     <section>
@@ -48,12 +52,16 @@ export default function Journeys({
   );
 }
 
-function Journey({ idea, onBack }: { idea: Idea; onBack: () => void }) {
+function Journey({ idea, onBack, onStage }: { idea: Idea; onBack: () => void; onStage: (s: FlowStage | null) => void }) {
   // 처음 열면 진행 상황에 맞는 단계로
   const [stage, setStage] = useState<Stage>(
     idea.definition_count > 0 ? "grow" : idea.cluster_count > 0 ? "define" : "discover",
   );
   const [growStep, setGrowStep] = useState<"develop" | "deliver">("develop");
+  useEffect(() => {
+    onStage(stage === "grow" ? growStep : stage);
+  }, [stage, growStep]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => onStage(null), []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <section>
       <button className="link" onClick={onBack}>
@@ -62,7 +70,6 @@ function Journey({ idea, onBack }: { idea: Idea; onBack: () => void }) {
       <div className="seed">
         <span className="small muted">키우는 중</span>
         <p>{idea.raw_text}</p>
-        <SparkButton ideaId={idea.id} stage={stage === "grow" ? growStep : stage} />
       </div>
       <div className="seg stages">
         {STAGES.map((s) => (

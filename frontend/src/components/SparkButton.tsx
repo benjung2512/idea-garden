@@ -7,7 +7,7 @@ import { STAGE_KO } from "../types";
  * 어느 단계에서든 "방금 떠오른 아이디어"를 흐름을 끊지 않고 한 줄로 적어 둔다.
  * 메인 기록으로 저장되고, 어느 주제의 어느 단계에서 떠올랐는지 함께 남는다.
  */
-export default function SparkButton({ ideaId, stage }: { ideaId: number; stage: Stage }) {
+export default function SparkButton({ ideaId, stage }: { ideaId?: number; stage?: Stage }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [saved, setSaved] = useState(false);
@@ -17,7 +17,7 @@ export default function SparkButton({ ideaId, stage }: { ideaId: number; stage: 
     if (!text.trim()) return;
     setBusy(true);
     try {
-      await api.createIdea(text.trim(), { origin_idea_id: ideaId, origin_stage: stage });
+      await api.createIdea(text.trim(), ideaId && stage ? { origin_idea_id: ideaId, origin_stage: stage } : undefined);
       setText("");
       setSaved(true);
       setTimeout(() => {
@@ -42,7 +42,9 @@ export default function SparkButton({ ideaId, stage }: { ideaId: number; stage: 
         <p>🌱 기록하기 탭에 심었어요. 지금 하던 걸 이어서 하세요.</p>
       ) : (
         <>
-          <p className="small muted">{STAGE_KO[stage]} 단계를 하다 떠오른 것, 한 줄이면 충분해요. 나중에 따로 키울 수 있어요.</p>
+          <p className="small muted">
+            {stage ? `${STAGE_KO[stage]} 단계를 하다 떠오른 것, ` : "방금 떠오른 것, "}한 줄이면 충분해요. 나중에 따로 키울 수 있어요.
+          </p>
           <textarea
             rows={2}
             autoFocus

@@ -71,6 +71,8 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
       if (err instanceof DemoError) {
         if (err.status === 401) auth.clear();
         const d = err.detail as { message?: string; code?: string } | string;
+        // 체험판: 하루 질문 한도에 닿으면 화면 위에 "30개 더 쓰기" 버튼을 띄운다 (App.tsx)
+        if (typeof d === "object" && d?.code === "daily_limit") window.dispatchEvent(new Event("demo-daily-limit"));
         throw new ApiError(err.status, typeof d === "string" ? d : d?.message ?? "문제가 생겼어요.", typeof d === "object" ? d?.code : undefined);
       }
       throw err;
@@ -135,7 +137,8 @@ export const api = {
 
   // Define
   clusters: (ideaId: number) => req<Cluster[]>("GET", `/ideas/${ideaId}/clusters`),
-  createCluster: (ideaId: number, name: string) => req<Cluster>("POST", `/ideas/${ideaId}/clusters`, { name }),
+  createCluster: (ideaId: number, name: string, statement?: string) =>
+    req<Cluster>("POST", `/ideas/${ideaId}/clusters`, { name, statement: statement || null }),
   updateCluster: (id: number, b: { name?: string; statement?: string }) => req<Cluster>("PATCH", `/clusters/${id}`, b),
   deleteCluster: (id: number) => req<void>("DELETE", `/clusters/${id}`),
   addMember: (id: number, card_id: number, added_by: "user" | "hint" = "user") =>
@@ -186,13 +189,17 @@ export const api = {
   tests: (sid: number) => req<SolutionTest[]>("GET", `/solutions/${sid}/tests`),
   addTest: (
     sid: number,
-    b: { hypothesis: string; action: string; success_criterion: string; on_fail: FailStage; check_after_days: number },
+    b: { hypothesis: string; audience?: string; action: string; success_criterion: string; on_fail: FailStage; check_after_days: number },
   ) => req<SolutionTest>("POST", `/solutions/${sid}/tests`, b),
   editTest: (
     id: number,
-    b: Partial<Pick<SolutionTest, "hypothesis" | "action" | "success_criterion" | "on_fail" | "result" | "learned" | "decision">>,
+    b: Partial<Pick<SolutionTest, "hypothesis" | "audience" | "action" | "success_criterion" | "on_fail" | "result" | "learned" | "met" | "quote" | "decision">>,
   ) => req<SolutionTest>("PATCH", `/tests/${id}`, b),
   dueTests: () => req<DueTest[]>("GET", "/tests/due"),
+
+  // 리워드 · AI 이야기 정리 (리워드로만)
+  rewards: () => req<{ balance: number; story_cost: number; per_idea: number; idea_daily_max: number }>("GET", "/rewards"),
+  story: (did: number) => req<{ text: string; balance: number; log_id: number }>("POST", `/definitions/${did}/story`),
 
   // 정보 피드 (목업)
   feed: (tag?: string) => req<FeedItem[]>("GET", `/feed${tag ? `?tag=${encodeURIComponent(tag)}` : ""}`),
