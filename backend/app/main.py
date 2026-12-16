@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import auth, define, define_more, deliver, develop, discover, feed, questions
+from app.api import auth, define, define_more, deliver, develop, discover, feed, field_tests, missions, questions
 from app.core.config import Settings, get_settings
 from app.core.db import get_db, init_engine
 from app.deps import build_state
@@ -51,6 +51,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         define_more.router,
         develop.router,
         deliver.router,
+        field_tests.router,
+        missions.router,
         feed.router,
         questions.router,
     ):

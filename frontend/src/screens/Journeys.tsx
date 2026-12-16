@@ -4,8 +4,10 @@ import type { Idea } from "../types";
 import Discover from "./Discover";
 import Define from "./Define";
 import Grow, { GardenExtras } from "./Grow";
+import SparkButton from "../components/SparkButton";
 
-export type Stage = "discover" | "define" | "grow";
+export type JourneyStage = "discover" | "define" | "grow";
+type Stage = JourneyStage;
 
 const STAGES: { key: Stage; label: string }[] = [
   { key: "discover", label: "1. 발견" },
@@ -51,6 +53,7 @@ function Journey({ idea, onBack }: { idea: Idea; onBack: () => void }) {
   const [stage, setStage] = useState<Stage>(
     idea.definition_count > 0 ? "grow" : idea.cluster_count > 0 ? "define" : "discover",
   );
+  const [growStep, setGrowStep] = useState<"develop" | "deliver">("develop");
   return (
     <section>
       <button className="link" onClick={onBack}>
@@ -59,6 +62,7 @@ function Journey({ idea, onBack }: { idea: Idea; onBack: () => void }) {
       <div className="seed">
         <span className="small muted">키우는 중</span>
         <p>{idea.raw_text}</p>
+        <SparkButton ideaId={idea.id} stage={stage === "grow" ? growStep : stage} />
       </div>
       <div className="seg stages">
         {STAGES.map((s) => (
@@ -69,7 +73,7 @@ function Journey({ idea, onBack }: { idea: Idea; onBack: () => void }) {
       </div>
       {stage === "discover" && <Discover idea={idea} onNext={() => setStage("define")} />}
       {stage === "define" && <Define idea={idea} onGoGrow={() => setStage("grow")} />}
-      {stage === "grow" && <Grow ideaId={idea.id} />}
+      {stage === "grow" && <Grow ideaId={idea.id} nav={{ onGoStage: setStage, onStep: setGrowStep }} />}
     </section>
   );
 }

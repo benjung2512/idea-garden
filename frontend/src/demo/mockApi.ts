@@ -32,10 +32,12 @@ interface DB {
   oneLine: Json[];
   feed: Json[];
   reactions: Json[];
+  missions: Json[];
+  tests: Json[];
 }
 
 function fresh(): DB {
-  return { seq: 1, users: [], ideas: [], cards: [], clusters: [], questions: [], evals: [], defs: [], solutions: [], scores: {}, oneLine: [], feed: [], reactions: [] };
+  return { seq: 1, users: [], ideas: [], cards: [], clusters: [], questions: [], evals: [], defs: [], solutions: [], scores: {}, oneLine: [], feed: [], reactions: [], missions: [], tests: [] };
 }
 
 let mem: DB | null = null;
@@ -47,6 +49,8 @@ function load(): DB {
   } catch {
     mem = fresh();
   }
+  mem.missions ??= []; // 이전 버전에서 저장한 기록에도 새 칸을 붙인다
+  mem.tests ??= [];
   if (!mem.feed.length) seedFeed(mem);
   return mem;
 }
@@ -250,6 +254,9 @@ const ideaOut = (db: DB, i: Json) => {
     card_count: db.cards.filter((c) => c.idea_id === i.id).length,
     cluster_count: cids.length,
     definition_count: new Set(db.defs.filter((d) => cids.includes(d.cluster_id)).map((d) => d.cluster_id)).size,
+    origin_idea_id: i.origin_idea_id ?? null,
+    origin_stage: i.origin_stage ?? null,
+    origin_text: i.origin_idea_id ? db.ideas.find((x) => x.id === i.origin_idea_id)?.raw_text ?? null : null,
     created_at: i.created_at,
   };
 };
@@ -264,7 +271,11 @@ const newCard = (db: DB, uid: number, ideaId: number, text: string) => {
   return c;
 };
 on("POST", "/ideas", (_m, b, db, uid) => {
-  const i = { id: id(db), user_id: uid, raw_text: b.raw_text.trim(), growing_since: null, created_at: now() };
+  if (b.origin_idea_id) own(db.ideas, uid, b.origin_idea_id, "기록");
+  const i = {
+    id: id(db), user_id: uid, raw_text: b.raw_text.trim(), growing_since: null,
+    origin_idea_id: b.origin_idea_id ?? null, origin_stage: b.origin_idea_id ? b.origin_stage ?? null : null, created_at: now(),
+  };
   db.ideas.push(i);
   return ideaOut(db, i);
 });
@@ -541,6 +552,7 @@ on("PATCH", "/solutions/:id", (m, b, db, uid) => {
 on("DELETE", "/solutions/:id", (m, _b, db, uid) => {
   const s = own(db.solutions, uid, +m[1], "해결책");
   db.solutions = db.solutions.filter((x) => x !== s);
+  db.tests = db.tests.filter((t) => t.solution_id !== s.id);
   delete db.scores[s.id];
 });
 on("GET", "/definitions/:id/scamper", (m, _b, db, uid) => (own(db.defs, uid, +m[1], "문제 정의"), db.questions.filter((q) => q.question_type === "scamper" && q.target_id === +m[1]).map(qOut)));
@@ -637,6 +649,86 @@ on("GET", "/definitions/:id/feed", (m, _b, db, uid) => {
 on("POST", "/feed/:id/reaction", (m, b, db, uid) => {
   if (!db.feed.some((f) => f.id === +m[1])) throw notFound("사례");
   db.reactions.push({ user_id: uid, feed_item_id: +m[1], action: b.action, context_id: b.context_id ?? null });
+});
+
+// Discover 현장 미션 (AI 없음)
+const missionOut = (x: Json) => { const { user_id, ...r } = x; return r; }; // eslint-disable-line @typescript-eslint/no-unused-vars
+on("GET", "/missions/open", (_m, _b, db, uid) =>
+  db.missions
+    .filter((x) => x.user_id === uid && x.status === "todo")
+    .map((x) => ({ mission: missionOut(x), idea_text: db.ideas.find((i) => i.id === x.idea_id)?.raw_text ?? "" })),
+);
+on("GET", "/ideas/:id/missions", (m, _b, db, uid) => {
+  const i = own(db.ideas, uid, +m[1], "기록");
+  return db.missions.filter((x) => x.idea_id === i.id).map(missionOut);
+});
+on("POST", "/ideas/:id/missions", (m, b, db, uid) => {
+  const i = growingIdea(db, uid, +m[1]);
+  const x = {
+    id: id(db), idea_id: i.id, user_id: uid, kind: b.kind, text: b.text.trim(), question_log_id: b.question_log_id ?? null,
+    status: "todo", result: null, card_id: null, done_at: null, created_at: now(),
+  };
+  db.missions.push(x);
+  return missionOut(x);
+});
+on("PATCH", "/missions/:id", (m, b, db, uid) => {
+  const x = own(db.missions, uid, +m[1], "미션");
+  if (b.text !== undefined) x.text = b.text.trim();
+  if (b.result !== undefined) x.result = b.result.trim() || null;
+  if (b.status !== undefined) {
+    if (b.status === "done" && !(x.result ?? "").trim()) throw new DemoError(400, "해 보고 알게 된 것을 먼저 적어 주세요");
+    x.status = b.status;
+    x.done_at = b.status === "done" ? now() : null;
+  }
+  if (x.status === "done" && !x.card_id && x.result) {
+    const c = newCard(db, uid, x.idea_id, x.result);
+    c.lens = "verify";
+    x.card_id = c.id;
+  }
+  return missionOut(x);
+});
+
+// Deliver 가장 작은 테스트 (AI 없음)
+const testOut = (t: Json) => { const { user_id, ...r } = t; return r; }; // eslint-disable-line @typescript-eslint/no-unused-vars
+on("GET", "/tests/due", (_m, _b, db, uid) => {
+  const t0 = Date.now();
+  return db.tests
+    .filter((t) => t.user_id === uid && !t.decision && new Date(t.due_at).getTime() <= t0)
+    .sort((a, b) => a.due_at.localeCompare(b.due_at))
+    .map((t) => {
+      const s = db.solutions.find((x) => x.id === t.solution_id);
+      const d = db.defs.find((x) => x.id === s?.definition_id);
+      const c = db.clusters.find((x) => x.id === d?.cluster_id);
+      const i = db.ideas.find((x) => x.id === c?.idea_id);
+      return { test: testOut(t), solution_text: s?.text ?? "", definition_id: d?.id ?? 0, idea_id: i?.id ?? null, idea_text: i?.raw_text ?? null };
+    });
+});
+on("GET", "/solutions/:id/tests", (m, _b, db, uid) => {
+  const s = own(db.solutions, uid, +m[1], "해결책");
+  return db.tests.filter((t) => t.solution_id === s.id).map(testOut);
+});
+on("POST", "/solutions/:id/tests", (m, b, db, uid) => {
+  const s = own(db.solutions, uid, +m[1], "해결책");
+  const days = b.check_after_days ?? 7;
+  const t = {
+    id: id(db), solution_id: s.id, user_id: uid, hypothesis: b.hypothesis.trim(), action: b.action.trim(),
+    success_criterion: b.success_criterion.trim(), on_fail: b.on_fail,
+    due_at: new Date(Date.now() + days * 86400000).toISOString(),
+    result: null, learned: null, decision: null, decided_at: null, created_at: now(),
+  };
+  db.tests.push(t);
+  return testOut(t);
+});
+on("PATCH", "/tests/:id", (m, b, db, uid) => {
+  const t = own(db.tests, uid, +m[1], "테스트");
+  for (const k of ["hypothesis", "action", "success_criterion", "on_fail"]) if (b[k] !== undefined && b[k] !== null) t[k] = typeof b[k] === "string" ? b[k].trim() : b[k];
+  for (const k of ["result", "learned"]) if (b[k] !== undefined && b[k] !== null) t[k] = b[k].trim() || null;
+  if (b.decision) {
+    if (!(t.result ?? "").trim()) throw new DemoError(400, "결과를 먼저 적어 주세요");
+    t.decision = b.decision;
+    t.decided_at = now();
+  }
+  return testOut(t);
 });
 
 // ---------------- 진입점 ----------------

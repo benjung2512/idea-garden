@@ -44,8 +44,20 @@ export interface Idea {
   card_count: number;
   cluster_count: number;
   definition_count: number;
+  /** 다른 주제를 키우다 "방금 떠오른 아이디어"로 적은 기록이면 그 주제와 단계 */
+  origin_idea_id?: number | null;
+  origin_stage?: Stage | null;
+  origin_text?: string | null;
   created_at: string;
 }
+
+export type Stage = "discover" | "define" | "develop" | "deliver";
+export const STAGE_KO: Record<Stage, string> = {
+  discover: "발견",
+  define: "정의",
+  develop: "발전",
+  deliver: "전달",
+};
 
 export interface Cluster {
   id: number;
@@ -141,7 +153,49 @@ export const SCAMPER_KO: Record<string, string> = {
   put_to_other_use: "다른 용도",
   eliminate: "없애기",
   reverse: "뒤집기",
+  concrete_name: "실제 이름으로",
+  concrete_partner: "손잡을 곳",
+  concrete_channel: "전달 경로",
 };
+
+/** Discover 현장 미션: 앱 밖에서 해야 하는 확인 활동 */
+export type MissionKind = "ask" | "search" | "observe";
+export interface Mission {
+  id: number;
+  idea_id: number;
+  kind: MissionKind;
+  text: string;
+  question_log_id: number | null;
+  status: "todo" | "done" | "dropped";
+  result: string | null;
+  card_id: number | null;
+  done_at: string | null;
+  created_at: string;
+}
+
+/** Deliver 가장 작은 테스트 */
+export type FailStage = "discover" | "define" | "develop";
+export interface SolutionTest {
+  id: number;
+  solution_id: number;
+  hypothesis: string;
+  action: string;
+  success_criterion: string;
+  on_fail: FailStage;
+  due_at: string;
+  result: string | null;
+  learned: string | null;
+  decision: "keep" | "modify" | "drop" | null;
+  decided_at: string | null;
+  created_at: string;
+}
+export interface DueTest {
+  test: SolutionTest;
+  solution_text: string;
+  definition_id: number;
+  idea_id: number | null;
+  idea_text: string | null;
+}
 
 export interface FeedItem {
   id: number;

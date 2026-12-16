@@ -4,6 +4,12 @@ import type {
   Cluster,
   Definition,
   DefinitionDraft,
+  DueTest,
+  FailStage,
+  Mission,
+  MissionKind,
+  SolutionTest,
+  Stage,
   EvalRow,
   FeedItem,
   FiveWhys,
@@ -96,7 +102,8 @@ export const api = {
   // 메인 기록 → 하나 골라 키우기
   ideas: (growing?: boolean) => req<Idea[]>("GET", `/ideas${growing === undefined ? "" : `?growing=${growing}`}`),
   idea: (id: number) => req<Idea>("GET", `/ideas/${id}`),
-  createIdea: (raw_text: string) => req<Idea>("POST", "/ideas", { raw_text }),
+  createIdea: (raw_text: string, origin?: { origin_idea_id: number; origin_stage: Stage }) =>
+    req<Idea>("POST", "/ideas", { raw_text, ...origin }),
   editIdea: (id: number, raw_text: string) => req<Idea>("PATCH", `/ideas/${id}`, { raw_text }),
   deleteIdea: (id: number) => req<void>("DELETE", `/ideas/${id}`),
   grow: (id: number) => req<Idea>("POST", `/ideas/${id}/grow`),
@@ -112,6 +119,14 @@ export const api = {
   cardQuestion: (id: number) => req<Question>("POST", `/cards/${id}/question`),
   cardQuestions: (id: number) => req<Question[]>("GET", `/cards/${id}/questions`),
   revertCard: (id: number, text: string) => req<Card>("POST", `/cards/${id}/revert`, { text }),
+
+  // Discover 현장 미션 (AI 없음)
+  missions: (ideaId: number) => req<Mission[]>("GET", `/ideas/${ideaId}/missions`),
+  addMission: (ideaId: number, b: { kind: MissionKind; text: string; question_log_id?: number }) =>
+    req<Mission>("POST", `/ideas/${ideaId}/missions`, b),
+  editMission: (id: number, b: { text?: string; status?: Mission["status"]; result?: string }) =>
+    req<Mission>("PATCH", `/missions/${id}`, b),
+  openMissions: () => req<{ mission: Mission; idea_text: string }[]>("GET", "/missions/open"),
 
   // 질문 공통
   answer: (qid: number, answer_text: string) => req<Question>("POST", `/questions/${qid}/answer`, { answer_text }),
@@ -146,8 +161,8 @@ export const api = {
 
   // Develop
   solutions: (did: number) => req<Solution[]>("GET", `/definitions/${did}/solutions`),
-  addSolution: (did: number, text: string, question_log_id?: number) =>
-    req<Solution>("POST", `/definitions/${did}/solutions`, { text, question_log_id }),
+  addSolution: (did: number, text: string, question_log_id?: number, scamper_type?: string) =>
+    req<Solution>("POST", `/definitions/${did}/solutions`, { text, question_log_id, scamper_type }),
   editSolution: (sid: number, text: string) => req<Solution>("PATCH", `/solutions/${sid}`, { text }),
   deleteSolution: (sid: number) => req<void>("DELETE", `/solutions/${sid}`),
   scamperList: (did: number) => req<Question[]>("GET", `/definitions/${did}/scamper`),
@@ -166,6 +181,18 @@ export const api = {
     req<OneLineCard>("POST", `/definitions/${did}/cards`, b),
   cardVersions: (did: number) => req<OneLineCard[]>("GET", `/definitions/${did}/cards`),
   gallery: () => req<OneLineCard[]>("GET", "/one-line-cards"),
+
+  // Deliver 가장 작은 테스트 (AI 없음)
+  tests: (sid: number) => req<SolutionTest[]>("GET", `/solutions/${sid}/tests`),
+  addTest: (
+    sid: number,
+    b: { hypothesis: string; action: string; success_criterion: string; on_fail: FailStage; check_after_days: number },
+  ) => req<SolutionTest>("POST", `/solutions/${sid}/tests`, b),
+  editTest: (
+    id: number,
+    b: Partial<Pick<SolutionTest, "hypothesis" | "action" | "success_criterion" | "on_fail" | "result" | "learned" | "decision">>,
+  ) => req<SolutionTest>("PATCH", `/tests/${id}`, b),
+  dueTests: () => req<DueTest[]>("GET", "/tests/due"),
 
   // 정보 피드 (목업)
   feed: (tag?: string) => req<FeedItem[]>("GET", `/feed${tag ? `?tag=${encodeURIComponent(tag)}` : ""}`),

@@ -28,6 +28,7 @@ def idea_out(db: Session, idea: Idea) -> IdeaOut:
         return db.scalar(q) or 0
 
     cluster_ids = select(Cluster.id).where(Cluster.idea_id == idea.id)
+    origin = db.get(Idea, idea.origin_idea_id) if idea.origin_idea_id else None
     return IdeaOut(
         id=idea.id,
         raw_text=idea.raw_text,
@@ -39,14 +40,28 @@ def idea_out(db: Session, idea: Idea) -> IdeaOut:
                 ProblemDefinition.cluster_id.in_(cluster_ids)
             )
         ),
+        origin_idea_id=idea.origin_idea_id,
+        origin_stage=idea.origin_stage,
+        origin_text=origin.raw_text if origin else None,
         created_at=idea.created_at,
     )
 
 
 @router.post("/ideas", response_model=IdeaOut)
 def create_idea(body: IdeaIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    """메인 기록: 원문 그대로 저장만 한다. 정리는 키우기를 시작한 뒤에."""
-    idea = Idea(user_id=user.id, raw_text=body.raw_text.strip(), input_type=body.input_type)
+    """메인 기록: 원문 그대로 저장만 한다. 정리는 키우기를 시작한 뒤에.
+
+    다른 주제를 키우다 "방금 떠오른 아이디어"로 적은 것이면 origin_idea_id·origin_stage로 출처를 남긴다.
+    """
+    if body.origin_idea_id is not None:
+        own_idea(db, user, body.origin_idea_id)
+    idea = Idea(
+        user_id=user.id,
+        raw_text=body.raw_text.strip(),
+        input_type=body.input_type,
+        origin_idea_id=body.origin_idea_id,
+        origin_stage=body.origin_stage if body.origin_idea_id is not None else None,
+    )
     db.add(idea)
     db.commit()
     return idea_out(db, idea)

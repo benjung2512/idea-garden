@@ -1,23 +1,32 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api";
-import AskList from "../components/AskList";
-import FiveWhysPanel from "../components/FiveWhysPanel";
+import { Answer, Choice, Focus, Loading, StuckScreen } from "../components/Focus";
+import { looksStuck } from "../components/StuckHelp";
 import Scale from "../components/Scale";
-import type { Card, Cluster, Definition, DefinitionDraft, EvalRow, Question } from "../types";
+import type { Card, Cluster, Definition, DefinitionDraft, EvalRow, FiveWhys, Question } from "../types";
+import { DEFINE_TOOLS } from "../stuck";
 
-type Section = "whys" | "paradox" | "eval" | "define";
+const MAX_WHYS = 5;
 
-const SECTIONS: { key: Section; label: string }[] = [
-  { key: "whys", label: "5Whys" },
-  { key: "paradox", label: "역설" },
-  { key: "eval", label: "평가" },
-  { key: "define", label: "문제 정의" },
+type Field = "who" | "need" | "insight" | "hmw_text";
+const FIELDS: { key: Field; title: string; placeholder: string }[] = [
+  { key: "who", title: "누구의 문제인가요?", placeholder: "예: 아침 9시 수업이 있는 통학생" },
+  { key: "need", title: "그 사람은 무엇을 원하나요?", placeholder: "앱이나 방법 말고, 바라는 상태" },
+  { key: "insight", title: "무엇이 그걸 막고 있나요?", placeholder: "5 Whys에서 가장 깊이 내려간 답" },
+  { key: "hmw_text", title: "\"어떻게 하면 ~할 수 있을까?\"로 바꿔 보세요", placeholder: "어떻게 하면 …할 수 있을까?" },
 ];
 
-/** 묶음 하나를 깊이 들여다보는 화면: 5Whys → 역설 질문 → 평가 → 문제 정의·HMW */
+type Screen =
+  | { s: "whys" }
+  | { s: "field"; i: number }
+  | { s: "stuck"; from: Screen }
+  | { s: "paradox"; from: Screen }
+  | { s: "eval"; from: Screen }
+  | { s: "saved" };
+
+/** 묶음 하나 파고들기: 5 Whys 한 장씩 → 문제 정의 칸 하나씩. 다른 도구는 "막혔어요" 뒤에. */
 export default function ClusterDetail({
   cluster,
-  cards,
   onBack,
   onGoGrow,
 }: {
@@ -26,194 +35,331 @@ export default function ClusterDetail({
   onBack: () => void;
   onGoGrow: () => void;
 }) {
-  const [section, setSection] = useState<Section>("whys");
-
-  return (
-    <section>
-      <button className="link" onClick={onBack}>
-        ← 묶음으로
-      </button>
-      <div className="seg">
-        {SECTIONS.map((s, i) => (
-          <button key={s.key} className={section === s.key ? "on" : ""} onClick={() => setSection(s.key)}>
-            {i + 1}. {s.label}
-          </button>
-        ))}
-      </div>
-      {section === "whys" && <FiveWhysPanel cluster={cluster} cards={cards} />}
-      {section === "paradox" && <Paradox cluster={cluster} />}
-      {section === "eval" && <Evaluation cluster={cluster} />}
-      {section === "define" && <DefineForm cluster={cluster} onGoGrow={onGoGrow} />}
-    </section>
-  );
-}
-
-function Paradox({ cluster }: { cluster: Cluster }) {
-  const [qs, setQs] = useState<Question[]>([]);
-  useEffect(() => {
-    api.paradoxList(cluster.id).then(setQs);
-  }, [cluster.id]);
-  return (
-    <div>
-      <p className="muted small">이 묶음 안에서 서로 부딪히는 마음이나 모순을 들여다보는 질문이에요.</p>
-      <AskList
-        questions={qs}
-        setQuestions={setQs}
-        onAsk={() => api.paradoxAsk(cluster.id)}
-        askLabel={qs.length ? "역설 질문 하나 더" : "역설 질문 받기"}
-      />
-    </div>
-  );
-}
-
-function Evaluation({ cluster }: { cluster: Cluster }) {
-  const [rows, setRows] = useState<EvalRow[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [screen, setScreen] = useState<Screen>({ s: "whys" });
+  const [form, setForm] = useState<DefinitionDraft>({ who: "", need: "", insight: "", hmw_text: "", draft_log_id: null });
+  const [version, setVersion] = useState(0);
 
   useEffect(() => {
-    api.evaluation(cluster.id).then(setRows);
-  }, [cluster.id]);
-
-  const allUser = rows.length > 0 && rows.every((r) => r.user_score);
-  const hasAi = rows.some((r) => r.ai_score);
-
-  async function set(criterion: string, v: number) {
-    setRows(await api.setEvaluation(cluster.id, { [criterion]: v }));
-  }
-
-  async function ai() {
-    setLoading(true);
-    setError("");
-    try {
-      setRows(await api.aiEvaluation(cluster.id));
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "AI 의견을 받지 못했어요");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  return (
-    <div className="eval">
-      <p className="muted small">먼저 직접 1~5점을 매겨 보세요. 다 매기면 신선의 의견을 볼 수 있어요.</p>
-      {rows.map((r) => {
-        const gap = r.user_score && r.ai_score ? Math.abs(r.user_score - r.ai_score) : 0;
-        return (
-          <div key={r.criterion} className="eval-row">
-            <div className="eval-head">
-              <strong>{r.label}</strong>
-              <Scale value={r.user_score} onChange={(v) => set(r.criterion, v)} />
-            </div>
-            {r.ai_score && (
-              <p className={`ai-note ${gap >= 2 ? "gap" : ""}`}>
-                🧙 {r.ai_score}점 · {r.ai_reason}
-                {gap >= 2 && <span className="small"> (내 점수와 {gap}점 차이, 왜 다를까요?)</span>}
-              </p>
-            )}
-          </div>
-        );
-      })}
-      {error && <p className="error">{error}</p>}
-      <button className="primary" disabled={!allUser || loading} onClick={ai}>
-        {loading ? "신선이 살펴보는 중…" : hasAi ? "신선의 의견 다시 받기" : "신선의 의견 보기"}
-      </button>
-    </div>
-  );
-}
-
-const EMPTY: DefinitionDraft = { who: "", need: "", insight: "", hmw_text: "", draft_log_id: null };
-
-function DefineForm({ cluster, onGoGrow }: { cluster: Cluster; onGoGrow: () => void }) {
-  const [form, setForm] = useState<DefinitionDraft>(EMPTY);
-  const [versions, setVersions] = useState<Definition[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [saved, setSaved] = useState(false);
-
-  useEffect(() => {
-    api.definition(cluster.id).then((s) => {
-      setVersions(s.versions);
-      if (s.latest) {
-        const { who, need, insight, hmw_text } = s.latest;
+    api.definition(cluster.id).then((d) => {
+      setVersion(d.latest?.version ?? 0);
+      if (d.latest) {
+        const { who, need, insight, hmw_text } = d.latest;
         setForm({ who, need, insight, hmw_text, draft_log_id: null });
       }
     });
   }, [cluster.id]);
 
   async function draft() {
-    setLoading(true);
-    setError("");
     try {
       setForm(await api.definitionDraft(cluster.id));
-      setSaved(false);
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "초안을 받지 못했어요");
-    } finally {
-      setLoading(false);
+      setScreen({ s: "field", i: 0 });
+    } catch {
+      setScreen({ s: "field", i: 0 });
     }
   }
 
-  async function save() {
-    const d = await api.saveDefinition(cluster.id, form);
-    setVersions((vs) => [d, ...vs]);
-    setSaved(true);
+  const back = (
+    <button className="link small" onClick={onBack}>
+      ← 묶음으로
+    </button>
+  );
+  const kicker = `정의 · ${cluster.name}`;
+
+  if (screen.s === "stuck") {
+    const from = screen.from;
+    return (
+      <StuckScreen
+        kicker={kicker}
+        onClose={() => setScreen(from)}
+        tools={[
+          ...(from.s === "whys"
+            ? [
+                { key: "paradox", label: "같은 질문만 맴돌아요 → 역설 질문 하나", onPick: () => setScreen({ s: "paradox", from }) },
+                { key: "enough", label: "이 정도면 충분해요 → 문제 정의 쓰기", onPick: () => setScreen({ s: "field", i: 0 }) },
+              ]
+            : DEFINE_TOOLS({ whys: () => setScreen({ s: "whys" }), eval: () => setScreen({ s: "eval", from }), draft })),
+        ]}
+      />
+    );
+  }
+  if (screen.s === "paradox") return <ParadoxFocus cluster={cluster} kicker={kicker} onDone={() => setScreen(screen.from)} />;
+  if (screen.s === "eval") return <EvalFocus cluster={cluster} kicker={kicker} onDone={() => setScreen(screen.from)} />;
+
+  if (screen.s === "whys")
+    return (
+      <WhysFocus
+        cluster={cluster}
+        kicker={kicker}
+        extraLinks={back}
+        onStuck={() => setScreen({ s: "stuck", from: { s: "whys" } })}
+        onDone={() => setScreen({ s: "field", i: 0 })}
+      />
+    );
+
+  if (screen.s === "field") {
+    const f = FIELDS[screen.i];
+    const last = screen.i === FIELDS.length - 1;
+    return (
+      <Focus
+        kicker={`${kicker} · 문제 정의 ${screen.i + 1}/${FIELDS.length}`}
+        title={f.title}
+        sub={
+          screen.i > 0 ? (
+            <>
+              {form.who && <b>{form.who}</b>}
+              {form.need && <>는 {form.need}을(를) 원하지만</>}
+              {form.insight && <>, {form.insight}</>}
+            </>
+          ) : undefined
+        }
+        links={
+          <>
+            <button className="link small" onClick={() => setScreen({ s: "stuck", from: screen })}>
+              막혔어요
+            </button>
+            {screen.i > 0 && (
+              <button className="link small" onClick={() => setScreen({ s: "field", i: screen.i - 1 })}>
+                이전 칸
+              </button>
+            )}
+            {back}
+          </>
+        }
+      >
+        <Answer
+          key={`${f.key}-${form.draft_log_id ?? 0}`}
+          initial={form[f.key]}
+          placeholder={f.placeholder}
+          button={last ? `문제 정의 저장 (v${version + 1})` : "다음"}
+          onSubmit={async (text) => {
+            if (looksStuck(text)) {
+              setScreen({ s: "stuck", from: screen });
+              return;
+            }
+            const next = { ...form, [f.key]: text };
+            setForm(next);
+            if (!last) {
+              setScreen({ s: "field", i: screen.i + 1 });
+              return;
+            }
+            const d: Definition = await api.saveDefinition(cluster.id, next);
+            setVersion(d.version);
+            setScreen({ s: "saved" });
+          }}
+        />
+      </Focus>
+    );
   }
 
-  const field = (k: keyof DefinitionDraft, label: string, ph: string) => (
-    <label className="field">
-      <span>{label}</span>
-      <textarea
-        rows={2}
-        placeholder={ph}
-        value={(form[k] as string) ?? ""}
-        onChange={(e) => {
-          setForm({ ...form, [k]: e.target.value });
-          setSaved(false);
+  return (
+    <Focus
+      kicker={kicker}
+      title="🌿 문제 정의를 저장했어요"
+      sub={form.hmw_text}
+      links={
+        <>
+          <button className="link small" onClick={() => setScreen({ s: "field", i: 0 })}>
+            다시 고치기
+          </button>
+          {back}
+        </>
+      }
+    >
+      <button className="primary wide" onClick={onGoGrow}>
+        해결책 찾으러 가기
+      </button>
+    </Focus>
+  );
+}
+
+/** 5 Whys: 질문 한 장. 바로 앞 답을 함께 보여 준다. */
+function WhysFocus({
+  cluster,
+  kicker,
+  extraLinks,
+  onStuck,
+  onDone,
+}: {
+  cluster: Cluster;
+  kicker: string;
+  extraLinks: React.ReactNode;
+  onStuck: () => void;
+  onDone: () => void;
+}) {
+  const [state, setState] = useState<FiveWhys | null>(null);
+  const [error, setError] = useState("");
+  const inFlight = useRef(false);
+
+  async function next() {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setError("");
+    try {
+      setState(await api.fiveWhysNext(cluster.id));
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "질문을 가져오지 못했어요");
+    } finally {
+      inFlight.current = false;
+    }
+  }
+
+  useEffect(() => {
+    api.fiveWhys(cluster.id).then((s) => {
+      setState(s);
+      if (!s.done && !s.question) next();
+    });
+  }, [cluster.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const answered = state?.history.filter((q) => q.answer_text) ?? [];
+  const prev = answered[answered.length - 1]?.answer_text ?? cluster.statement;
+
+  if (error) return <Focus kicker={kicker} title="질문을 가져오지 못했어요" sub={error} links={extraLinks} />;
+  if (!state) return <Loading />;
+  if (state.done)
+    return (
+      <Focus kicker={kicker} title={"🌳 다섯 번의 \"왜\"를 지났어요"} sub={`가장 깊은 답: ${prev}`} links={extraLinks}>
+        <button className="primary wide" onClick={onDone}>
+          문제 정의 쓰기
+        </button>
+      </Focus>
+    );
+  if (!state.question) return <Loading />;
+  const q: Question = state.question;
+  return (
+    <Focus
+      kicker={`${kicker} · 왜 ${answered.length + 1}/${MAX_WHYS}`}
+      title={q.question_text}
+      sub={prev && !q.question_text.includes(prev) ? `방금까지: "${prev}"` : undefined}
+      links={
+        <>
+          <button className="link small" onClick={onStuck}>
+            막혔어요
+          </button>
+          {answered.length > 0 && (
+            <button className="link small" onClick={onDone}>
+              이 정도면 충분해요 → 문제 정의
+            </button>
+          )}
+          {extraLinks}
+        </>
+      }
+    >
+      <Answer
+        key={q.id}
+        button="답하기"
+        onSubmit={async (text) => {
+          if (looksStuck(text)) return onStuck();
+          await api.answer(q.id, text);
+          if (answered.length + 1 >= MAX_WHYS) setState(await api.fiveWhys(cluster.id));
+          else await next();
         }}
       />
-    </label>
+    </Focus>
   );
-  const ready = form.who.trim() && form.need.trim() && form.insight.trim() && form.hmw_text.trim();
+}
 
+/** 역설 질문 한 장 (막혔을 때 도구) */
+function ParadoxFocus({ cluster, kicker, onDone }: { cluster: Cluster; kicker: string; onDone: () => void }) {
+  const [q, setQ] = useState<Question | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    api.paradoxAsk(cluster.id).then(setQ, (e) => setError(e instanceof ApiError ? e.message : "질문을 가져오지 못했어요"));
+  }, [cluster.id]);
+  if (error) return <Focus kicker={kicker} title="질문을 가져오지 못했어요" sub={error} links={<button className="link small" onClick={onDone}>돌아가기</button>} />;
+  if (!q) return <Loading />;
   return (
-    <div className="define">
-      <p className="muted small">지금까지의 답을 한 문장으로 모아요. 직접 써도 되고, 신선의 초안을 고쳐 써도 돼요.</p>
-      <div className="def-preview">
-        <b>{form.who || "[누구]"}</b>는 <b>{form.need || "[무엇]"}</b>이 필요하다. 왜냐하면{" "}
-        <b>{form.insight || "[인사이트]"}</b>
-      </div>
-      {field("who", "누구", "예: 아침 9시 수업이 있는 통학생")}
-      {field("need", "무엇이 필요한가", "예: 기다리는 시간을 덜 불안하게 보내는 것")}
-      {field("insight", "왜냐하면 (인사이트)", "5Whys의 가장 깊은 답")}
-      {field("hmw_text", "HMW: 어떻게 하면 ~할 수 있을까?", "어떻게 하면 …할 수 있을까?")}
-      {error && <p className="error">{error}</p>}
-      <div className="row">
-        <button className="ghost" disabled={loading} onClick={draft}>
-          {loading ? "초안 만드는 중…" : "신선의 초안 받기"}
+    <Focus
+      kicker={`${kicker} · 역설 질문`}
+      title={q.question_text}
+      links={
+        <button className="link small" onClick={onDone}>
+          돌아가기
         </button>
-        <button className="primary" disabled={!ready} onClick={save}>
-          저장 (v{(versions[0]?.version ?? 0) + 1})
-        </button>
-      </div>
-      {saved && (
-        <div className="done">
-          <p>🌿 문제 정의를 저장했어요. 이제 해결책을 키워 볼까요?</p>
-          <button className="primary" onClick={onGoGrow}>
-            해결책 찾으러 가기
+      }
+    >
+      <Answer
+        button="답하고 돌아가기"
+        onSubmit={async (text) => {
+          await api.answer(q.id, text);
+          onDone();
+        }}
+      />
+    </Focus>
+  );
+}
+
+/** 평가 기준: 기준 하나에 한 화면. 다 매긴 뒤 원하면 신선의 의견. */
+function EvalFocus({ cluster, kicker, onDone }: { cluster: Cluster; kicker: string; onDone: () => void }) {
+  const [rows, setRows] = useState<EvalRow[]>([]);
+  const [i, setI] = useState(0);
+  const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    api.evaluation(cluster.id).then(setRows);
+  }, [cluster.id]);
+  if (!rows.length) return <Loading />;
+  if (i < rows.length) {
+    const r = rows[i];
+    return (
+      <Focus
+        kicker={`${kicker} · 평가 ${i + 1}/${rows.length}`}
+        title={`${r.label}: 1~5점이면 몇 점인가요?`}
+        links={
+          <button className="link small" onClick={onDone}>
+            돌아가기
           </button>
-        </div>
+        }
+      >
+        <Scale
+          value={r.user_score}
+          onChange={async (v) => {
+            setRows(await api.setEvaluation(cluster.id, { [r.criterion]: v }));
+            setI(i + 1);
+          }}
+        />
+      </Focus>
+    );
+  }
+  const hasAi = rows.some((r) => r.ai_score);
+  return (
+    <Focus
+      kicker={`${kicker} · 평가`}
+      title="다 매겼어요"
+      links={
+        <button className="link small" onClick={onDone}>
+          돌아가기
+        </button>
+      }
+    >
+      <ul className="plain-list">
+        {rows.map((r) => (
+          <li key={r.criterion}>
+            {r.label} {r.user_score}점
+            {r.ai_score && (
+              <span className="muted small">
+                {" "}
+                · 🧙 {r.ai_score}점, {r.ai_reason}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+      {!hasAi && (
+        <Choice
+          onClick={async () => {
+            setLoading(true);
+            try {
+              setRows(await api.aiEvaluation(cluster.id));
+            } finally {
+              setLoading(false);
+            }
+          }}
+        >
+          {loading ? "신선이 살펴보는 중…" : "신선의 의견도 볼래요"}
+        </Choice>
       )}
-      {versions.length > 1 && (
-        <details className="versions">
-          <summary className="muted small">이전 버전 {versions.length - 1}개</summary>
-          {versions.slice(1).map((v) => (
-            <p key={v.id} className="small">
-              v{v.version} · {v.who}는 {v.need}이 필요하다. 왜냐하면 {v.insight} / {v.hmw_text}
-            </p>
-          ))}
-        </details>
-      )}
-    </div>
+      <button className="primary wide" onClick={onDone}>
+        돌아가기
+      </button>
+    </Focus>
   );
 }

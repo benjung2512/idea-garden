@@ -18,9 +18,15 @@ class LoginOut(BaseModel):
     nickname: str
 
 
+StageKey = Literal["discover", "define", "develop", "deliver"]
+
+
 class IdeaIn(BaseModel):
     raw_text: str = Field(min_length=1, max_length=2000)
     input_type: Literal["text", "voice"] = "text"
+    # 다른 주제를 키우다 떠오른 아이디어면 그 주제와 단계
+    origin_idea_id: int | None = None
+    origin_stage: StageKey | None = None
 
 
 class IdeaPatch(BaseModel):
@@ -36,6 +42,9 @@ class IdeaOut(BaseModel):
     card_count: int
     cluster_count: int
     definition_count: int
+    origin_idea_id: int | None = None
+    origin_stage: str | None = None
+    origin_text: str | None = None  # 떠오른 곳(주제)의 원문
     created_at: datetime
 
 
@@ -187,11 +196,13 @@ class DefinitionState(BaseModel):
 # ---------------- Develop ----------------
 
 ScamperType = Literal["substitute", "combine", "adapt", "modify", "put_to_other_use", "eliminate", "reverse"]
+# 구체화 카드(고정 질문, AI 없음): 실제 이름으로 · 어려운 가정을 없애 줄 파트너 · 전달 경로
+ConcreteType = Literal["concrete_name", "concrete_partner", "concrete_channel"]
 
 
 class SolutionIn(BaseModel):
     text: str = Field(min_length=1, max_length=1000)
-    scamper_type: ScamperType | None = None
+    scamper_type: ScamperType | ConcreteType | None = None
     question_log_id: int | None = None  # SCAMPER 카드에 답하며 쓴 해결책이면 그 카드 id
 
 
@@ -296,3 +307,95 @@ class FeedReactionIn(BaseModel):
     action: Literal["open", "helpful", "not_helpful"]
     context_type: Literal["definition", "browse"] | None = None
     context_id: int | None = None
+
+
+# ---------------- Deliver: 가장 작은 테스트 ----------------
+
+FailStage = Literal["discover", "define", "develop"]
+
+
+class TestIn(BaseModel):
+    __test__ = False  # pytest가 테스트 클래스로 모으지 않게
+
+    hypothesis: str = Field(min_length=1, max_length=1000)
+    action: str = Field(min_length=1, max_length=1000)
+    success_criterion: str = Field(min_length=1, max_length=500)
+    on_fail: FailStage
+    check_after_days: int = Field(default=7, ge=0, le=60)
+
+
+class TestPatch(BaseModel):
+    __test__ = False
+
+    hypothesis: str | None = Field(default=None, min_length=1, max_length=1000)
+    action: str | None = Field(default=None, min_length=1, max_length=1000)
+    success_criterion: str | None = Field(default=None, min_length=1, max_length=500)
+    on_fail: FailStage | None = None
+    result: str | None = Field(default=None, max_length=2000)
+    learned: str | None = Field(default=None, max_length=2000)
+    decision: Literal["keep", "modify", "drop"] | None = None
+
+
+class TestOut(BaseModel):
+    __test__ = False
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    solution_id: int
+    hypothesis: str
+    action: str
+    success_criterion: str
+    on_fail: str
+    due_at: datetime
+    result: str | None
+    learned: str | None
+    decision: str | None
+    decided_at: datetime | None
+    created_at: datetime
+
+
+class DueTestOut(BaseModel):
+    """결과를 물어볼 때가 된 테스트 (메인에서 "테스트 해 보셨어요?")."""
+
+    test: TestOut
+    solution_text: str
+    definition_id: int
+    idea_id: int | None
+    idea_text: str | None
+
+
+# ---------------- Discover: 현장 미션 ----------------
+
+MissionKind = Literal["ask", "search", "observe"]
+
+
+class MissionIn(BaseModel):
+    kind: MissionKind
+    text: str = Field(min_length=1, max_length=1000)
+    question_log_id: int | None = None
+
+
+class MissionPatch(BaseModel):
+    text: str | None = Field(default=None, min_length=1, max_length=1000)
+    status: Literal["todo", "done", "dropped"] | None = None
+    result: str | None = Field(default=None, max_length=2000)
+
+
+class MissionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    idea_id: int
+    kind: str
+    text: str
+    question_log_id: int | None
+    status: str
+    result: str | None
+    card_id: int | None
+    done_at: datetime | None
+    created_at: datetime
+
+
+class OpenMissionOut(BaseModel):
+    mission: MissionOut
+    idea_text: str
