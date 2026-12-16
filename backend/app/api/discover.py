@@ -5,6 +5,7 @@
 3. Discover: 그 주제 안에서 문제 인식을 발산한다 (POST /ideas/{id}/cards).
    카드마다 구체 질문(concrete) / 해결책형이면 되돌리기 질문(revert).
 """
+import random
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -198,7 +199,11 @@ async def discover_ask(
     answered = [q for q in logs if q.answer_text][-RECENT_QA:]
     qa = "\n".join(f"- Q: {q.question_text}\n  A: {q.answer_text}" for q in answered) or "(아직 없음)"
     same_lens = [q.question_text for q in logs if _lens_of(q) == lens]
-    pool = state.prompts.get("discover").fixed_map.get(lens) or []
+    spec = state.prompts.get("discover")
+    pool = spec.fixed_map.get(lens) or []
+    # 갈래의 첫 질문은 AI 없이, 사용자와 고른 가벼운 후보 중 하나를 무작위로
+    openers = spec.openers.get(lens) or []
+    opener = random.choice(openers) if openers and not same_lens else None
 
     asked = await ask(
         db,
@@ -218,6 +223,7 @@ async def discover_ask(
         previous_questions=[q.question_text for q in logs],
         fixed_index=len(same_lens),
         fixed_pool=list(pool) if isinstance(pool, list) else [pool],
+        opener=opener,
     )
     asked.log.raw_output = {**(asked.log.raw_output or {}), "lens": lens}
     db.commit()

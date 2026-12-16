@@ -117,11 +117,11 @@ function seedFeed(db: DB) {
 // ---------------- 고정 질문 (backend/prompts/*.yaml 과 같은 문구) ----------------
 const FIXED: Record<string, string[]> = {
   // 발견 단계 갈래별 질문 (backend/prompts/discover.yaml 의 fixed_map 과 같게)
-  "discover:assumption": ["친구가 \"그거 진짜 불편해?\" 하고 물으면 뭐라고 답할 것 같아요?", "이 주제에서 '당연히 그렇다'고 믿고 있는 것 하나는 무엇인가요?", "이 불편함이 생기는 이유를 지금은 무엇이라고 짐작하고 있나요?", "이게 정말 문제라고 생각하게 된 근거는 무엇인가요?", "같은 상황을 전혀 불편해하지 않는 사람이 있다면 왜일까요?"],
+  "discover:assumption": ["친구가 \"그거 진짜 불편해?\" 하고 물으면 뭐라고 답할 것 같아요?", "이 주제에서 '당연히 그렇다'고 믿고 있는 것 하나는 무엇인가요?", "이게 정말 문제라고 생각하게 된 근거는 무엇인가요?", "같은 상황을 전혀 불편해하지 않는 사람이 있다면 왜일까요?"],
   "discover:who": ["이 불편함을 나 말고 또 누가 겪고 있을까요?", "이 상황에서 가장 크게 손해 보는 사람은 누구인가요?", "이 불편함과 얽혀 있는 사람이나 기관을 떠올려 볼래요?", "이 불편함을 만드는 쪽에 있는 사람은 누구일까요?"],
   "discover:context": ["하루 중 이 불편함이 시작되는 순간은 언제인가요?", "그 장면 바로 앞과 바로 뒤에는 무슨 일이 있나요?", "이 불편함이 가장 심해지는 장소나 조건은 어디인가요?", "마지막으로 이 불편을 겪은 날을 처음부터 따라가 볼래요?"],
   "discover:workaround": ["지금은 이 불편함을 어떻게 넘기고 있나요?", "이걸 버티느라 쓰는 시간이나 돈은 얼마나 되나요?", "이 문제를 덜어 주려는 서비스나 방법을 써 본 적 있나요?", "그 방법들이 여전히 아쉬운 점은 무엇인가요?"],
-  "discover:verify": ["이 불편함을 직접 물어볼 수 있는 사람 한 명은 누구인가요?", "그 사람에게 가장 먼저 묻고 싶은 것은 무엇인가요?", "직접 가서 지켜보면 좋을 장소와 시간은 언제인가요?", "지금 짐작 중에 가장 먼저 확인해 봐야 할 것은 무엇인가요?"],
+  "discover:verify": ["이 불편함이 진짜 있는지 밖에서 확인하려면, 누구에게 묻거나 어디를 찾아보면 될까요?", "누군가에게 물어본다면, 가장 먼저 묻고 싶은 것은 무엇인가요?", "직접 가서 지켜보면 좋을 장소와 시간은 언제인가요?", "지금 짐작 중에 가장 먼저 확인해 봐야 할 것은 무엇인가요?"],
   concrete: [
     "이 불편함을 마지막으로 겪은 건 언제였나요?",
     "그때 어디에서, 무엇을 하던 중이었나요?",
@@ -152,6 +152,15 @@ const FIXED: Record<string, string[]> = {
     "두 묶음의 불편함이 같은 순간에 함께 일어난 적이 있나요?",
     "한 묶음이 해결되면 다른 묶음에는 어떤 일이 생길까요?",
   ],
+};
+// 갈래별 첫 질문: 이 중 하나를 무작위로 (backend/prompts/discover.yaml 의 openers 와 같게)
+const OPENERS: Record<string, string[]> = {
+  assumption: [
+    "이 아이디어가 떠오른 순간, 무슨 일이 있었어요?",
+    "이 불편함, 왜 생기는 것 같아요? 짐작이라도 괜찮아요.",
+    "이게 잘 될 것 같다고 느낀 이유를 한 줄로 적어 볼래요?",
+  ],
+  verify: ["이 불편함이 진짜 있는지 밖에서 확인하려면, 누구에게 묻거나 어디를 찾아보면 될까요?"],
 };
 const SCAMPER: Record<string, string> = {
   substitute: "지금 떠올린 방법에서 사람, 장소, 도구 중 하나를 바꾼다면 무엇으로 바꿀 수 있을까요?",
@@ -335,7 +344,8 @@ on("POST", "/ideas/:id/discover", (m, b, db, uid) => {
   const count = (k: string) => logs.filter((q) => q.raw_output?.lens === k).length;
   const lens: string = b?.lens ?? LENS_ORDER.reduce((best, k) => (count(k) < count(best) ? k : best), LENS_ORDER[0]);
   const prev = logs.filter((q) => q.raw_output?.lens === lens).map((q) => q.question_text);
-  const text = pickFixed(`discover:${lens}`, prev, prev.length);
+  const openers = OPENERS[lens];
+  const text = !prev.length && openers ? openers[Math.floor(Math.random() * openers.length)] : pickFixed(`discover:${lens}`, prev, prev.length);
   return qOut(newQuestion(db, uid, "discover", "idea", i.id, text, { question: text, lens }));
 });
 on("PATCH", "/cards/:id", (m, b, db, uid) => {

@@ -28,6 +28,8 @@ class PromptSpec:
     kind: str = "question"
     # 종류별 고정 질문 (예: SCAMPER 유형별 한 개, Discover 갈래별 여러 개)
     fixed_map: dict[str, str | list[str]] = field(default_factory=dict)
+    # 종류별 첫 질문 후보: 첫 질문은 AI 없이 이 중 하나를 무작위로 (예: Discover 갈래별 가벼운 여는 질문)
+    openers: dict[str, list[str]] = field(default_factory=dict)
 
 
 class PromptLibrary:
