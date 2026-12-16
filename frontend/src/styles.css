@@ -1384,3 +1384,22 @@ main {
 .link-bar span {
   flex: 1;
 }
+
+/* 누르면 바로 채워지는 예시 */
+.examples {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin-bottom: var(--s-2);
+}
+.example {
+  text-align: left;
+  background: var(--soft);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-sm);
+  padding: var(--s-2) var(--s-3);
+  min-height: 44px;
+  font-size: var(--t-small);
+  color: var(--ink);
+  cursor: pointer;
+}

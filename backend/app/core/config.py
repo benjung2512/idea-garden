@@ -28,6 +28,11 @@ class Settings(BaseSettings):
     # 사용자별 하루 AI 질문 한도 (미정, 설정값)
     daily_ai_question_limit: int = 30
 
+    # 리워드 (베타 초기값, 미정): 아이디어 하나 기록할 때마다 적립(하루 상한), AI 이야기 정리 한 번에 사용
+    reward_per_idea: int = 1
+    reward_idea_daily_max: int = 3
+    story_reward_cost: int = 5
+
     # 정보 피드: 비어 있으면 서버 시작 때 목업 사례(data/feed_seed/mock_cases.csv)를 넣는다
     feed_autoseed: bool = True
 

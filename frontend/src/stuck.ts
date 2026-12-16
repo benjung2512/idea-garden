@@ -31,18 +31,27 @@ export const DEFINE_TOOLS = (go: { whys: () => void; eval: () => void; draft: ()
   { key: "draft", label: "그래도 막혀요 → 신선의 초안 보기", onPick: go.draft },
 ];
 
-export const DEVELOP_TOOLS = (onScamper: () => void): StuckTool[] => [
+/** 발전 단계에서 막혔을 때: SCAMPER 한 장, 비슷한 문제를 푼 사례 두 가지만 (2026-12-16 사용자 결정) */
+export const DEVELOP_TOOLS = (onScamper: () => void, onSimilar: () => void): StuckTool[] => [
   { key: "scamper", label: "안 떠올라요 → SCAMPER 한 장 뽑기", onPick: onScamper },
-  {
-    key: "borrow",
-    label: "비슷한 것만 나와요 → 다른 분야에서 빌려오기",
-    body: "음악·영화·옷·커피·숙박처럼 전혀 다른 분야라면 이 문제를 어떻게 풀고 있을까요? 그 방식을 그대로 가져와 보세요.",
-  },
-  {
-    key: "concrete",
-    label: "너무 막연해요 → 구체화 카드",
-    body: "아래 구체화 카드 세 장을 써 보세요. 막연한 말을 실제 이름으로 바꾸고, 손잡을 곳과 전달 경로를 붙이면 아이디어가 또렷해져요.",
-  },
+  { key: "similar", label: "힌트가 필요해요 → 비슷한 문제를 푼 사례", onPick: onSimilar },
+];
+
+/**
+ * 발전: 해결책 쓰기 화면의 "생각 넓히기" 질문. 내 생각의 틀을 벗어나게 조건을 바꿔 묻는다 (고정 문구, AI 없음).
+ * 화면에 하나씩, "다른 질문"으로 넘긴다.
+ */
+export const WIDEN_QUESTIONS: string[] = [
+  "돈이 하나도 없다면, 이 문제를 어떻게 풀 수 있을까요?",
+  "앱 없이 사람 한 명이 직접 해 준다면 무엇을 해 줄까요?",
+  "이 문제를 일부러 더 심하게 만들려면 어떻게 하면 될까요? 그걸 거꾸로 뒤집어 보세요.",
+  "호텔, 게임, 편의점 중 하나라면 이 문제를 어떻게 풀고 있을까요?",
+  "초등학생이 이 문제를 푼다면 어떤 방법을 낼까요?",
+  "1분 안에 끝나야 한다면 무엇을 빼야 할까요?",
+  "이 불편을 겪는 사람들이 서로 도울 수 있다면 어떤 모습일까요?",
+  "이미 그 사람 곁에 있는 물건이나 장소 중 이 문제에 쓸 수 있는 건 무엇일까요?",
+  "백만 명이 동시에 겪는다면, 어떤 방식이어야 할까요?",
+  "이 문제를 풀어서 돈을 버는 쪽은 누구일 수 있을까요?",
 ];
 
 export const DELIVER_TOOLS: StuckTool[] = [

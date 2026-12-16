@@ -18,6 +18,7 @@ from app.core.limits import check_daily_limit
 from app.core.security import current_user
 from app.deps import AppState
 from app.models import Cluster, ClusterMember, Idea, ProblemCard, ProblemDefinition, QuestionLog, User
+from app.services import rewards
 from app.schemas import CardOut, DiscoverAskIn, IdeaIn, IdeaOut, IdeaPatch, ProblemCardIn, QuestionOut, RevertIn
 from app.services.questions import ask, classify_solution_form
 
@@ -49,7 +50,12 @@ def idea_out(db: Session, idea: Idea) -> IdeaOut:
 
 
 @router.post("/ideas", response_model=IdeaOut)
-def create_idea(body: IdeaIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def create_idea(
+    body: IdeaIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+    state: AppState = Depends(get_state),
+):
     """메인 기록: 원문 그대로 저장만 한다. 정리는 키우기를 시작한 뒤에.
 
     다른 주제를 키우다 "방금 떠오른 아이디어"로 적은 것이면 origin_idea_id·origin_stage로 출처를 남긴다.
@@ -64,6 +70,8 @@ def create_idea(body: IdeaIn, db: Session = Depends(get_db), user: User = Depend
         origin_stage=body.origin_stage if body.origin_idea_id is not None else None,
     )
     db.add(idea)
+    db.flush()
+    rewards.grant_for_idea(db, state.settings, user.id, idea.id)  # 기록하면 리워드 (하루 상한)
     db.commit()
     return idea_out(db, idea)
 

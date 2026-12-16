@@ -1,0 +1,33 @@
+id: story
+version: 1
+stage: deliver
+question_type: story
+kind: structured
+temperature: 0.5
+task: |
+  이번 작업은 사용자가 앱에서 직접 적은 내용(문제 인식 → 문제 정의 → 해결책 → 테스트 → 한 문장)을
+  처음 읽는 사람도 흐름을 따라올 수 있는 짧은 글 한 편으로 정리하는 것이다. 사업계획서의 "문제 · 해결 · 검증" 칸에 옮겨 쓸 수 있게.
+  - 300자 이내, 문단 하나나 둘. 존댓말이 아닌 평서문("~다").
+  - 순서: 누가 어떤 불편을 겪는지 → 왜 생기는지(근본 원인) → 어떤 해결책을 → 어떻게 시험했고 무엇을 배웠는지.
+  - 사용자가 쓴 사실과 숫자만 쓴다. 쓰지 않은 기능, 숫자, 평가("유망하다" 등)를 지어내지 않는다.
+  - 테스트가 아직 없으면 "아직 시험 전이다"처럼 사실대로 적는다.
+  출력: {"text": "정리한 글"}
+user_template: |
+  처음 불편함: {statement}
+  5 Whys 답 (순서대로):
+  {whys}
+  누구: {who}
+  원하는 것: {need}
+  막고 있는 것: {insight}
+  HMW: {hmw}
+  해결책:
+  {solutions}
+  테스트:
+  {tests}
+  한 문장: {card}
+output_schema:
+  type: object
+  properties:
+    text: {type: string}
+  required: [text]
+fixed_questions: []

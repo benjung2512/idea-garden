@@ -34,10 +34,11 @@ interface DB {
   reactions: Json[];
   missions: Json[];
   tests: Json[];
+  rewards: Json[];
 }
 
 function fresh(): DB {
-  return { seq: 1, users: [], ideas: [], cards: [], clusters: [], questions: [], evals: [], defs: [], solutions: [], scores: {}, oneLine: [], feed: [], reactions: [], missions: [], tests: [] };
+  return { seq: 1, users: [], ideas: [], cards: [], clusters: [], questions: [], evals: [], defs: [], solutions: [], scores: {}, oneLine: [], feed: [], reactions: [], missions: [], tests: [], rewards: [] };
 }
 
 let mem: DB | null = null;
@@ -51,6 +52,7 @@ function load(): DB {
   }
   mem.missions ??= []; // 이전 버전에서 저장한 기록에도 새 칸을 붙인다
   mem.tests ??= [];
+  mem.rewards ??= [];
   if (!mem.feed.length) seedFeed(mem);
   return mem;
 }
@@ -194,6 +196,7 @@ const qOut = (q: Json) => {
 };
 
 const DAILY_LIMIT = 30;
+const REWARD = { per_idea: 1, idea_daily_max: 3, story_cost: 5 }; // backend/app/core/config.py 와 같게
 function checkLimit(db: DB, uid: number) {
   const today = new Date().toDateString();
   const n = db.questions.filter((q) => q.user_id === uid && q.question_text && new Date(q.created_at).toDateString() === today).length;
@@ -286,6 +289,10 @@ on("POST", "/ideas", (_m, b, db, uid) => {
     origin_idea_id: b.origin_idea_id ?? null, origin_stage: b.origin_idea_id ? b.origin_stage ?? null : null, created_at: now(),
   };
   db.ideas.push(i);
+  // 기록하면 리워드 (하루 상한) — backend/app/services/rewards.py 와 같은 규칙
+  const today = new Date().toDateString();
+  if (db.rewards.filter((r) => r.user_id === uid && r.reason === "idea" && new Date(r.created_at).toDateString() === today).length < REWARD.idea_daily_max)
+    db.rewards.push({ user_id: uid, delta: REWARD.per_idea, reason: "idea", created_at: now() });
   return ideaOut(db, i);
 });
 on("GET", "/ideas", (_m, _b, db, uid) => {
@@ -738,6 +745,27 @@ on("PATCH", "/tests/:id", (m, b, db, uid) => {
     t.decided_at = now();
   }
   return testOut(t);
+});
+
+// 리워드 · AI 이야기 정리 (체험판은 AI 대신 적은 내용을 이어 붙인다)
+const balanceOf = (db: DB, uid: number) => db.rewards.filter((r) => r.user_id === uid).reduce((a, r) => a + r.delta, 0);
+on("GET", "/rewards", (_m, _b, db, uid) => ({ balance: balanceOf(db, uid), story_cost: REWARD.story_cost, per_idea: REWARD.per_idea, idea_daily_max: REWARD.idea_daily_max }));
+on("POST", "/definitions/:id/story", (m, _b, db, uid) => {
+  const d = own(db.defs, uid, +m[1], "문제 정의");
+  const have = balanceOf(db, uid);
+  if (have < REWARD.story_cost) throw new DemoError(402, { code: "not_enough_reward", message: `리워드가 부족해요 (보유 ${have} / 필요 ${REWARD.story_cost})` });
+  const sols = solsOf(db, d.id);
+  const ts = db.tests.filter((t) => sols.some((x) => x.id === t.solution_id));
+  const t = ts[ts.length - 1];
+  const card = db.oneLine.filter((c) => c.definition_id === d.id).sort((a, b) => b.version - a.version)[0];
+  let text = `${d.who}는 ${d.need}을(를) 원하지만, ${d.insight} 그래서 "${d.hmw_text}"라는 질문에서 출발해 ${sols[0]?.text ?? "해결책"}을(를) 떠올렸다.`;
+  text += t ? ` ${t.audience ?? "사람들"}에게 ${t.action}을(를) 해 보니 ${t.result ?? "아직 결과 전"}${t.learned ? `였고, ${t.learned}는 것을 알게 됐다.` : "."}` : " 아직 시험 전이다.";
+  if (card) text += ` 한 문장으로는 "${card.sentence}".`;
+  text = `(체험판 정리) ${text}`.slice(0, 300);
+  const q = newQuestion(db, uid, "story", "definition", d.id, "", { text });
+  q.question_text = "";
+  db.rewards.push({ user_id: uid, delta: -REWARD.story_cost, reason: "story", created_at: now() });
+  return { text, balance: balanceOf(db, uid), log_id: q.id };
 });
 
 // ---------------- 진입점 ----------------

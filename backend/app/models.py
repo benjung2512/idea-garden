@@ -351,3 +351,16 @@ class FeedReaction(Base):
     action: Mapped[str] = mapped_column(String(15))  # shown | open | helpful | not_helpful
     similarity: Mapped[float | None] = mapped_column(Float)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RewardLog(Base):
+    """리워드 적립·사용 기록. 잔액 = delta 합. (베타: 아이디어 기록으로 적립, AI 이야기 정리에 사용)"""
+
+    __tablename__ = "reward_logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    delta: Mapped[int] = mapped_column(Integer)
+    reason: Mapped[str] = mapped_column(String(20))  # idea | story
+    ref_id: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

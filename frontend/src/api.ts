@@ -195,6 +195,10 @@ export const api = {
   ) => req<SolutionTest>("PATCH", `/tests/${id}`, b),
   dueTests: () => req<DueTest[]>("GET", "/tests/due"),
 
+  // 리워드 · AI 이야기 정리 (리워드로만)
+  rewards: () => req<{ balance: number; story_cost: number; per_idea: number; idea_daily_max: number }>("GET", "/rewards"),
+  story: (did: number) => req<{ text: string; balance: number; log_id: number }>("POST", `/definitions/${did}/story`),
+
   // 정보 피드 (목업)
   feed: (tag?: string) => req<FeedItem[]>("GET", `/feed${tag ? `?tag=${encodeURIComponent(tag)}` : ""}`),
   feedFor: (did: number) => req<{ item: FeedItem; similarity: number }[]>("GET", `/definitions/${did}/feed`),

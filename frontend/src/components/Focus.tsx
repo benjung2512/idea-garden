@@ -49,12 +49,15 @@ export function Answer({
   onSubmit,
   initial = "",
   allowEmpty = false,
+  examples,
 }: {
   placeholder?: string;
   button: string;
   onSubmit: (text: string) => Promise<void> | void;
   initial?: string;
   allowEmpty?: boolean;
+  /** 누르면 바로 입력칸에 채워지는 예시 (고쳐 쓰면 된다) */
+  examples?: string[];
 }) {
   const [text, setText] = useState(initial);
   const [busy, setBusy] = useState(false);
@@ -70,6 +73,15 @@ export function Answer({
   }
   return (
     <>
+      {examples && examples.length > 0 && (
+        <div className="examples">
+          {examples.map((x) => (
+            <button key={x} type="button" className="example" onClick={() => setText(x)}>
+              <span className="muted small">예시</span> {x}
+            </button>
+          ))}
+        </div>
+      )}
       <textarea
         rows={3}
         autoFocus

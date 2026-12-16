@@ -38,6 +38,8 @@ class FakeProvider(Provider):
             out = {"assumptions": ["(가짜) 사람들이 이 문제를 자주 겪는다", "(가짜) 사람들이 기꺼이 써 본다", "(가짜) 적은 비용으로 만들 수 있다"]}
         elif pid == "one_line_card":
             out = {"sentence": "(가짜) 통학생의 불안한 기다림을 미리 알림으로 여유로운 아침으로", "reason": "가짜 응답"}
+        elif pid == "story":
+            out = {"text": "(가짜) 입문자는 와인을 고를 때 묻기가 부담스럽다. 그래서 음식만 고르면 근처에서 살 수 있는 와인을 알려 주는 방법을 시험했다."}
         elif pid == "discover":
             lens = prompt.user.split("갈래:", 1)[-1].split("—", 1)[0].strip()
             out = {"question": f"(가짜 {lens}) 이 주제에서 아직 못 본 쪽은 어디일까요? #{random.randint(1, 999)}", "reason": "가짜 응답"}
