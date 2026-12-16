@@ -161,3 +161,101 @@ class QuestionLog(Base):
     tokens_in: Mapped[int] = mapped_column(Integer, default=0)
     tokens_out: Mapped[int] = mapped_column(Integer, default=0)
     cost_estimate: Mapped[float] = mapped_column(Float, default=0.0)  # USD
+
+
+# ---------------- Define 나머지 ----------------
+
+EVAL_CRITERIA = ("frequency", "severity", "alternative", "vision_fit", "evidence")
+EVAL_CRITERIA_KO = {
+    "frequency": "빈도",
+    "severity": "심각도",
+    "alternative": "대안 불만족",
+    "vision_fit": "비전 적합성",
+    "evidence": "근거 강도",
+}
+
+
+class Evaluation(Base):
+    """묶음 평가: 사용자가 먼저 점수를 매기고, 그다음 AI 의견(점수·이유)을 받는다."""
+
+    __tablename__ = "evaluations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cluster_id: Mapped[int] = mapped_column(ForeignKey("clusters.id", ondelete="CASCADE"), index=True)
+    criterion: Mapped[str] = mapped_column(String(20))  # EVAL_CRITERIA
+    user_score: Mapped[int | None] = mapped_column(Integer)  # 1~5
+    ai_score: Mapped[int | None] = mapped_column(Integer)
+    ai_reason: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (UniqueConstraint("cluster_id", "criterion", name="uq_eval_cluster_criterion"),)
+
+
+class ProblemDefinition(Base):
+    """'[누구]는 [무엇]이 필요하다. 왜냐하면 [인사이트]' + HMW. 고칠 때마다 version을 올려 새 행으로 남긴다."""
+
+    __tablename__ = "problem_definitions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cluster_id: Mapped[int] = mapped_column(ForeignKey("clusters.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    who: Mapped[str] = mapped_column(Text)
+    need: Mapped[str] = mapped_column(Text)
+    insight: Mapped[str] = mapped_column(Text)
+    hmw_text: Mapped[str] = mapped_column(Text)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    source: Mapped[str] = mapped_column(String(10), default="user")  # user | ai(초안 그대로) | edited
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# ---------------- Develop ----------------
+
+
+class Solution(Base):
+    """Develop 해결책. SCAMPER 카드에서 나온 것이면 scamper_type을 남긴다."""
+
+    __tablename__ = "solutions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    definition_id: Mapped[int] = mapped_column(ForeignKey("problem_definitions.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    text: Mapped[str] = mapped_column(Text)
+    scamper_type: Mapped[str | None] = mapped_column(String(20))
+    question_log_id: Mapped[int | None] = mapped_column(Integer)  # 어떤 SCAMPER 질문에서 나왔는지
+    embedding: Mapped[list[float] | None] = mapped_column(Embedding, nullable=True)
+    group_id: Mapped[int | None] = mapped_column(Integer)  # 중복 해결책 정리 결과 (같은 값 = 비슷한 해결책)
+    source: Mapped[str] = mapped_column(String(10), default="user")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# ---------------- Deliver ----------------
+
+
+class SolutionScore(Base):
+    """NUF(새로움·유용함·실현 가능성, 1~5)와 가정 체크리스트."""
+
+    __tablename__ = "solution_scores"
+
+    solution_id: Mapped[int] = mapped_column(ForeignKey("solutions.id", ondelete="CASCADE"), primary_key=True)
+    new: Mapped[int | None] = mapped_column(Integer)
+    useful: Mapped[int | None] = mapped_column(Integer)
+    feasible: Mapped[int | None] = mapped_column(Integer)
+    # [{"text": "...", "checked": false, "source": "ai"|"user"}]
+    assumptions: Mapped[list | None] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class OneLineCard(Base):
+    """최종 한 문장 카드. 형식이 잠정이라 style은 JSON으로 열어 둔다."""
+
+    __tablename__ = "one_line_cards"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    definition_id: Mapped[int] = mapped_column(ForeignKey("problem_definitions.id", ondelete="CASCADE"), index=True)
+    sentence: Mapped[str] = mapped_column(Text)
+    solution_ids: Mapped[list] = mapped_column(JSON, default=list)
+    style: Mapped[dict | None] = mapped_column(JSON)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    source: Mapped[str] = mapped_column(String(10), default="user")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

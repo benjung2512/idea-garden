@@ -1,0 +1,24 @@
+id: one_line_card
+version: 1
+stage: deliver
+question_type: one_line_card
+kind: structured
+temperature: 0.7
+task: |
+  이번 작업은 사용자의 문제 정의와 고른 해결책을 "한 문장 카드" 초안으로 정리하는 것이다.
+  - 형식: "[누구]의 [불편함]을 [해결책 핵심]으로 [달라지는 모습]" 처럼 읽히는 한 문장
+  - 60자 안팎, 처음 보는 사람도 바로 이해하게
+  - 사용자의 표현을 살리고, 사용자가 쓰지 않은 기능을 덧붙이지 않는다
+  출력: {"sentence": "한 문장", "reason": "이렇게 정리한 이유 한 문장"}
+user_template: |
+  문제 정의: {definition}
+  HMW: {hmw}
+  고른 해결책:
+  {solutions}
+output_schema:
+  type: object
+  properties:
+    sentence: {type: string}
+    reason: {type: string}
+  required: [sentence, reason]
+fixed_questions: []

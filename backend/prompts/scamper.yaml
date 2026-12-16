@@ -1,0 +1,40 @@
+id: scamper
+version: 1
+stage: develop
+question_type: scamper
+kind: structured
+temperature: 0.9
+task: |
+  사용자의 HMW와 이미 쓴 해결책을 보고, 요청한 SCAMPER 유형마다 질문 카드 하나씩을 만든다.
+  카드는 사용자가 새 해결책을 직접 떠올리게 돕는 질문이다. 해결책을 대신 제안하지 않는다.
+  사용자가 이미 쓴 해결책 하나를 짚어 변형을 묻거나, HMW 상황을 구체적으로 짚는다.
+  유형: substitute(대체), combine(결합), adapt(적용), modify(수정·확대·축소),
+  put_to_other_use(다른 용도), eliminate(제거), reverse(뒤집기·재배열)
+  출력: {"cards": [{"type": "유형 영문 키", "question": "질문 한 개"}, ...]} (요청한 유형 순서대로)
+user_template: |
+  문제 정의: {definition}
+  HMW: {hmw}
+  사용자가 이미 쓴 해결책:
+  {solutions}
+  만들 카드 유형: {types}
+output_schema:
+  type: object
+  properties:
+    cards:
+      type: array
+      items:
+        type: object
+        properties:
+          type: {type: string}
+          question: {type: string}
+        required: [type, question]
+  required: [cards]
+fixed_questions: []
+fixed_map:
+  substitute: 지금 떠올린 방법에서 사람, 장소, 도구 중 하나를 바꾼다면 무엇으로 바꿀 수 있을까요?
+  combine: 이 문제와 전혀 상관없어 보이는 일상의 습관 하나를 붙인다면 무엇이 될까요?
+  adapt: 다른 분야에서 비슷한 문제를 이미 잘 풀고 있는 곳이 있다면 어디일까요?
+  modify: 지금 방법을 열 배 크게, 혹은 아주 작게 만든다면 어떻게 달라질까요?
+  put_to_other_use: 이미 가지고 있지만 다른 용도로 쓰이는 것 중 이 문제에 쓸 수 있는 건 무엇일까요?
+  eliminate: 이 상황에서 한 단계를 아예 없앤다면 어떤 단계를 없애고 싶나요?
+  reverse: 순서를 거꾸로 하거나, 주는 쪽과 받는 쪽을 바꾸면 어떻게 될까요?

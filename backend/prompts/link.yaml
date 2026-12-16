@@ -1,0 +1,22 @@
+id: link
+version: 1
+stage: define
+question_type: link
+temperature: 0.8
+task: |
+  사용자가 만든 불편함 묶음 여러 개를 보고, 묶음들 사이에 숨은 연결고리(같은 원인, 같은 사람,
+  같은 순간, 서로 부딪히는 점)를 사용자가 스스로 발견하도록 질문 하나를 만든다.
+  연결고리를 대신 말하지 말고, 두 묶음 이상을 구체적으로 짚어서 묻는다.
+user_template: |
+  묶음들:
+  {clusters}
+output_schema:
+  type: object
+  properties:
+    question: {type: string}
+    reason: {type: string}
+  required: [question, reason]
+fixed_questions:
+  - 이 묶음들을 겪는 사람이 같은 사람이라면, 그 사람은 하루를 어떻게 보내고 있을까요?
+  - 두 묶음의 불편함이 같은 순간에 함께 일어난 적이 있나요?
+  - 한 묶음이 해결되면 다른 묶음에는 어떤 일이 생길까요?

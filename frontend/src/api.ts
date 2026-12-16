@@ -1,4 +1,17 @@
-import type { Card, Cluster, FiveWhys, Hint, Question } from "./types";
+import type {
+  Assumption,
+  Card,
+  Cluster,
+  Definition,
+  DefinitionDraft,
+  EvalRow,
+  FiveWhys,
+  Hint,
+  OneLineCard,
+  Question,
+  Score,
+  Solution,
+} from "./types";
 
 const BASE = import.meta.env.VITE_API_BASE ?? "/api";
 const TOKEN_KEY = "idea-garden-token";
@@ -70,4 +83,41 @@ export const api = {
   hints: (id: number) => req<Hint[]>("GET", `/clusters/${id}/hints`),
   fiveWhys: (id: number) => req<FiveWhys>("GET", `/clusters/${id}/fivewhys`),
   fiveWhysNext: (id: number) => req<FiveWhys>("POST", `/clusters/${id}/fivewhys/next`),
+
+  // Define 나머지
+  paradoxList: (id: number) => req<Question[]>("GET", `/clusters/${id}/paradox`),
+  paradoxAsk: (id: number) => req<Question>("POST", `/clusters/${id}/paradox`),
+  linkList: () => req<Question[]>("GET", "/links"),
+  linkAsk: (cluster_ids: number[]) => req<Question>("POST", "/links", { cluster_ids }),
+  evaluation: (id: number) => req<EvalRow[]>("GET", `/clusters/${id}/evaluation`),
+  setEvaluation: (id: number, scores: Record<string, number>) =>
+    req<EvalRow[]>("PUT", `/clusters/${id}/evaluation`, { scores }),
+  aiEvaluation: (id: number) => req<EvalRow[]>("POST", `/clusters/${id}/evaluation/ai`),
+  definition: (id: number) => req<{ latest: Definition | null; versions: Definition[] }>("GET", `/clusters/${id}/definition`),
+  definitionDraft: (id: number) => req<DefinitionDraft>("POST", `/clusters/${id}/definition/draft`),
+  saveDefinition: (id: number, d: DefinitionDraft) => req<Definition>("POST", `/clusters/${id}/definition`, d),
+  definitions: () => req<Definition[]>("GET", "/definitions"),
+
+  // Develop
+  solutions: (did: number) => req<Solution[]>("GET", `/definitions/${did}/solutions`),
+  addSolution: (did: number, text: string, question_log_id?: number) =>
+    req<Solution>("POST", `/definitions/${did}/solutions`, { text, question_log_id }),
+  editSolution: (sid: number, text: string) => req<Solution>("PATCH", `/solutions/${sid}`, { text }),
+  deleteSolution: (sid: number) => req<void>("DELETE", `/solutions/${sid}`),
+  scamperList: (did: number) => req<Question[]>("GET", `/definitions/${did}/scamper`),
+  scamperCards: (did: number, count = 4) => req<Question[]>("POST", `/definitions/${did}/scamper`, { count }),
+  groupSolutions: (did: number) =>
+    req<{ group_id: number; solutions: Solution[] }[]>("POST", `/definitions/${did}/solutions/group`),
+
+  // Deliver
+  scores: (did: number) => req<Score[]>("GET", `/definitions/${did}/scores`),
+  setScore: (sid: number, b: { new?: number; useful?: number; feasible?: number; assumptions?: Assumption[] }) =>
+    req<Score>("PUT", `/solutions/${sid}/score`, b),
+  aiAssumptions: (sid: number) => req<Score>("POST", `/solutions/${sid}/assumptions/ai`),
+  cardDraft: (did: number, solution_ids: number[]) =>
+    req<{ sentence: string; reason: string | null; draft_log_id: number | null }>("POST", `/definitions/${did}/cards/draft`, { solution_ids }),
+  saveCard: (did: number, b: { sentence: string; solution_ids: number[]; style?: object; draft_log_id?: number | null }) =>
+    req<OneLineCard>("POST", `/definitions/${did}/cards`, b),
+  cardVersions: (did: number) => req<OneLineCard[]>("GET", `/definitions/${did}/cards`),
+  gallery: () => req<OneLineCard[]>("GET", "/one-line-cards"),
 };

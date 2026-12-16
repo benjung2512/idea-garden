@@ -1,0 +1,208 @@
+"""Define 나머지 → Develop → Deliver 흐름."""
+import pytest
+from sqlalchemy import select
+
+from app.api.develop import group_solutions
+from app.core.db import get_db
+from app.llm.client import AllProvidersFailed
+from app.models import QuestionLog, Solution
+
+
+def _cluster(client, auth, name, texts, statement):
+    ids = [client.post("/api/ideas", json={"raw_text": t}, headers=auth).json()["id"] for t in texts]
+    c = client.post("/api/clusters", json={"name": name}, headers=auth).json()
+    for i in ids:
+        client.post(f"/api/clusters/{c['id']}/members", json={"card_id": i}, headers=auth)
+    client.patch(f"/api/clusters/{c['id']}", json={"statement": statement}, headers=auth)
+    return c["id"]
+
+
+@pytest.fixture
+def two_clusters(client, auth):
+    a = _cluster(client, auth, "대중교통 대기", ["버스가 언제 올지 몰라 추운 데서 기다린다", "정류장에 앉을 곳이 없다"],
+                 "버스를 기다리는 시간이 춥고 불안하다")
+    b = _cluster(client, auth, "마감 놓침", ["과제 마감일을 자꾸 잊는다"], "해야 할 일을 자꾸 잊는다")
+    # 5Whys 두 번 답해 두기
+    for i in range(2):
+        q = client.post(f"/api/clusters/{a}/fivewhys/next", headers=auth).json()["question"]
+        client.post(f"/api/questions/{q['id']}/answer", json={"answer_text": f"수업에 늦을까 봐 {i}"}, headers=auth)
+    return a, b
+
+
+def test_paradox_and_link(client, auth, two_clusters):
+    a, b = two_clusters
+    q1 = client.post(f"/api/clusters/{a}/paradox", headers=auth).json()
+    q2 = client.post(f"/api/clusters/{a}/paradox", headers=auth).json()
+    assert q1["question_type"] == "paradox" and q1["question_text"] != q2["question_text"]
+    assert len(client.get(f"/api/clusters/{a}/paradox", headers=auth).json()) == 2
+
+    r = client.post("/api/links", json={"cluster_ids": [a]}, headers=auth)
+    assert r.status_code == 422  # 두 개 이상
+    link = client.post("/api/links", json={"cluster_ids": [b, a]}, headers=auth).json()
+    assert link["question_type"] == "link" and link["target_type"] == "cluster_set"
+    db = next(get_db())
+    log = db.get(QuestionLog, link["id"])
+    assert f"cluster_ids={sorted([a, b])}" in log.context_summary
+    assert "수업에 늦을까 봐" not in log.context_summary  # 링크엔 카드만
+    db.close()
+    assert len(client.get("/api/links", headers=auth).json()) == 1
+
+
+def test_evaluation_user_first_then_ai(client, auth, two_clusters):
+    a, _ = two_clusters
+    rows = client.get(f"/api/clusters/{a}/evaluation", headers=auth).json()
+    assert [r["criterion"] for r in rows] == ["frequency", "severity", "alternative", "vision_fit", "evidence"]
+    assert client.post(f"/api/clusters/{a}/evaluation/ai", headers=auth).status_code == 400
+
+    client.put(f"/api/clusters/{a}/evaluation", json={"scores": {"frequency": 5, "severity": 3}}, headers=auth)
+    assert client.post(f"/api/clusters/{a}/evaluation/ai", headers=auth).status_code == 400
+    assert client.put(f"/api/clusters/{a}/evaluation", json={"scores": {"severity": 9}}, headers=auth).status_code == 400
+
+    client.put(f"/api/clusters/{a}/evaluation",
+               json={"scores": {"alternative": 4, "vision_fit": 2, "evidence": 4}}, headers=auth)
+    rows = client.post(f"/api/clusters/{a}/evaluation/ai", headers=auth).json()
+    assert all(r["ai_score"] == 3 and r["ai_reason"] for r in rows)
+    assert rows[0]["user_score"] == 5
+
+    db = next(get_db())
+    log = db.scalars(select(QuestionLog).where(QuestionLog.question_type == "evaluate")).one()
+    assert log.question_text == "" and "5점" not in log.context_summary  # AI엔 사용자 점수를 안 보냄
+    db.close()
+
+
+def test_definition_versions_and_source(client, auth, two_clusters):
+    a, _ = two_clusters
+    assert client.get(f"/api/clusters/{a}/definition", headers=auth).json()["latest"] is None
+    draft = client.post(f"/api/clusters/{a}/definition/draft", headers=auth).json()
+    assert draft["hmw_text"].startswith("어떻게 하면") and draft["draft_log_id"]
+
+    d1 = client.post(f"/api/clusters/{a}/definition", json=draft, headers=auth).json()
+    assert d1["version"] == 1 and d1["source"] == "ai"
+    edited = {**draft, "who": "아침 9시 수업이 있는 통학생"}
+    d2 = client.post(f"/api/clusters/{a}/definition", json=edited, headers=auth).json()
+    assert d2["version"] == 2 and d2["source"] == "edited"
+    own = {"who": "나", "need": "덜 기다리는 것", "insight": "늦을까 봐", "hmw_text": "어떻게 하면?"}
+    d3 = client.post(f"/api/clusters/{a}/definition", json=own, headers=auth).json()
+    assert d3["source"] == "user"
+
+    st = client.get(f"/api/clusters/{a}/definition", headers=auth).json()
+    assert st["latest"]["version"] == 3 and len(st["versions"]) == 3
+    defs = client.get("/api/definitions", headers=auth).json()
+    assert [d["id"] for d in defs] == [d3["id"]]
+    # 문제 정의가 있는 묶음은 지울 수 없다
+    assert client.delete(f"/api/clusters/{a}", headers=auth).status_code == 400
+
+
+@pytest.fixture
+def definition(client, auth, two_clusters):
+    a, _ = two_clusters
+    draft = client.post(f"/api/clusters/{a}/definition/draft", headers=auth).json()
+    return client.post(f"/api/clusters/{a}/definition", json=draft, headers=auth).json()["id"]
+
+
+def test_develop_scamper_and_solutions(client, auth, definition):
+    d = definition
+    s1 = client.post(f"/api/definitions/{d}/solutions", json={"text": "버스 도착 3분 전 진동 알림"}, headers=auth).json()
+    assert s1["scamper_type"] is None
+
+    cards = client.post(f"/api/definitions/{d}/scamper", json={"count": 4}, headers=auth).json()
+    assert len(cards) == 4 and len({c["raw_output"]["type"] for c in cards}) == 4
+    more = client.post(f"/api/definitions/{d}/scamper", json={"count": 3}, headers=auth).json()
+    # 아직 안 받은 유형부터: 7종을 모두 한 번씩
+    assert {c["raw_output"]["type"] for c in cards + more} == {
+        "substitute", "combine", "adapt", "modify", "put_to_other_use", "eliminate", "reverse"}
+
+    card = cards[0]
+    s2 = client.post(f"/api/definitions/{d}/solutions",
+                     json={"text": "정류장 옆 가게에서 기다리기", "question_log_id": card["id"]}, headers=auth).json()
+    assert s2["scamper_type"] == card["raw_output"]["type"]
+    sc = client.get(f"/api/definitions/{d}/scamper", headers=auth).json()
+    assert next(x for x in sc if x["id"] == card["id"])["answer_text"] == "정류장 옆 가게에서 기다리기"
+
+    client.patch(f"/api/solutions/{s1['id']}", json={"text": "버스 도착 3분 전 진동 알림 (수정)"}, headers=auth)
+    assert len(client.get(f"/api/definitions/{d}/solutions", headers=auth).json()) == 2
+
+
+def test_scamper_falls_back_to_fixed_map(client, auth, definition, monkeypatch):
+    state = client.app.state.app_state
+
+    async def boom(*a, **k):
+        raise AllProvidersFailed(["테스트"])
+
+    monkeypatch.setattr(state.llm, "generate", boom)
+    cards = client.post(f"/api/definitions/{definition}/scamper", json={"count": 3}, headers=auth).json()
+    spec = state.prompts.get("scamper")
+    for c in cards:
+        assert c["model_provider"] == "fixed"
+        assert c["question_text"] == spec.fixed_map[c["raw_output"]["type"]]
+
+
+def test_group_solutions_unit():
+    def s(i, v):
+        return Solution(id=i, definition_id=1, user_id=1, text=str(i), embedding=v)
+
+    sols = [s(1, [1, 0, 0]), s(2, [0.99, 0.1, 0]), s(3, [0, 1, 0]), s(4, [0, 0.98, 0.1]), s(5, None)]
+    group_solutions(sols, 0.9)
+    assert [x.group_id for x in sols] == [1, 1, 3, 3, 5]
+
+
+def test_group_endpoint(client, auth, definition):
+    d = definition
+    for t in ["버스 도착 알림", "버스 도착 알림!", "정류장 의자 설치"]:
+        client.post(f"/api/definitions/{d}/solutions", json={"text": t}, headers=auth)
+    groups = client.post(f"/api/definitions/{d}/solutions/group", headers=auth).json()
+    sizes = sorted(len(g["solutions"]) for g in groups)
+    assert sizes == [1, 2]
+
+
+def test_deliver_nuf_assumptions_card(client, auth, definition):
+    d = definition
+    s1 = client.post(f"/api/definitions/{d}/solutions", json={"text": "버스 도착 3분 전 진동 알림"}, headers=auth).json()
+    s2 = client.post(f"/api/definitions/{d}/solutions", json={"text": "정류장 온열 의자"}, headers=auth).json()
+
+    r = client.put(f"/api/solutions/{s1['id']}/score", json={"new": 3, "useful": 5}, headers=auth).json()
+    assert r["total"] is None
+    r = client.put(f"/api/solutions/{s1['id']}/score", json={"feasible": 4}, headers=auth).json()
+    assert r["total"] == 12
+    assert client.put(f"/api/solutions/{s1['id']}/score", json={"new": 6}, headers=auth).status_code == 422
+
+    r = client.post(f"/api/solutions/{s1['id']}/assumptions/ai", headers=auth).json()
+    assert len(r["assumptions"]) == 3 and all(a["source"] == "ai" for a in r["assumptions"])
+    again = client.post(f"/api/solutions/{s1['id']}/assumptions/ai", headers=auth).json()
+    assert len(again["assumptions"]) == 3  # 같은 문장은 중복으로 안 붙음
+    items = again["assumptions"]
+    items[0]["checked"] = True
+    items.append({"text": "통학생은 진동을 느낄 수 있게 폰을 들고 있다", "checked": False, "source": "user"})
+    r = client.put(f"/api/solutions/{s1['id']}/score", json={"assumptions": items}, headers=auth).json()
+    assert r["assumptions"][0]["checked"] and len(r["assumptions"]) == 4 and r["total"] == 12
+
+    scores = client.get(f"/api/definitions/{d}/scores", headers=auth).json()
+    assert {x["solution_id"]: x["total"] for x in scores} == {s1["id"]: 12, s2["id"]: None}
+
+    assert client.post(f"/api/definitions/{d}/cards/draft", json={"solution_ids": []}, headers=auth).status_code == 400
+    draft = client.post(f"/api/definitions/{d}/cards/draft", json={"solution_ids": [s1["id"]]}, headers=auth).json()
+    c1 = client.post(f"/api/definitions/{d}/cards", json={
+        "sentence": draft["sentence"], "solution_ids": [s1["id"]], "draft_log_id": draft["draft_log_id"],
+        "style": {"theme": "forest", "emoji": "🚌"}}, headers=auth).json()
+    assert c1["source"] == "ai" and c1["version"] == 1 and c1["style"]["emoji"] == "🚌"
+    c2 = client.post(f"/api/definitions/{d}/cards", json={
+        "sentence": "기다림이 불안하지 않은 아침", "solution_ids": [s1["id"]], "draft_log_id": draft["draft_log_id"]},
+        headers=auth).json()
+    assert c2["source"] == "edited" and c2["version"] == 2
+    gallery = client.get("/api/one-line-cards", headers=auth).json()
+    assert [c["id"] for c in gallery] == [c2["id"]]
+
+    # 하루 질문 한도에는 구조화 로그(평가·초안·가정·카드)를 세지 않는다
+    from app.core.limits import questions_today
+    db = next(get_db())
+    n = questions_today(db, 1)
+    total = db.scalars(select(QuestionLog)).all()
+    assert n == sum(1 for q in total if q.question_text)
+    db.close()
+
+
+def test_other_user_cannot_access_definition(client, auth, definition):
+    other = client.post("/api/auth/login", json={"invite_code": "TEST", "nickname": "남", "consent_ai_transfer": True}).json()
+    h = {"Authorization": f"Bearer {other['token']}"}
+    assert client.get(f"/api/definitions/{definition}/solutions", headers=h).status_code == 404
+    assert client.post(f"/api/definitions/{definition}/scamper", json={}, headers=h).status_code == 404

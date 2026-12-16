@@ -30,7 +30,7 @@ export default function Login({ onLogin }: { onLogin: (nickname: string) => void
   return (
     <form className="login" onSubmit={submit}>
       <h1>🌱 아이디어 정원</h1>
-      <p className="muted">떠오른 불편함이 사라지지 않게, 정원의 신선이 질문해 드려요.</p>
+      <p className="lead">떠오른 불편함이 사라지지 않게, 정원의 신선이 질문해 드려요.</p>
       <input placeholder="초대 코드" value={invite} onChange={(e) => setInvite(e.target.value)} required />
       <input placeholder="닉네임" value={nickname} onChange={(e) => setNickname(e.target.value)} required maxLength={40} />
       <input placeholder="학교·동아리 (선택)" value={university} onChange={(e) => setUniversity(e.target.value)} />

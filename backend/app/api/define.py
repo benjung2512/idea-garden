@@ -9,7 +9,7 @@ from app.core.limits import check_daily_limit
 from app.core.security import current_user
 from app.deps import AppState
 from app.ml.embedder import centroid, cosine
-from app.models import Cluster, ClusterMember, ProblemCard, QuestionLog, User
+from app.models import Cluster, ClusterMember, Evaluation, ProblemCard, ProblemDefinition, QuestionLog, User
 from app.schemas import (
     ClusterIn,
     ClusterOut,
@@ -79,6 +79,10 @@ def update_cluster(
 @router.delete("/{cluster_id}", status_code=204)
 def delete_cluster(cluster_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
     c = own_cluster(db, user, cluster_id)
+    if db.scalar(select(ProblemDefinition.id).where(ProblemDefinition.cluster_id == c.id).limit(1)):
+        raise HTTPException(400, "문제 정의까지 만든 묶음은 지울 수 없어요")
+    for e in db.scalars(select(Evaluation).where(Evaluation.cluster_id == c.id)):
+        db.delete(e)
     db.delete(c)  # 질문 로그는 남긴다
     db.commit()
 

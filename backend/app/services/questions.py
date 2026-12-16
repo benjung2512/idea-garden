@@ -5,6 +5,7 @@ LLM이 모두 실패하거나 검증을 통과하지 못하면 프롬프트 파�
 import logging
 import random
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
@@ -124,6 +125,72 @@ async def ask(
     return Asked(qlog, used_fallback)
 
 
+async def generate_structured(
+    db: Session,
+    state: AppState,
+    user: User,
+    question_type: str,
+    target_type: str,
+    target_id: int,
+    variables: dict,
+    context_summary: str,
+    validator: Callable[[dict], str | None],
+) -> tuple[dict | None, QuestionLog | None]:
+    """질문이 아닌 구조화 출력 (판별, 평가 점수, 문제 정의 초안, 가정, 한 문장 카드 ...).
+
+    검증 실패 시 한 번 더 부르고, 그래도 안 되면 (None, None)을 돌려준다 → 화면은 사용자 직접 작성으로.
+    성공하면 question_logs에 question_text="" 로 남긴다 (하루 질문 한도에는 세지 않음).
+    """
+    route = state.router.route(question_type)
+    spec = state.prompts.get(route.prompt)
+    prompt = state.prompts.build(route.prompt, **variables)
+    notes = [route.reason]
+    tokens_in = tokens_out = 0
+    cost = 0.0
+    for attempt in (1, 2):
+        try:
+            res = await state.llm.generate(prompt, route.tier, spec.output_schema)
+        except AllProvidersFailed as e:
+            log.info("%s 실패: %s", question_type, e.notes)
+            return None, None
+        notes += res.route_notes
+        tokens_in += res.tokens_in
+        tokens_out += res.tokens_out
+        cost += res.cost_estimate
+        problem = validator(res.data)
+        if problem is None:
+            qlog = QuestionLog(
+                user_id=user.id,
+                stage=route.stage,
+                question_type=question_type,
+                target_type=target_type,
+                target_id=target_id,
+                context_summary=context_summary,
+                prompt_id=spec.id,
+                prompt_version=spec.version,
+                model_provider=res.provider,
+                model_name=res.model,
+                route_reason=" | ".join(notes),
+                question_text="",
+                reason_text=res.data.get("reason") if isinstance(res.data.get("reason"), str) else None,
+                raw_output=res.data,
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                cost_estimate=cost,
+            )
+            db.add(qlog)
+            db.commit()
+            db.refresh(qlog)
+            return res.data, qlog
+        notes.append(f"검증 실패({attempt}): {problem}")
+    log.info("%s 검증 실패: %s", question_type, notes)
+    return None, None
+
+
+def _validate_solution_detect(data: dict) -> str | None:
+    return None if isinstance(data.get("is_solution_form"), bool) else "is_solution_form 없음"
+
+
 async def classify_solution_form(
     db: Session, state: AppState, user: User, card_id: int, card_text: str
 ) -> bool | None:
@@ -131,37 +198,76 @@ async def classify_solution_form(
 
     판별에 실패하면 None (그 경우 concrete 질문으로 진행).
     """
-    route = state.router.route("solution_detect")
+    data, _ = await generate_structured(
+        db, state, user, "solution_detect", "card", card_id,
+        {"card_text": card_text}, card_text, _validate_solution_detect,
+    )
+    return data["is_solution_form"] if data else None
+
+
+SCAMPER_TYPES = ("substitute", "combine", "adapt", "modify", "put_to_other_use", "eliminate", "reverse")
+
+
+async def ask_scamper(
+    db: Session,
+    state: AppState,
+    user: User,
+    definition_id: int,
+    types: list[str],
+    variables: dict,
+    context_summary: str,
+) -> list[QuestionLog]:
+    """SCAMPER 카드 여러 장을 한 번의 호출로 만들고, 카드마다 question_logs 한 행씩 남긴다.
+
+    빠지거나 검증에 실패한 카드는 그 유형의 고정 질문으로 채운다. 토큰·비용은 첫 카드에 기록한다.
+    """
+    route = state.router.route("scamper")
     spec = state.prompts.get(route.prompt)
-    prompt = state.prompts.build(route.prompt, card_text=card_text)
+    prompt = state.prompts.build(route.prompt, types=", ".join(types), **variables)
+    notes = [route.reason]
+    by_type: dict[str, str] = {}
+    provider, model = "fixed", "fixed_questions"
+    tokens_in = tokens_out = 0
+    cost = 0.0
     try:
         res = await state.llm.generate(prompt, route.tier, spec.output_schema)
+        notes += res.route_notes
+        provider, model = res.provider, res.model
+        tokens_in, tokens_out, cost = res.tokens_in, res.tokens_out, res.cost_estimate
+        for card in res.data.get("cards") or []:
+            if not isinstance(card, dict):
+                continue
+            t, q = card.get("type"), card.get("question")
+            if t in types and t not in by_type and validate_question({"question": q}) is None:
+                by_type[t] = q.strip()
     except AllProvidersFailed as e:
-        log.info("solution_detect 실패: %s", e.notes)
-        return None
-    value = res.data.get("is_solution_form")
-    if not isinstance(value, bool):
-        return None
-    db.add(
-        QuestionLog(
+        notes += e.notes
+
+    logs = []
+    for i, t in enumerate(types):
+        fixed = t not in by_type
+        qlog = QuestionLog(
             user_id=user.id,
             stage=route.stage,
-            question_type="solution_detect",
-            target_type="card",
-            target_id=card_id,
-            context_summary=card_text,
+            question_type="scamper",
+            target_type="definition",
+            target_id=definition_id,
+            context_summary=context_summary,
             prompt_id=spec.id,
             prompt_version=spec.version,
-            model_provider=res.provider,
-            model_name=res.model,
-            route_reason=" | ".join([route.reason, *res.route_notes]),
-            question_text="",  # 질문이 아닌 판별 로그
-            reason_text=res.data.get("reason"),
-            raw_output=res.data,
-            tokens_in=res.tokens_in,
-            tokens_out=res.tokens_out,
-            cost_estimate=res.cost_estimate,
+            model_provider="fixed" if fixed else provider,
+            model_name="fixed_questions" if fixed else model,
+            route_reason=" | ".join(notes + (["→ 고정 질문"] if fixed else [])),
+            question_text=spec.fixed_map.get(t, "다르게 바꿔 본다면 어떻게 할 수 있을까요?") if fixed else by_type[t],
+            reason_text=None,
+            raw_output={"type": t},
+            tokens_in=tokens_in if i == 0 else 0,
+            tokens_out=tokens_out if i == 0 else 0,
+            cost_estimate=cost if i == 0 else 0.0,
         )
-    )
+        db.add(qlog)
+        logs.append(qlog)
     db.commit()
-    return value
+    for q in logs:
+        db.refresh(q)
+    return logs

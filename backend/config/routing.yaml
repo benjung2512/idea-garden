@@ -3,6 +3,7 @@
 # 등급을 바꿔 시험하려면 여기만 고치면 된다.
 
 routes:
+  # ---- Discover ----
   solution_detect:   # 해결책형 입력 감지. 라벨 200~300개를 모은 뒤 light 분류기로 교체
     stage: discover
     tier: cheap
@@ -15,6 +16,8 @@ routes:
     stage: discover
     tier: cheap
     prompt: revert
+
+  # ---- Define ----
   cluster_hint:      # 묶음 힌트 (가까운 카드)
     stage: define
     tier: light
@@ -22,9 +25,38 @@ routes:
     stage: define
     tier: cheap
     prompt: 5whys
-  # 이후 단계에서 프롬프트를 만들며 추가
-  # link:     {stage: define, tier: premium, prompt: link}
-  # paradox:  {stage: define, tier: premium, prompt: paradox}
-  # evaluate: {stage: define, tier: premium, prompt: evaluate}
-  # define_hmw: {stage: define, tier: premium, prompt: define_hmw}
-  # scamper:  {stage: develop, tier: cheap, prompt: scamper}
+  link:              # 여러 묶음 사이 연결고리. 프롬프트 6번 시험 후 cheap으로 내릴지 결정
+    stage: define
+    tier: premium
+    prompt: link
+  paradox:           # 묶음 안 모순
+    stage: define
+    tier: premium
+    prompt: paradox
+  evaluate:          # 5개 기준 AI 점수와 이유 (사용자가 먼저 매긴 뒤)
+    stage: define
+    tier: premium
+    prompt: evaluate
+  define_hmw:        # 문제 정의 문장 + HMW 초안
+    stage: define
+    tier: premium
+    prompt: define_hmw
+
+  # ---- Develop ----
+  scamper:
+    stage: develop
+    tier: cheap
+    prompt: scamper
+  solution_group:    # 중복 해결책 정리 (임베딩 군집)
+    stage: develop
+    tier: light
+
+  # ---- Deliver (첫 사이클 이후 결정: 일단 cheap, 품질 보고 premium) ----
+  assumptions:
+    stage: deliver
+    tier: cheap
+    prompt: assumptions
+  one_line_card:
+    stage: deliver
+    tier: cheap
+    prompt: one_line_card

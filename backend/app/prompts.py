@@ -24,6 +24,10 @@ class PromptSpec:
     output_schema: dict | None = None
     fixed_questions: list[str] = field(default_factory=list)
     temperature: float = 0.7
+    # question: {"question", "reason"} 형식으로 검증 / structured: 질문이 아닌 구조화 출력 (평가, 초안 등)
+    kind: str = "question"
+    # 종류별 고정 질문 (예: SCAMPER 유형별)
+    fixed_map: dict[str, str] = field(default_factory=dict)
 
 
 class PromptLibrary:
