@@ -3,7 +3,8 @@ import { api, ApiError } from "../api";
 import QuestionBubble from "../components/QuestionBubble";
 import Scale from "../components/Scale";
 import OneLine from "../components/OneLine";
-import type { Definition, OneLineCard, Question, Score, Solution } from "../types";
+import FeedCard from "../components/FeedCard";
+import type { Definition, FeedItem, OneLineCard, Question, Score, Solution } from "../types";
 import { SCAMPER_KO } from "../types";
 
 type Step = "develop" | "deliver" | "card";
@@ -56,6 +57,7 @@ export default function Grow() {
           <strong>{d.hmw_text}</strong>
         </button>
       ))}
+      <Browse />
     </section>
   );
 }
@@ -201,6 +203,8 @@ function Develop({
           비슷한 해결책 정리
         </button>
       )}
+
+      <Similar def={def} />
 
       <h3>SCAMPER 카드</h3>
       <div className="scamper-grid">
@@ -451,6 +455,75 @@ function CardStep({ def, solutions }: { def: Definition; solutions: Solution[] }
             </p>
           ))}
         </details>
+      )}
+    </div>
+  );
+}
+
+// ---------------- 정보 피드 (목업) ----------------
+
+/** Develop에서 막혔을 때: 내 문제와 본질이 비슷한 사례 3개 */
+function Similar({ def }: { def: Definition }) {
+  const [found, setFound] = useState<{ item: FeedItem; similarity: number }[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  async function load() {
+    setLoading(true);
+    try {
+      setFound(await api.feedFor(def.id));
+    } finally {
+      setLoading(false);
+    }
+  }
+  return (
+    <div className="feed">
+      <h3>비슷한 문제를 푼 사례</h3>
+      {!found && (
+        <>
+          <p className="intro">막혔다면, 내 문제와 본질이 비슷한 다른 분야의 사례를 보고 힌트를 얻어 보세요.</p>
+          <button className="ghost" disabled={loading} onClick={load}>
+            {loading ? "사례를 찾는 중…" : "비슷한 사례 보기"}
+          </button>
+        </>
+      )}
+      {found?.length === 0 && <p className="muted small">아직 비슷한 사례가 없어요.</p>}
+      {found?.map((f) => (
+        <FeedCard key={f.item.id} item={f.item} context={{ type: "definition", id: def.id }} />
+      ))}
+    </div>
+  );
+}
+
+const FEED_TAGS = ["생활", "교육", "이동", "식품", "금융", "의료", "주거", "물류", "업무", "환경"];
+
+/** 사례 둘러보기 (분야별) */
+function Browse() {
+  const [tag, setTag] = useState<string | undefined>(undefined);
+  const [items, setItems] = useState<FeedItem[]>([]);
+  const [shown, setShown] = useState(5);
+  useEffect(() => {
+    api.feed(tag).then(setItems);
+    setShown(5);
+  }, [tag]);
+  return (
+    <div className="feed">
+      <h3>사례 둘러보기</h3>
+      <div className="pick">
+        <button className={`pill ${!tag ? "on" : ""}`} onClick={() => setTag(undefined)}>
+          전체
+        </button>
+        {FEED_TAGS.map((t) => (
+          <button key={t} className={`pill ${tag === t ? "on" : ""}`} onClick={() => setTag(t)}>
+            {t}
+          </button>
+        ))}
+      </div>
+      {items.slice(0, shown).map((i) => (
+        <FeedCard key={i.id} item={i} context={{ type: "browse" }} />
+      ))}
+      {items.length > shown && (
+        <button className="ghost" onClick={() => setShown(shown + 5)}>
+          사례 더 보기
+        </button>
       )}
     </div>
   );

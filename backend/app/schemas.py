@@ -239,3 +239,29 @@ class CardOutFinal(BaseModel):
     version: int
     source: str
     created_at: datetime
+
+
+# ---------------- 정보 피드 ----------------
+
+
+class FeedItemOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+    problem: str
+    solution: str
+    tags: list[str]
+    source_url: str | None
+    is_mock: bool
+
+
+class FeedMatch(BaseModel):
+    item: FeedItemOut
+    similarity: float
+
+
+class FeedReactionIn(BaseModel):
+    action: Literal["open", "helpful", "not_helpful"]
+    context_type: Literal["definition", "browse"] | None = None
+    context_id: int | None = None

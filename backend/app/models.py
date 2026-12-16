@@ -259,3 +259,37 @@ class OneLineCard(Base):
     version: Mapped[int] = mapped_column(Integer, default=1)
     source: Mapped[str] = mapped_column(String(10), default="user")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# ---------------- 정보 피드 ----------------
+
+
+class FeedItem(Base):
+    """'문제 → 해결책' 사례. problem 문장을 임베딩해 사용자 문제와 매칭한다."""
+
+    __tablename__ = "feed_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(120), unique=True)
+    problem: Mapped[str] = mapped_column(Text)
+    solution: Mapped[str] = mapped_column(Text)
+    tags: Mapped[list] = mapped_column(JSON, default=list)
+    source_url: Mapped[str | None] = mapped_column(Text)
+    is_mock: Mapped[bool] = mapped_column(Boolean, default=False)  # 목업 예시 사례
+    embedding: Mapped[list[float] | None] = mapped_column(Embedding, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class FeedReaction(Base):
+    """사례를 보여 줬는지(shown), 눌렀는지(open), 도움이 됐는지(helpful/not_helpful). 어떤 사례를 더 모을지 정하는 데 쓴다."""
+
+    __tablename__ = "feed_reactions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    feed_item_id: Mapped[int] = mapped_column(ForeignKey("feed_items.id", ondelete="CASCADE"), index=True)
+    context_type: Mapped[str | None] = mapped_column(String(20))  # definition | browse
+    context_id: Mapped[int | None] = mapped_column(Integer)
+    action: Mapped[str] = mapped_column(String(15))  # shown | open | helpful | not_helpful
+    similarity: Mapped[float | None] = mapped_column(Float)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

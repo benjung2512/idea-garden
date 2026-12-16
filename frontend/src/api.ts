@@ -5,6 +5,7 @@ import type {
   Definition,
   DefinitionDraft,
   EvalRow,
+  FeedItem,
   FiveWhys,
   Hint,
   OneLineCard,
@@ -120,4 +121,10 @@ export const api = {
     req<OneLineCard>("POST", `/definitions/${did}/cards`, b),
   cardVersions: (did: number) => req<OneLineCard[]>("GET", `/definitions/${did}/cards`),
   gallery: () => req<OneLineCard[]>("GET", "/one-line-cards"),
+
+  // 정보 피드 (목업)
+  feed: (tag?: string) => req<FeedItem[]>("GET", `/feed${tag ? `?tag=${encodeURIComponent(tag)}` : ""}`),
+  feedFor: (did: number) => req<{ item: FeedItem; similarity: number }[]>("GET", `/definitions/${did}/feed`),
+  feedReact: (id: number, action: "open" | "helpful" | "not_helpful", context_type?: "definition" | "browse", context_id?: number) =>
+    req<void>("POST", `/feed/${id}/reaction`, { action, context_type, context_id }),
 };

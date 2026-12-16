@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     # 사용자별 하루 AI 질문 한도 (미정, 설정값)
     daily_ai_question_limit: int = 30
 
+    # 정보 피드: 비어 있으면 서버 시작 때 목업 사례(data/feed_seed/mock_cases.csv)를 넣는다
+    feed_autoseed: bool = True
+
     # 임베딩
     embedder: str = "e5"  # e5 | fake
     embedding_model: str = "intfloat/multilingual-e5-small"
