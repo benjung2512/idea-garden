@@ -9,8 +9,13 @@ import { DEFINE_TOOLS } from "../stuck";
 const MAX_WHYS = 5;
 
 type Field = "who" | "need" | "insight" | "hmw_text";
-const FIELDS: { key: Field; title: string; placeholder: string }[] = [
-  { key: "who", title: "누구의 문제인가요?", placeholder: "예: 아침 9시 수업이 있는 통학생" },
+const FIELDS: { key: Field; title: string; placeholder: string; hint?: string }[] = [
+  {
+    key: "who",
+    title: "누구의 문제인가요? 구체적으로 적어 주세요",
+    placeholder: "예: 와인을 몇 번 사 본 적 없는 20대 직장인",
+    hint: "\"사람들\", \"대학생\"처럼 넓게 말고, 나이·하는 일·이 문제를 겪는 때까지 떠오르게요. 한 사람을 떠올려도 좋아요.",
+  },
   { key: "need", title: "그 사람은 무엇을 원하나요?", placeholder: "앱이나 방법 말고, 바라는 상태" },
   { key: "insight", title: "무엇이 그걸 막고 있나요?", placeholder: "5 Whys에서 가장 깊이 내려간 답" },
   { key: "hmw_text", title: "\"어떻게 하면 ~할 수 있을까?\"로 바꿔 보세요", placeholder: "어떻게 하면 …할 수 있을까?" },
@@ -245,6 +250,8 @@ export default function ClusterDetail({
             <>본질 찾기에서 적은, 사람들이 잃고 있는 것: <b>{essence.lost}</b></>
           ) : f.key === "insight" && essence ? (
             <>본질 찾기에서 고른 원인: <b>{essence.root}</b></>
+          ) : f.hint ? (
+            f.hint
           ) : screen.i > 0 ? (
             <>
               {form.who && <b>{form.who}</b>}
