@@ -1,0 +1,35 @@
+description: '5whys 시험 입력. 완료 기준: 5단계까지 같은 질문 반복 없음'
+cases:
+- input:
+    cluster_name: 대중교통 대기
+    statement: 버스를 기다리는 시간이 춥고 불안하다
+    cards: '- 버스가 언제 올지 몰라 추운 데서 오래 기다린다
+
+      - 버스 정류장에 앉을 곳이 없다'
+    history: (없음)
+    depth: 1
+- input:
+    cluster_name: 대중교통 대기
+    statement: 버스를 기다리는 시간이 춥고 불안하다
+    cards: '- 버스가 언제 올지 몰라 추운 데서 오래 기다린다
+
+      - 버스 정류장에 앉을 곳이 없다'
+    history: "1. 질문: 왜 기다리는 시간이 불안하게 느껴졌을까요?\n   답: 수업에 늦을까 봐"
+    depth: 2
+- input:
+    cluster_name: 팀플 갈등
+    statement: 팀플에서 일이 한 사람에게 몰린다
+    cards: '- 팀플에서 누가 뭘 하는지 모르겠다
+
+      - 결국 내가 다 한다'
+    history: (없음)
+    depth: 1
+- input:
+    cluster_name: 마감 놓침
+    statement: 해야 할 일을 자꾸 잊는다
+    cards: '- 과제 마감일을 자꾸 잊어버린다
+
+      - 동아리 회비 정산이 늘 복잡하다'
+    history: "1. 질문: 왜 마감일을 잊게 될까요?\n   답: 공지가 여러 곳에 흩어져 있어서\n2. 질문: 공지가 여러 곳에 흩어지는\
+      \ 이유는 무엇일까요?\n   답: 교수님마다 쓰는 플랫폼이 달라서"
+    depth: 3

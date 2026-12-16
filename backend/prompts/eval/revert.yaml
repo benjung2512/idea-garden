@@ -1,0 +1,22 @@
+description: 'revert 시험 입력. 완료 기준: 해결책형 예시 20개를 불편함 문장으로 바꿈 (10개 더 채우기)'
+cases:
+- input:
+    card_text: 버스 도착 시간을 알려 주는 앱을 만들자
+- input:
+    card_text: 과제 마감 알림 서비스
+- input:
+    card_text: 팀플 역할 분담 자동화 기능
+- input:
+    card_text: 도서관 빈자리 실시간 확인 앱
+- input:
+    card_text: 냉장고 재고 관리 앱을 만들면 좋겠다
+- input:
+    card_text: 수업 자료를 한곳에 모아 주는 플랫폼
+- input:
+    card_text: 청소 당번 정해 주는 챗봇
+- input:
+    card_text: 배달 공동 주문 매칭 서비스
+- input:
+    card_text: 알람 대신 침대가 흔들리는 기계
+- input:
+    card_text: 회비 자동 정산 기능

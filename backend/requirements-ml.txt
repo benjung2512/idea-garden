@@ -1,0 +1,3 @@
+# 실제 임베딩(multilingual-e5-small, CPU). 설치가 무거워서 분리해 둠.
+# CPU 전용 torch: pip install torch --index-url https://download.pytorch.org/whl/cpu
+sentence-transformers>=3.0

@@ -1,0 +1,55 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: idea
+          POSTGRES_PASSWORD: idea
+          POSTGRES_DB: idea_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U idea" --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - name: 테스트 (sqlite)
+        run: pytest -q
+      - name: 테스트 (PostgreSQL + pgvector)
+        run: |
+          psql postgresql://idea:idea@localhost:5432/idea_test -c "CREATE EXTENSION IF NOT EXISTS vector"
+          pytest -q
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://idea:idea@localhost:5432/idea_test
+      - name: 마이그레이션 적용 확인
+        run: alembic upgrade head
+        env:
+          DATABASE_URL: postgresql+psycopg://idea:idea@localhost:5432/idea_test
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build

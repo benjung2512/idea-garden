@@ -1,0 +1,93 @@
+description: solution_detect 정답 세트 (지금 30개, 완료 기준은 직접 만든 정답 50개와 90% 이상 일치 → 20개 더
+  채우기)
+cases:
+- input:
+    card_text: 버스가 언제 올지 몰라 추운 데서 오래 기다린다
+  expected: false
+- input:
+    card_text: 과제 마감일을 자꾸 잊어버린다
+  expected: false
+- input:
+    card_text: 팀플에서 누가 뭘 하는지 모르겠다
+  expected: false
+- input:
+    card_text: 지하철 환승할 때 몇 번 출구인지 헷갈린다
+  expected: false
+- input:
+    card_text: 도서관 자리가 항상 꽉 차 있다
+  expected: false
+- input:
+    card_text: 냉장고에 뭐가 있는지 몰라 같은 걸 또 산다
+  expected: false
+- input:
+    card_text: 수업 자료가 여러 사이트에 흩어져 있다
+  expected: false
+- input:
+    card_text: 룸메이트와 청소 당번으로 자주 다툰다
+  expected: false
+- input:
+    card_text: 배달 음식 최소 주문 금액 때문에 혼자 시키기 어렵다
+  expected: false
+- input:
+    card_text: 아침에 일어나기 너무 힘들다
+  expected: false
+- input:
+    card_text: 동아리 회비 정산이 늘 복잡하다
+  expected: false
+- input:
+    card_text: 중고 거래 약속 시간에 상대가 자꾸 늦는다
+  expected: false
+- input:
+    card_text: 강의실 에어컨이 너무 세다
+  expected: false
+- input:
+    card_text: 시험 기간에 스터디 카페 비용이 부담된다
+  expected: false
+- input:
+    card_text: 전공 선택을 할 때 정보가 부족하다
+  expected: false
+- input:
+    card_text: 자취방 전기 요금이 생각보다 많이 나온다
+  expected: false
+- input:
+    card_text: 운동을 결심해도 3일을 못 간다
+  expected: false
+- input:
+    card_text: 학식 메뉴를 매번 앱 여러 개에서 확인해야 한다
+  expected: false
+- input:
+    card_text: 택배가 공동 현관 앞에 쌓여 분실이 걱정된다
+  expected: false
+- input:
+    card_text: 친구들과 약속 날짜 잡는 데 며칠이 걸린다
+  expected: false
+- input:
+    card_text: 버스 도착 시간을 알려 주는 앱을 만들자
+  expected: true
+- input:
+    card_text: 과제 마감 알림 서비스
+  expected: true
+- input:
+    card_text: 팀플 역할 분담 자동화 기능
+  expected: true
+- input:
+    card_text: 도서관 빈자리 실시간 확인 앱
+  expected: true
+- input:
+    card_text: 냉장고 재고 관리 앱을 만들면 좋겠다
+  expected: true
+- input:
+    card_text: 수업 자료를 한곳에 모아 주는 플랫폼
+  expected: true
+- input:
+    card_text: 청소 당번 정해 주는 챗봇
+  expected: true
+- input:
+    card_text: 배달 공동 주문 매칭 서비스
+  expected: true
+- input:
+    card_text: 알람 대신 침대가 흔들리는 기계
+  expected: true
+- input:
+    card_text: 회비 자동 정산 기능
+  expected: true

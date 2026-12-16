@@ -1,0 +1,20 @@
+id: solution_detect
+version: 1
+stage: discover
+question_type: solution_detect
+temperature: 0.0
+task: |
+  카드 문장이 "해결책형"인지 판별한다. 질문을 만들지 않는다.
+  - 해결책형: 앱·서비스·기능·제품·방법을 만들거나 하자는 내용 (예: "버스 도착 알려 주는 앱")
+  - 불편함형: 겪은 불편, 문제, 감정, 상황 묘사 (예: "버스가 언제 올지 몰라 추운 데서 기다린다")
+  둘이 섞여 있으면 해결책 부분이 중심인지로 판단한다.
+  출력: {"is_solution_form": true 또는 false, "reason": "판단 이유 한 문장"}
+user_template: |
+  카드: "{card_text}"
+output_schema:
+  type: object
+  properties:
+    is_solution_form: {type: boolean}
+    reason: {type: string}
+  required: [is_solution_form, reason]
+fixed_questions: []

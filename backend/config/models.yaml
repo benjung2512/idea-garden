@@ -1,0 +1,36 @@
+# 등급(tier) → 제공사 순서와 실제 모델 이름. 서비스 코드는 등급만 안다.
+# 모델 이름·가격은 자주 바뀌므로 여기서만 고친다.
+#
+# 2026-12 기준 Gemini 무료 티어: gemini-3.8-flash, gemini-3.6-flash, gemini-3.5-flash-lite,
+# gemini-3.1-flash-lite. Pro 계열(gemini-3.1-pro-preview)은 무료 티어가 없다.
+# 그래서 premium의 1순위도 당분간 무료인 가장 좋은 Flash로 두고,
+# 결제 계정을 연결하면 gemini-3.1-pro-preview로 바꾼다.
+# 실제 한도는 Google AI Studio에서 확인한다.
+
+tiers:
+  cheap:
+    - provider: gemini
+      model: gemini-3.6-flash
+    - provider: openai
+      model: gpt-6-luna
+  premium:
+    - provider: gemini
+      model: gemini-3.8-flash   # 결제 연결 후: gemini-3.1-pro-preview
+    - provider: openai
+      model: gpt-6.1-terra      # 품질이 부족하면 gpt-6.2-sol
+
+# premium이 모두 막히면 cheap으로 강등한다.
+downgrade:
+  premium: cheap
+
+# 1M 토큰당 USD (입력, 출력). 무료 티어는 0으로 계산한다.
+pricing:
+  gpt-6-luna: [0.10, 0.50]
+  gpt-6.1-terra: [1.00, 5.00]
+  gpt-6.2-sol: [2.00, 10.00]
+
+# 비용 상한(월)을 적용할 유료 제공사
+paid_providers: [openai]
+
+# 분당 한도(429, 일일 아님)일 때 이 시간 동안 그 제공사를 건너뛴다.
+rate_limit_cooldown_sec: 60
