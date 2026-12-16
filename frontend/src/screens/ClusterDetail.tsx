@@ -202,7 +202,7 @@ export default function ClusterDetail({
           button="이 원인으로 다시 보기"
           onSubmit={(t) => {
             if (looksStuck(t)) return setScreen({ s: "stuck", from: screen });
-            setScreen({ s: "check", root: `${screen.root} + ${t}` });
+            setScreen({ s: "check", root: `${screen.root}, 그리고 ${t}` });
           }}
         />
       </Focus>
@@ -505,7 +505,10 @@ function EvalFocus({ cluster, kicker, onDone }: { cluster: Cluster; kicker: stri
   );
 }
 
-/** 본질 찾기 1: 5 Whys에서 직접 적은 답 중 "이게 진짜 원인" 하나를 사용자가 고른다 (AI는 고르지 않는다). */
+/**
+ * 본질 찾기 1: 5 Whys에서 직접 적은 답 중 "이게 진짜 원인" 을 사용자가 고른다 (AI는 고르지 않는다).
+ * 여러 개를 고르면 한 문장으로 합쳐 적는 화면이 이어진다.
+ */
 function RootPick({
   cluster,
   kicker,
@@ -518,22 +521,61 @@ function RootPick({
   onPick: (root: string) => void;
 }) {
   const [answers, setAnswers] = useState<string[] | null>(null);
+  const [picked, setPicked] = useState<number[]>([]);
+  const [merging, setMerging] = useState(false);
   useEffect(() => {
     api.fiveWhys(cluster.id).then((s) => setAnswers(s.history.map((q) => q.answer_text ?? "").filter(Boolean)));
   }, [cluster.id]);
   if (!answers) return <Loading />;
+  const chosen = [...picked].sort((a, b) => a - b).map((i) => answers[i]);
+
+  if (merging)
+    return (
+      <Focus
+        kicker={`${kicker} · 원인 합치기`}
+        title="고른 원인들을 하나로 합쳐 적어 볼래요?"
+        sub="겹치는 말은 덜어 내고, 둘을 잇는 말(그래서, 게다가, 때문에)을 넣어 보세요."
+        links={
+          <button className="link small" onClick={() => setMerging(false)}>
+            다시 고르기
+          </button>
+        }
+      >
+        <ul className="plain-list">
+          {chosen.map((a, i) => (
+            <li key={i}>{a}</li>
+          ))}
+        </ul>
+        <Answer initial={chosen.join(", 그리고 ")} placeholder="합친 원인 한 문장" button="이 원인으로 보기" onSubmit={(t) => onPick(t)} />
+      </Focus>
+    );
+
   return (
     <Focus
       kicker={kicker}
-      title={answers.length ? "적은 답 중에 \"이게 진짜 원인이다\" 싶은 것 하나를 고르세요" : "이 불편함의 진짜 원인은 무엇일까요?"}
-      sub={answers.length ? "가장 깊은 답이 아니어도 괜찮아요. 마음에 걸리는 것을 고르세요." : cluster.statement ?? undefined}
+      title={answers.length ? "적은 답 중에 \"이게 진짜 원인이다\" 싶은 것을 고르세요" : "이 불편함의 진짜 원인은 무엇일까요?"}
+      sub={answers.length ? "가장 깊은 답이 아니어도 괜찮아요. 여러 개를 고르면 하나로 합쳐요." : cluster.statement ?? undefined}
       links={extraLinks}
     >
       {answers.map((a, i) => (
-        <Choice key={i} hint={`왜 ${i + 1}`} onClick={() => onPick(a)}>
+        <Choice
+          key={i}
+          on={picked.includes(i)}
+          hint={`왜 ${i + 1}${picked.includes(i) ? " · 골랐어요" : ""}`}
+          onClick={() => setPicked((xs) => (xs.includes(i) ? xs.filter((x) => x !== i) : [...xs, i]))}
+        >
           {a}
         </Choice>
       ))}
+      {answers.length > 0 && (
+        <button
+          className="primary wide"
+          disabled={!picked.length}
+          onClick={() => (picked.length === 1 ? onPick(chosen[0]) : setMerging(true))}
+        >
+          {picked.length > 1 ? `${picked.length}개 합치기` : "이 원인으로 보기"}
+        </button>
+      )}
       {answers.length === 0 && <Answer placeholder="진짜 원인" button="다음" onSubmit={(t) => onPick(t)} />}
     </Focus>
   );
