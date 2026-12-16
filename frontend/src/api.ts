@@ -135,7 +135,8 @@ export const api = {
 
   // Define
   clusters: (ideaId: number) => req<Cluster[]>("GET", `/ideas/${ideaId}/clusters`),
-  createCluster: (ideaId: number, name: string) => req<Cluster>("POST", `/ideas/${ideaId}/clusters`, { name }),
+  createCluster: (ideaId: number, name: string, statement?: string) =>
+    req<Cluster>("POST", `/ideas/${ideaId}/clusters`, { name, statement: statement || null }),
   updateCluster: (id: number, b: { name?: string; statement?: string }) => req<Cluster>("PATCH", `/clusters/${id}`, b),
   deleteCluster: (id: number) => req<void>("DELETE", `/clusters/${id}`),
   addMember: (id: number, card_id: number, added_by: "user" | "hint" = "user") =>

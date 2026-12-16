@@ -1365,3 +1365,22 @@ main {
   max-height: 55vh;
   overflow: auto;
 }
+
+/* 묶기: 고른 카드 잇기 막대 (아래에 붙어 따라온다) */
+.link-bar {
+  position: sticky;
+  bottom: 76px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin: var(--s-3) 0;
+  padding: var(--s-2) var(--s-2) var(--s-2) var(--s-4);
+  background: var(--paper);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-btn);
+  box-shadow: 0 8px 24px rgba(34, 38, 31, 0.1);
+}
+.link-bar span {
+  flex: 1;
+}
