@@ -289,12 +289,15 @@ class SolutionTest(Base):
     solution_id: Mapped[int] = mapped_column(ForeignKey("solutions.id", ondelete="CASCADE"), index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     hypothesis: Mapped[str] = mapped_column(Text)
-    action: Mapped[str] = mapped_column(Text)
+    action: Mapped[str] = mapped_column(Text)  # 무엇을 보여 주거나 해 줄지 (시제품)
+    audience: Mapped[str | None] = mapped_column(Text)  # 누구에게, 몇 명 (성공 기준의 분모)
     success_criterion: Mapped[str] = mapped_column(Text)
     on_fail: Mapped[str] = mapped_column(String(10))  # discover | define | develop
     due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)  # 결과를 물어볼 날
     result: Mapped[str | None] = mapped_column(Text)
     learned: Mapped[str | None] = mapped_column(Text)
+    met: Mapped[str | None] = mapped_column(String(10))  # yes | no | unclear (사용자가 기준과 비교해 고른다)
+    quote: Mapped[str | None] = mapped_column(Text)  # 기억에 남는 반응·말 한마디 (그대로)
     decision: Mapped[str | None] = mapped_column(String(10))  # keep | modify | drop
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

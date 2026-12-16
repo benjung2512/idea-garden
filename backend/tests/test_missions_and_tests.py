@@ -108,3 +108,35 @@ def test_smallest_test_and_due(client, auth):
     db = next(get_db())
     assert db.get(SolutionTest, t["id"]) is None
     db.close()
+
+
+def test_test_audience_met_quote(client, auth):
+    """전달 질문 보강: 누구에게 몇 명, 기준 달성 여부, 기억에 남는 반응."""
+    _, did = _definition(client, auth)
+    sid = client.post(f"/api/definitions/{did}/solutions", json={"text": "편의점 페어링 추천"}, headers=auth).json()["id"]
+    t = client.post(
+        f"/api/solutions/{sid}/tests",
+        json={
+            "hypothesis": "입문자가 추천을 믿고 산다",
+            "audience": "와인 동아리 신입 10명",
+            "action": "종이 추천 카드 건네기",
+            "success_criterion": "10명 중 4명 이상이 산다",
+            "on_fail": "define",
+        },
+        headers=auth,
+    ).json()
+    assert t["audience"] == "와인 동아리 신입 10명" and t["met"] is None and t["quote"] is None
+    assert client.patch(f"/api/tests/{t['id']}", json={"met": "maybe"}, headers=auth).status_code == 422
+    r = client.patch(
+        f"/api/tests/{t['id']}",
+        json={"result": "10명 중 3명", "met": "no", "quote": "  가격이 먼저 보였으면 좋겠어요 "},
+        headers=auth,
+    ).json()
+    assert r["met"] == "no" and r["quote"] == "가격이 먼저 보였으면 좋겠어요"
+    # audience 없이도 만들 수 있다 (예전 화면 호환)
+    t2 = client.post(
+        f"/api/solutions/{sid}/tests",
+        json={"hypothesis": "h", "action": "a", "success_criterion": "c", "on_fail": "develop"},
+        headers=auth,
+    ).json()
+    assert t2["audience"] is None

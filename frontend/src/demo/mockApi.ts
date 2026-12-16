@@ -136,11 +136,11 @@ const FIXED: Record<string, string[]> = {
   ],
   revert: ["이 아이디어를 떠올린 순간, 무엇이 불편했나요?", "이게 없어서 곤란했던 장면이 있었나요?", "이 아이디어가 해결하려는 불편함을 한 문장으로 적어 볼래요?"],
   "5whys": [
-    "왜 그게 불편하다고 느껴졌을까요?",
-    "방금 말한 그 이유는 왜 생겼을까요?",
-    "그 상황이 계속 반복되는 이유는 무엇일까요?",
-    "사람들이 그걸 그냥 참고 넘어가는 이유는 무엇일까요?",
-    "결국 가장 밑바닥에 있는 이유는 무엇이라고 생각하나요?",
+    "이 일이 특히 불편하게 느껴지는 건 왜일까요?",
+    "방금 적은 일은 무엇 때문에 생기는 걸까요?",
+    "그 일이 한 번으로 끝나지 않고 자꾸 생기는 건 왜일까요?",
+    "다들 알면서도 그 방식을 바꾸지 않는 건 왜일까요?",
+    "그 밑에서 사람들이 정말 지키고 싶은 건 무엇일까요?",
   ],
   paradox: [
     "이 불편함이 그렇게 싫은데도 계속 그 방식을 쓰게 되는 이유는 무엇일까요?",
@@ -436,10 +436,8 @@ on("POST", "/clusters/:id/fivewhys/next", (m, _b, db, uid) => {
   if (!c.statement?.trim()) throw new DemoError(400, "묶음을 한 문장으로 먼저 적어 주세요");
   checkLimit(db, uid);
   const prev = whys(db, c.id).map((q) => q.question_text);
-  const last = whys(db, c.id).filter((q) => q.answer_text).pop();
-  let text = pickFixed("5whys", prev, st.depth);
-  if (last && st.depth > 0) text = `“${last.answer_text.slice(0, 24)}” ${st.depth < 4 ? "그건 왜 그럴까요?" : "그 밑에는 어떤 이유가 있을까요?"}`;
-  if (prev.includes(text)) text = pickFixed("5whys", prev, st.depth);
+  // 깊이마다 보는 곳이 다른 고정 질문 (backend/prompts/fivewhys.yaml v2). 바로 앞 답은 화면이 질문 위에 보여 준다.
+  const text = pickFixed("5whys", prev, st.depth);
   newQuestion(db, uid, "5whys", "cluster", c.id, text);
   return whysState(db, c.id);
 });
@@ -711,10 +709,10 @@ on("POST", "/solutions/:id/tests", (m, b, db, uid) => {
   const s = own(db.solutions, uid, +m[1], "해결책");
   const days = b.check_after_days ?? 7;
   const t = {
-    id: id(db), solution_id: s.id, user_id: uid, hypothesis: b.hypothesis.trim(), action: b.action.trim(),
+    id: id(db), solution_id: s.id, user_id: uid, hypothesis: b.hypothesis.trim(), action: b.action.trim(), audience: b.audience?.trim() || null,
     success_criterion: b.success_criterion.trim(), on_fail: b.on_fail,
     due_at: new Date(Date.now() + days * 86400000).toISOString(),
-    result: null, learned: null, decision: null, decided_at: null, created_at: now(),
+    result: null, learned: null, met: null, quote: null, decision: null, decided_at: null, created_at: now(),
   };
   db.tests.push(t);
   return testOut(t);
@@ -722,7 +720,8 @@ on("POST", "/solutions/:id/tests", (m, b, db, uid) => {
 on("PATCH", "/tests/:id", (m, b, db, uid) => {
   const t = own(db.tests, uid, +m[1], "테스트");
   for (const k of ["hypothesis", "action", "success_criterion", "on_fail"]) if (b[k] !== undefined && b[k] !== null) t[k] = typeof b[k] === "string" ? b[k].trim() : b[k];
-  for (const k of ["result", "learned"]) if (b[k] !== undefined && b[k] !== null) t[k] = b[k].trim() || null;
+  if (b.met) t.met = b.met;
+  for (const k of ["result", "learned", "quote", "audience"]) if (b[k] !== undefined && b[k] !== null) t[k] = b[k].trim() || null;
   if (b.decision) {
     if (!(t.result ?? "").trim()) throw new DemoError(400, "결과를 먼저 적어 주세요");
     t.decision = b.decision;

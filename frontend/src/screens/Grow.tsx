@@ -121,12 +121,46 @@ const DECISIONS = [
 ] as const;
 const DECISION_KO = { keep: "유지", modify: "수정", drop: "버리기" } as const;
 
-const TEST_FIELDS = [
-  { key: "hypothesis", title: "이 해결책이 통하려면 무엇이 사실이어야 하나요?", placeholder: "확인할 가설 하나" },
-  { key: "action", title: "이번 주에 누구에게, 어디서, 무엇을 해 볼까요?", placeholder: "앱 없이 사람이 흉내 내도 돼요" },
-  { key: "success_criterion", title: "해 보기 전에, 성공 기준을 숫자로 정해요", placeholder: "예: 10명 중 5명 이상이 신청한다" },
+type TestDraft = { hypothesis: string; audience: string; action: string; success_criterion: string; on_fail: FailStage | null };
+const EMPTY_DRAFT: TestDraft = { hypothesis: "", audience: "", action: "", success_criterion: "", on_fail: null };
+type TestField = { key: Exclude<keyof TestDraft, "on_fail">; title: string; sub?: string; placeholder: string };
+
+/** 전달 질문: 가설 → 누구에게 몇 명 → 무엇을 보여 줄지 → 성공 기준. 앞에서 쓴 말을 다음 질문에 이어 붙인다. */
+function testFields(def: Definition, d: TestDraft): TestField[] {
+  return [
+    {
+      key: "hypothesis",
+      title: "이 해결책이 통하려면 무엇이 사실이어야 하나요?",
+      sub: "이게 틀리면 해결책 전체가 무너지는 것 하나만요.",
+      placeholder: `예: ${def.who}가 …하면 …한다`,
+    },
+    {
+      key: "audience",
+      title: "누구에게 보여 줄까요? 몇 명인가요?",
+      sub: `정의한 사람: ${def.who}`,
+      placeholder: `예: 주변의 ${def.who} 5명`,
+    },
+    {
+      key: "action",
+      title: "앱 없이, 무엇을 보여 주거나 대신 해 줄까요?",
+      sub: d.audience ? `보여 줄 사람: ${d.audience}` : undefined,
+      placeholder: "예: 종이에 그린 화면 보여 주기, 직접 추천해 주기, 신청 글 하나 올리기",
+    },
+    {
+      key: "success_criterion",
+      title: "해 보기 전에 정해요. 몇 명이 무엇을 하면 성공인가요?",
+      sub: "말보다 행동(신청, 클릭, 다시 찾아옴)을 세면 더 믿을 만해요.",
+      placeholder: d.audience ? `예: ${d.audience} 중 _명 이상이 …한다` : "예: 10명 중 5명 이상이 신청한다",
+    },
+  ];
+}
+const TEST_STEPS = 6; // 칸 4개 + 돌아갈 곳 + 언제
+const MET = [
+  { key: "yes", label: "기준을 넘었어요" },
+  { key: "no", label: "기준에 못 미쳤어요" },
+  { key: "unclear", label: "애매해요", hint: "숫자로 세기 어려웠어요" },
 ] as const;
-type TestDraft = { hypothesis: string; action: string; success_criterion: string; on_fail: FailStage | null };
+const MET_KO = { yes: "기준 넘음", no: "기준 못 미침", unclear: "애매함" } as const;
 
 type Screen =
   | { s: "write" }
@@ -145,7 +179,9 @@ type Screen =
   | { s: "result"; t: SolutionTest; i: number }
   | { s: "decided"; t: SolutionTest }
   | { s: "deliverStuck"; back: Screen }
-  | { s: "card" };
+  | { s: "card" }
+  | { s: "after"; card: OneLineCard }
+  | { s: "story"; card: OneLineCard | null };
 
 const DEVELOP_SCREENS = ["write", "stuck", "scamper", "concrete", "borrowSimilar", "list"];
 
@@ -154,7 +190,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
   const [tests, setTests] = useState<SolutionTest[]>([]);
   const [screen, setScreen] = useState<Screen | null>(null);
   const [note, setNote] = useState("");
-  const [draft, setDraft] = useState<TestDraft>({ hypothesis: "", action: "", success_criterion: "", on_fail: null });
+  const [draft, setDraft] = useState<TestDraft>(EMPTY_DRAFT);
   const [picked, setPicked] = useState<number | null>(null);
 
   // 처음 열 때: 결과를 적을 테스트가 있으면 그것부터, 아니면 해결책 쓰기
@@ -193,6 +229,15 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
   );
   const open = tests.filter((t) => !t.decision);
 
+  /** "어디로 돌아갈까요?" 선택지마다, 그 단계에서 내가 썼던 말을 그대로 보여 준다. */
+  function failHint(key: FailStage, sid?: number): string {
+    if (key === "define") return `HMW: ${def.hmw_text}`;
+    if (key === "discover") return `${def.who}의 상황을 더 알아봐요 · 막고 있던 것: ${def.insight}`;
+    const others = solutions!.filter((x) => x.id !== sid);
+    if (!others.length) return "새 해결책을 더 떠올려요";
+    return `다른 해결책: ${others[0].text}${others.length > 1 ? ` 외 ${others.length - 1}개` : ""}`;
+  }
+
   switch (screen.s) {
     case "write":
       return (
@@ -218,6 +263,11 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
               {open.length > 0 && (
                 <button className="link small" onClick={() => setScreen({ s: "result", t: open[0], i: 0 })}>
                   테스트 결과 적기 ({open.length})
+                </button>
+              )}
+              {tests.length > 0 && (
+                <button className="link small" onClick={() => setScreen({ s: "story", card: null })}>
+                  지금까지의 이야기
                 </button>
               )}
               {backToList}
@@ -323,7 +373,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
               key={s.id}
               onClick={() => {
                 setPicked(s.id);
-                setDraft({ hypothesis: "", action: "", success_criterion: "", on_fail: null });
+                setDraft(EMPTY_DRAFT);
                 setScreen({ s: "test", sid: s.id, i: 0 });
               }}
             >
@@ -352,12 +402,23 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
       return <StuckScreen kicker="전달 · 막혔을 때" tools={DELIVER_TOOLS} onClose={() => setScreen(screen.back)} />;
 
     case "test": {
-      const f = TEST_FIELDS[screen.i];
+      const fields = testFields(def, draft);
+      const f = fields[screen.i];
       return (
         <Focus
-          kicker={`전달 · 가장 작은 테스트 ${screen.i + 1}/5`}
+          kicker={`전달 · 가장 작은 테스트 ${screen.i + 1}/${TEST_STEPS}`}
           title={f.title}
-          sub={sol(screen.sid)?.text}
+          sub={
+            <>
+              <span className="muted">해결책: {sol(screen.sid)?.text}</span>
+              {f.sub && (
+                <>
+                  <br />
+                  {f.sub}
+                </>
+              )}
+            </>
+          }
           links={
             <>
               <button className="link small" onClick={() => setScreen({ s: "deliverStuck", back: screen })}>
@@ -382,7 +443,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
             onSubmit={(t) => {
               if (looksStuck(t)) return setScreen({ s: "deliverStuck", back: screen });
               setDraft((d) => ({ ...d, [f.key]: t }));
-              setScreen(screen.i < TEST_FIELDS.length - 1 ? { ...screen, i: screen.i + 1 } : { s: "onFail", sid: screen.sid });
+              setScreen(screen.i < fields.length - 1 ? { ...screen, i: screen.i + 1 } : { s: "onFail", sid: screen.sid });
             }}
           />
         </Focus>
@@ -392,10 +453,11 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
     case "onFail":
       return (
         <Focus
-          kicker="전달 · 가장 작은 테스트 4/5"
+          kicker={`전달 · 가장 작은 테스트 5/${TEST_STEPS}`}
           title="기준에 못 미치면 어디로 돌아갈까요?"
+          sub={`성공 기준: ${draft.success_criterion}`}
           links={
-            <button className="link small" onClick={() => setScreen({ s: "test", sid: screen.sid, i: 2 })}>
+            <button className="link small" onClick={() => setScreen({ s: "test", sid: screen.sid, i: 3 })}>
               이전
             </button>
           }
@@ -403,7 +465,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
           {FAIL_OPTIONS.map((o) => (
             <Choice
               key={o.key}
-              hint={o.hint}
+              hint={failHint(o.key, screen.sid)}
               onClick={() => {
                 setDraft((d) => ({ ...d, on_fail: o.key }));
                 setScreen({ s: "days", sid: screen.sid });
@@ -418,7 +480,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
     case "days":
       return (
         <Focus
-          kicker="전달 · 가장 작은 테스트 5/5"
+          kicker={`전달 · 가장 작은 테스트 ${TEST_STEPS}/${TEST_STEPS}`}
           title="결과는 언제 물어볼까요?"
           links={
             <button className="link small" onClick={() => setScreen({ s: "onFail", sid: screen.sid })}>
@@ -432,6 +494,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
               onClick={async () => {
                 const t = await api.addTest(screen.sid, {
                   hypothesis: draft.hypothesis,
+                  audience: draft.audience,
                   action: draft.action,
                   success_criterion: draft.success_criterion,
                   on_fail: draft.on_fail!,
@@ -478,7 +541,13 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
           note={note}
           kicker="전달 · 테스트 계획"
           title={screen.t.action}
-          sub={today ? "해 보고 나서 결과를 적어 주세요." : `${due.toLocaleDateString("ko-KR")}에 결과를 물어볼게요.`}
+          sub={
+            <>
+              {screen.t.audience && <>누구에게: {screen.t.audience} · </>}성공 기준: {screen.t.success_criterion}
+              <br />
+              {today ? "해 보고 나서 결과를 적어 주세요." : `${due.toLocaleDateString("ko-KR")}에 결과를 물어볼게요.`}
+            </>
+          }
           links={
             <>
               <button className="link small" onClick={() => setScreen({ s: "pick" })}>
@@ -498,39 +567,98 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
 
     case "result": {
       const t = screen.t;
-      if (screen.i < 2)
+      const later = (
+        <button className="link small" onClick={() => setScreen({ s: "write" })}>
+          나중에 적을게요
+        </button>
+      );
+      const prevBtn =
+        screen.i > 0 ? (
+          <button className="link small" onClick={() => setScreen({ s: "result", t, i: screen.i - 1 })}>
+            이전
+          </button>
+        ) : null;
+      const kicker = `전달 · 테스트 결과 ${screen.i + 1}/5`;
+      const saveText = (field: "result" | "quote" | "learned") => async (text: string) => {
+        const nt = await api.editTest(t.id, { [field]: text });
+        replaceTest(nt);
+        setScreen({ s: "result", t: nt, i: screen.i + 1 });
+      };
+      if (screen.i === 0)
         return (
           <Focus
-            kicker={`전달 · 테스트 결과 ${screen.i + 1}/3`}
-            title={screen.i === 0 ? "해 보니 어땠나요?" : "무엇을 배웠나요?"}
-            sub={screen.i === 0 ? `${t.action} · 기준: ${t.success_criterion}` : `결과: ${t.result}`}
+            kicker={kicker}
+            title={t.audience ? `${t.audience}에게 해 보니, 몇 명이 어떻게 했나요?` : "해 보니, 몇 명이 어떻게 했나요?"}
+            sub={`한 일: ${t.action} · 기준: ${t.success_criterion}`}
+            links={later}
+          >
+            <Answer key="result" initial={t.result ?? ""} placeholder="숫자 그대로 (예: 5명 중 2명이 신청)" button="다음" onSubmit={saveText("result")} />
+          </Focus>
+        );
+      if (screen.i === 1)
+        return (
+          <Focus
+            kicker={kicker}
+            title="미리 정한 기준과 비교하면 어떤가요?"
+            sub={`기준: ${t.success_criterion} · 결과: ${t.result}`}
+            links={<>{prevBtn}{later}</>}
+          >
+            {MET.map((m) => (
+              <Choice
+                key={m.key}
+                on={t.met === m.key}
+                hint={"hint" in m ? m.hint : undefined}
+                onClick={async () => {
+                  const nt = await api.editTest(t.id, { met: m.key });
+                  replaceTest(nt);
+                  setScreen({ s: "result", t: nt, i: 2 });
+                }}
+              >
+                {m.label}
+              </Choice>
+            ))}
+          </Focus>
+        );
+      if (screen.i === 2)
+        return (
+          <Focus
+            kicker={kicker}
+            title="가장 기억에 남는 반응이나 말 한마디는요?"
+            sub="들은 말 그대로, 표정이나 행동도 좋아요."
             links={
               <>
-                <button className="link small" onClick={() => setScreen({ s: "write" })}>
-                  나중에 적을게요
+                <button className="link small" onClick={() => setScreen({ s: "result", t, i: 3 })}>
+                  딱히 없어요
                 </button>
+                {prevBtn}
               </>
             }
           >
-            <Answer
-              key={screen.i}
-              initial={(screen.i === 0 ? t.result : t.learned) ?? ""}
-              placeholder={screen.i === 0 ? "결과 (숫자 그대로)" : "배운 것"}
-              button="다음"
-              onSubmit={async (text) => {
-                const nt = await api.editTest(t.id, screen.i === 0 ? { result: text } : { learned: text });
-                replaceTest(nt);
-                setScreen({ s: "result", t: nt, i: screen.i + 1 });
-              }}
-            />
+            <Answer key="quote" initial={t.quote ?? ""} placeholder="예: “가격부터 보여 주면 좋겠어요”" button="다음" onSubmit={saveText("quote")} />
+          </Focus>
+        );
+      if (screen.i === 3)
+        return (
+          <Focus
+            kicker={kicker}
+            title="예상과 달랐던 점은 무엇인가요?"
+            sub={`처음 가설: ${t.hypothesis}`}
+            links={prevBtn}
+          >
+            <Answer key="learned" initial={t.learned ?? ""} placeholder="새로 알게 된 것" button="다음" onSubmit={saveText("learned")} />
           </Focus>
         );
       return (
-        <Focus kicker="전달 · 테스트 결과 3/3" title="이 해결책을 어떻게 할까요?" sub={`기준: ${t.success_criterion} · 결과: ${t.result}`}>
+        <Focus
+          kicker={kicker}
+          title="이 해결책을 어떻게 할까요?"
+          sub={`${t.met ? MET_KO[t.met] + " · " : ""}결과: ${t.result}${t.learned ? ` · 배운 것: ${t.learned}` : ""}`}
+          links={prevBtn}
+        >
           {DECISIONS.map((d) => (
             <Choice
               key={d.key}
-              hint={d.hint}
+              hint={d.key === "keep" ? d.hint : `${d.hint} · 정해 둔 곳: ${FAIL_KO[t.on_fail as FailStage]}`}
               onClick={async () => {
                 const nt = await api.editTest(t.id, { decision: d.key });
                 replaceTest(nt);
@@ -552,6 +680,19 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
         <Focus
           kicker={`전달 · ${DECISION_KO[t.decision!]}`}
           title={keep ? "이 해결책을 한 문장 카드로 남겨 볼까요?" : `정해 둔 대로 ${FAIL_KO[failTo]} 돌아가 볼까요?`}
+          sub={
+            keep ? undefined : (
+              <>
+                {failHint(failTo, t.solution_id)}
+                {t.learned && (
+                  <>
+                    <br />
+                    가져갈 것: {t.learned}
+                  </>
+                )}
+              </>
+            )
+          }
           links={
             <>
               {!keep && (
@@ -586,8 +727,150 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
     }
 
     case "card":
-      return <CardFocus def={def} solutions={solutions} picked={picked} onBack={() => setScreen({ s: "write" })} />;
+      return (
+        <CardFocus
+          def={def}
+          solutions={solutions}
+          picked={picked}
+          onBack={() => setScreen({ s: "write" })}
+          onSaved={(card) => setScreen({ s: "after", card })}
+        />
+      );
+
+    case "after": {
+      // 카드 이후: 카드를 사람들에게 보여 주기 / 더 크게 테스트 / 지금까지의 이야기 모으기
+      const card = screen.card;
+      const sid = card.solution_ids[0] ?? picked;
+      const last = [...tests].reverse().find((t) => t.solution_id === sid && t.decision);
+      return (
+        <Focus
+          kicker="전달 · 카드 다음"
+          title="🌳 정원에 심었어요. 다음 한 걸음은요?"
+          links={
+            <>
+              <button className="link small" onClick={() => setScreen({ s: "card" })}>
+                카드 다시 다듬기
+              </button>
+              {backToList}
+            </>
+          }
+        >
+          <OneLine sentence={card.sentence} style={card.style} />
+          {sid != null && (
+            <Choice
+              hint="카드만 보고 무엇인지 알아듣는지, 써 보고 싶어 하는지 봐요"
+              onClick={() => {
+                setPicked(sid);
+                setDraft({
+                  ...EMPTY_DRAFT,
+                  hypothesis: "처음 보는 사람도 이 카드만 보고 무엇인지 알아듣고, 써 보고 싶어 한다",
+                  action: `한 문장 카드 보여 주기: ${card.sentence}`,
+                });
+                setScreen({ s: "test", sid, i: 1 });
+              }}
+            >
+              처음 보는 사람에게 카드 보여 주기
+            </Choice>
+          )}
+          {sid != null && (
+            <Choice
+              hint={last ? `지난번: ${last.audience ? last.audience + " · " : ""}${last.result ?? ""}` : "더 많은 사람, 더 진짜에 가깝게"}
+              onClick={() => {
+                setPicked(sid);
+                setDraft({ ...EMPTY_DRAFT, hypothesis: last?.hypothesis ?? "" });
+                setScreen({ s: "test", sid, i: 0 });
+              }}
+            >
+              더 크게 테스트하기
+            </Choice>
+          )}
+          <Choice hint="사업계획서에 옮길 수 있게, 내가 쓴 말 그대로" onClick={() => setScreen({ s: "story", card })}>
+            지금까지의 이야기 모아 보기
+          </Choice>
+        </Focus>
+      );
+    }
+
+    case "story":
+      return (
+        <Story
+          def={def}
+          solutions={solutions}
+          tests={tests}
+          card={screen.card}
+          links={
+            <>
+              {screen.card && (
+                <button className="link small" onClick={() => setScreen({ s: "after", card: screen.card! })}>
+                  다음 한 걸음으로
+                </button>
+              )}
+              {backToList}
+            </>
+          }
+        />
+      );
   }
+}
+
+/** 지금까지의 이야기: 문제 정의 → 해결책 → 테스트 → 한 문장 카드. 사용자가 쓴 말만, 고치지 않고 모은다. */
+function Story({
+  def,
+  solutions,
+  tests,
+  card,
+  links,
+}: {
+  def: Definition;
+  solutions: Solution[];
+  tests: SolutionTest[];
+  card: OneLineCard | null;
+  links: React.ReactNode;
+}) {
+  const [copied, setCopied] = useState(false);
+  const chosen = card ? solutions.filter((s) => card.solution_ids.includes(s.id)) : [];
+  const shown = chosen.length ? chosen : solutions;
+  const testsOf = (sid: number) => tests.filter((t) => t.solution_id === sid);
+  const lines: string[] = [
+    "[문제]",
+    `누구: ${def.who}`,
+    `원하는 것: ${def.need}`,
+    `막고 있는 것: ${def.insight}`,
+    `HMW: ${def.hmw_text}`,
+    "",
+    "[해결책과 테스트]",
+    ...shown.flatMap((s) => [
+      `- ${s.text}`,
+      ...testsOf(s.id).flatMap((t, i) => [
+        `  테스트 ${i + 1}. 가설: ${t.hypothesis}`,
+        `    ${t.audience ? `누구에게: ${t.audience} / ` : ""}한 일: ${t.action}`,
+        `    성공 기준: ${t.success_criterion}`,
+        ...(t.result ? [`    결과: ${t.result}${t.met ? ` (${MET_KO[t.met]})` : ""}`] : []),
+        ...(t.quote ? [`    들은 말: ${t.quote}`] : []),
+        ...(t.learned ? [`    배운 것: ${t.learned}`] : []),
+        ...(t.decision ? [`    판단: ${DECISION_KO[t.decision]}`] : []),
+      ]),
+    ]),
+    ...(card ? ["", "[한 문장]", card.sentence] : []),
+  ];
+  return (
+    <Focus kicker="전달 · 지금까지의 이야기" title="내가 쓴 말 그대로 모았어요" sub="사업계획서의 문제 · 해결책 · 검증 칸에 옮겨 쓸 수 있어요." links={links}>
+      <pre className="story">{lines.join("\n")}</pre>
+      <button
+        className="primary wide"
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(lines.join("\n"));
+            setCopied(true);
+          } catch {
+            setCopied(false);
+          }
+        }}
+      >
+        {copied ? "복사했어요" : "글로 복사하기"}
+      </button>
+    </Focus>
+  );
 }
 
 /** SCAMPER 카드 한 장 */
@@ -648,16 +931,17 @@ function CardFocus({
   solutions,
   picked,
   onBack,
+  onSaved,
 }: {
   def: Definition;
   solutions: Solution[];
   picked: number | null;
   onBack: () => void;
+  onSaved: (c: OneLineCard) => void;
 }) {
   const [versions, setVersions] = useState<OneLineCard[] | null>(null);
   const [initial, setInitial] = useState("");
   const [draftId, setDraftId] = useState<number | null>(null);
-  const [saved, setSaved] = useState<OneLineCard | null>(null);
   const [error, setError] = useState("");
   const ids = picked ? [picked] : solutions.slice(0, 1).map((s) => s.id);
 
@@ -669,15 +953,6 @@ function CardFocus({
   }, [def.id]);
 
   if (!versions) return <Loading text="불러오는 중…" />;
-  if (saved)
-    return (
-      <Focus kicker="전달 · 한 문장 카드" title="🌳 정원에 심었어요" links={<button className="link small" onClick={onBack}>해결책 쓰기로</button>}>
-        <OneLine sentence={saved.sentence} style={saved.style} />
-        <button className="ghost" onClick={() => setSaved(null)}>
-          다시 다듬기
-        </button>
-      </Focus>
-    );
   return (
     <Focus
       kicker="전달 · 한 문장 카드"
@@ -720,7 +995,7 @@ function CardFocus({
             draft_log_id: draftId,
           });
           setVersions((vs) => [c, ...(vs ?? [])]);
-          setSaved(c);
+          onSaved(c);
         }}
       />
     </Focus>

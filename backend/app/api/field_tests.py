@@ -1,8 +1,10 @@
 """Deliver의 가장 작은 테스트.
 
 더블 다이아몬드의 Deliver는 '완성해서 내놓기'가 아니라 작게 시험해 보고, 안 되는 건 버리고 되는 건 다듬는 단계다.
-1) 테스트 계획: 가설 · 할 일(시제품: 앱 없이 사람이 흉내 내도 됨) · 성공 기준(미리 숫자로) · 실패하면 돌아갈 단계(선택지)
-2) 며칠 뒤(due_at) 앱이 "테스트 해 보셨어요?"라고 다시 묻는다 → 결과 · 배운 것 · 유지/수정/버리기
+1) 테스트 계획: 가설 · 누구에게 몇 명(audience) · 할 일(시제품: 앱 없이 사람이 흉내 내도 됨)
+   · 성공 기준(미리 숫자로) · 실패하면 돌아갈 단계(선택지)
+2) 며칠 뒤(due_at) 앱이 "테스트 해 보셨어요?"라고 다시 묻는다
+   → 결과(숫자) · 기준 달성(met) · 기억에 남는 반응(quote) · 배운 것 · 유지/수정/버리기
 AI는 쓰지 않는다. 모든 칸은 사용자가 쓴다.
 """
 from datetime import datetime, timedelta, timezone
@@ -41,6 +43,7 @@ def add_test(solution_id: int, body: TestIn, db: Session = Depends(get_db), user
         user_id=user.id,
         hypothesis=body.hypothesis.strip(),
         action=body.action.strip(),
+        audience=(body.audience or "").strip() or None,
         success_criterion=body.success_criterion.strip(),
         on_fail=body.on_fail,
         due_at=datetime.now(timezone.utc) + timedelta(days=body.check_after_days),
@@ -53,10 +56,13 @@ def add_test(solution_id: int, body: TestIn, db: Session = Depends(get_db), user
 @router.patch("/tests/{test_id}", response_model=TestOut)
 def edit_test(test_id: int, body: TestPatch, db: Session = Depends(get_db), user: User = Depends(current_user)):
     t = own_test(db, user, test_id)
-    for k in ("hypothesis", "action", "success_criterion", "result", "learned"):
+    optional = ("result", "learned", "quote", "audience")
+    for k in ("hypothesis", "action", "success_criterion", *optional):
         v = getattr(body, k)
         if v is not None:
-            setattr(t, k, v.strip() or None if k in ("result", "learned") else v.strip())
+            setattr(t, k, (v.strip() or None) if k in optional else v.strip())
+    if body.met is not None:
+        t.met = body.met
     if body.on_fail is not None:
         t.on_fail = body.on_fail
     if body.decision is not None:

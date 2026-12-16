@@ -18,6 +18,10 @@ const FIELDS: { key: Field; title: string; placeholder: string }[] = [
 
 type Screen =
   | { s: "whys" }
+  | { s: "root" }
+  | { s: "check"; root: string }
+  | { s: "missing"; root: string }
+  | { s: "lost"; root: string }
   | { s: "field"; i: number }
   | { s: "stuck"; from: Screen }
   | { s: "paradox"; from: Screen }
@@ -38,6 +42,8 @@ export default function ClusterDetail({
   const [screen, setScreen] = useState<Screen>({ s: "whys" });
   const [form, setForm] = useState<DefinitionDraft>({ who: "", need: "", insight: "", hmw_text: "", draft_log_id: null });
   const [version, setVersion] = useState(0);
+  /** 본질 찾기에서 사용자가 고르거나 적은 것 (문제 정의 칸에 그대로 이어 붙인다) */
+  const [essence, setEssence] = useState<{ root: string; lost: string } | null>(null);
 
   useEffect(() => {
     api.definition(cluster.id).then((d) => {
@@ -72,10 +78,10 @@ export default function ClusterDetail({
         kicker={kicker}
         onClose={() => setScreen(from)}
         tools={[
-          ...(from.s === "whys"
+          ...(from.s === "whys" || from.s === "missing"
             ? [
                 { key: "paradox", label: "같은 질문만 맴돌아요 → 역설 질문 하나", onPick: () => setScreen({ s: "paradox", from }) },
-                { key: "enough", label: "이 정도면 충분해요 → 문제 정의 쓰기", onPick: () => setScreen({ s: "field", i: 0 }) },
+                { key: "enough", label: "이 정도면 충분해요 → 본질 찾기", onPick: () => setScreen({ s: "root" }) },
               ]
             : DEFINE_TOOLS({ whys: () => setScreen({ s: "whys" }), eval: () => setScreen({ s: "eval", from }), draft })),
         ]}
@@ -92,8 +98,110 @@ export default function ClusterDetail({
         kicker={kicker}
         extraLinks={back}
         onStuck={() => setScreen({ s: "stuck", from: { s: "whys" } })}
-        onDone={() => setScreen({ s: "field", i: 0 })}
+        onDone={() => setScreen({ s: "root" })}
       />
+    );
+
+  if (screen.s === "root")
+    return (
+      <RootPick
+        cluster={cluster}
+        kicker={`${kicker} · 본질 찾기 1/3`}
+        extraLinks={
+          <>
+            <button className="link small" onClick={() => setScreen({ s: "whys" })}>
+              5 Whys로 돌아가기
+            </button>
+            <button className="link small" onClick={() => setScreen({ s: "field", i: 0 })}>
+              건너뛰고 문제 정의 쓰기
+            </button>
+          </>
+        }
+        onPick={(root) => setScreen({ s: "check", root })}
+      />
+    );
+
+  if (screen.s === "check")
+    return (
+      <Focus
+        kicker={`${kicker} · 본질 찾기 2/3`}
+        title="이 원인이 사라진다면, 처음 불편함도 사라질까요?"
+        sub={
+          <>
+            원인: <b>{screen.root}</b>
+            <br />
+            처음 불편함: {cluster.statement || cluster.name}
+          </>
+        }
+        links={
+          <button className="link small" onClick={() => setScreen({ s: "root" })}>
+            다시 고르기
+          </button>
+        }
+      >
+        <Choice hint="이게 본질에 가까워요" onClick={() => setScreen({ s: "lost", root: screen.root })}>
+          대부분 사라져요
+        </Choice>
+        <Choice hint="빠진 원인을 하나 더 찾아봐요" onClick={() => setScreen({ s: "missing", root: screen.root })}>
+          일부만 사라져요
+        </Choice>
+        <Choice hint="더 아래에 다른 원인이 있어요" onClick={() => setScreen({ s: "missing", root: screen.root })}>
+          그대로 남아요
+        </Choice>
+      </Focus>
+    );
+
+  if (screen.s === "missing")
+    return (
+      <Focus
+        kicker={`${kicker} · 본질 찾기 2/3`}
+        title="그래도 남는 불편함은 무엇 때문일까요?"
+        sub={`지금 고른 원인: ${screen.root}`}
+        links={
+          <>
+            <button className="link small" onClick={() => setScreen({ s: "stuck", from: screen })}>
+              막혔어요
+            </button>
+            <button className="link small" onClick={() => setScreen({ s: "root" })}>
+              다시 고르기
+            </button>
+          </>
+        }
+      >
+        <Answer
+          placeholder="빠져 있던 원인"
+          button="이 원인으로 다시 보기"
+          onSubmit={(t) => {
+            if (looksStuck(t)) return setScreen({ s: "stuck", from: screen });
+            setScreen({ s: "check", root: `${screen.root} + ${t}` });
+          }}
+        />
+      </Focus>
+    );
+
+  if (screen.s === "lost")
+    return (
+      <Focus
+        kicker={`${kicker} · 본질 찾기 3/3`}
+        title="이 원인 때문에 사람들이 정말 잃고 있는 것은 무엇인가요?"
+        sub={`원인: ${screen.root} · 시간, 돈, 마음 편함, 관계, 자신감처럼 방법이 아닌 것으로`}
+        links={
+          <button className="link small" onClick={() => setScreen({ s: "check", root: screen.root })}>
+            이전
+          </button>
+        }
+      >
+        <Answer
+          placeholder="잃고 있는 것"
+          button="문제 정의 쓰러 가기"
+          onSubmit={(lost) => {
+            setEssence({ root: screen.root, lost });
+            // 빈 칸이면 사용자가 고른 원인을 "막고 있는 것" 칸에 미리 넣는다 (사용자 말 그대로)
+            setForm((f) => ({ ...f, insight: f.insight || screen.root }));
+            setScreen({ s: "field", i: 0 });
+          }}
+        />
+      </Focus>
     );
 
   if (screen.s === "field") {
@@ -104,7 +212,11 @@ export default function ClusterDetail({
         kicker={`${kicker} · 문제 정의 ${screen.i + 1}/${FIELDS.length}`}
         title={f.title}
         sub={
-          screen.i > 0 ? (
+          f.key === "need" && essence ? (
+            <>본질 찾기에서 적은, 사람들이 잃고 있는 것: <b>{essence.lost}</b></>
+          ) : f.key === "insight" && essence ? (
+            <>본질 찾기에서 고른 원인: <b>{essence.root}</b></>
+          ) : screen.i > 0 ? (
             <>
               {form.who && <b>{form.who}</b>}
               {form.need && <>는 {form.need}을(를) 원하지만</>}
@@ -219,7 +331,7 @@ function WhysFocus({
     return (
       <Focus kicker={kicker} title={"🌳 다섯 번의 \"왜\"를 지났어요"} sub={`가장 깊은 답: ${prev}`} links={extraLinks}>
         <button className="primary wide" onClick={onDone}>
-          문제 정의 쓰기
+          본질 찾기
         </button>
       </Focus>
     );
@@ -229,7 +341,7 @@ function WhysFocus({
     <Focus
       kicker={`${kicker} · 왜 ${answered.length + 1}/${MAX_WHYS}`}
       title={q.question_text}
-      sub={prev && !q.question_text.includes(prev) ? `방금까지: "${prev}"` : undefined}
+      sub={prev ? (answered.length ? `방금 적은 답: ${prev}` : `묶음: ${prev}`) : undefined}
       links={
         <>
           <button className="link small" onClick={onStuck}>
@@ -237,7 +349,7 @@ function WhysFocus({
           </button>
           {answered.length > 0 && (
             <button className="link small" onClick={onDone}>
-              이 정도면 충분해요 → 문제 정의
+              이 정도면 충분해요 → 본질 찾기
             </button>
           )}
           {extraLinks}
@@ -360,6 +472,40 @@ function EvalFocus({ cluster, kicker, onDone }: { cluster: Cluster; kicker: stri
       <button className="primary wide" onClick={onDone}>
         돌아가기
       </button>
+    </Focus>
+  );
+}
+
+/** 본질 찾기 1: 5 Whys에서 직접 적은 답 중 "이게 진짜 원인" 하나를 사용자가 고른다 (AI는 고르지 않는다). */
+function RootPick({
+  cluster,
+  kicker,
+  extraLinks,
+  onPick,
+}: {
+  cluster: Cluster;
+  kicker: string;
+  extraLinks: React.ReactNode;
+  onPick: (root: string) => void;
+}) {
+  const [answers, setAnswers] = useState<string[] | null>(null);
+  useEffect(() => {
+    api.fiveWhys(cluster.id).then((s) => setAnswers(s.history.map((q) => q.answer_text ?? "").filter(Boolean)));
+  }, [cluster.id]);
+  if (!answers) return <Loading />;
+  return (
+    <Focus
+      kicker={kicker}
+      title={answers.length ? "적은 답 중에 \"이게 진짜 원인이다\" 싶은 것 하나를 고르세요" : "이 불편함의 진짜 원인은 무엇일까요?"}
+      sub={answers.length ? "가장 깊은 답이 아니어도 괜찮아요. 마음에 걸리는 것을 고르세요." : cluster.statement ?? undefined}
+      links={extraLinks}
+    >
+      {answers.map((a, i) => (
+        <Choice key={i} hint={`왜 ${i + 1}`} onClick={() => onPick(a)}>
+          {a}
+        </Choice>
+      ))}
+      {answers.length === 0 && <Answer placeholder="진짜 원인" button="다음" onSubmit={(t) => onPick(t)} />}
     </Focus>
   );
 }

@@ -7,7 +7,7 @@ from app.llm.base import Prompt, Provider, ProviderResult
 _QUESTIONS = {
     "concrete": "그 불편함을 마지막으로 겪은 건 언제, 어디에서였나요?",
     "revert": "이 아이디어를 떠올리게 한 불편한 순간은 어떤 장면이었나요?",
-    "5whys": "왜 그게 문제라고 느껴졌을까요?",
+    "5whys": "이 일이 특히 불편하게 느껴지는 건 왜일까요?",
     "link": "두 묶음을 겪는 사람이 같은 사람이라면 어떤 하루일까요?",
     "paradox": "그렇게 불편한데도 계속 그 방식을 쓰는 이유는 무엇일까요?",
 }

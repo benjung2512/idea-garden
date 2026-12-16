@@ -1349,3 +1349,19 @@ main {
   align-self: flex-start;
   margin-top: var(--s-1);
 }
+
+/* 지금까지의 이야기: 사용자가 쓴 말을 그대로 모은 글 */
+.story {
+  white-space: pre-wrap;
+  word-break: keep-all;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.65;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: var(--s-4);
+  margin: 0 0 var(--s-3);
+  max-height: 55vh;
+  overflow: auto;
+}

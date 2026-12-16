@@ -186,11 +186,11 @@ export const api = {
   tests: (sid: number) => req<SolutionTest[]>("GET", `/solutions/${sid}/tests`),
   addTest: (
     sid: number,
-    b: { hypothesis: string; action: string; success_criterion: string; on_fail: FailStage; check_after_days: number },
+    b: { hypothesis: string; audience?: string; action: string; success_criterion: string; on_fail: FailStage; check_after_days: number },
   ) => req<SolutionTest>("POST", `/solutions/${sid}/tests`, b),
   editTest: (
     id: number,
-    b: Partial<Pick<SolutionTest, "hypothesis" | "action" | "success_criterion" | "on_fail" | "result" | "learned" | "decision">>,
+    b: Partial<Pick<SolutionTest, "hypothesis" | "audience" | "action" | "success_criterion" | "on_fail" | "result" | "learned" | "met" | "quote" | "decision">>,
   ) => req<SolutionTest>("PATCH", `/tests/${id}`, b),
   dueTests: () => req<DueTest[]>("GET", "/tests/due"),
 
