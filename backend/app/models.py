@@ -67,7 +67,11 @@ class User(Base):
 
 
 class Idea(Base):
-    """앱을 열자마자 쓰는 원문 기록 (정리 전)."""
+    """메인에서 자유롭게 쓰는 불편함·아이디어 기록.
+
+    사용자가 그중 하나를 골라 "키우기"를 시작하면(growing_since) 그 기록이 더블 다이아몬드의 주제가 된다.
+    그 안에서 Discover 카드(ProblemCard.idea_id)를 발산하고, Define 묶음(Cluster.idea_id)으로 수렴한다.
+    """
 
     __tablename__ = "ideas"
 
@@ -75,11 +79,12 @@ class Idea(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     raw_text: Mapped[str] = mapped_column(Text)
     input_type: Mapped[str] = mapped_column(String(10), default="text")  # text | voice
+    growing_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class ProblemCard(Base):
-    """Discover 발산 단위."""
+    """Discover 발산 단위. idea_id = 키우고 있는 기록(주제)."""
 
     __tablename__ = "problem_cards"
 
@@ -99,12 +104,13 @@ class ProblemCard(Base):
 
 
 class Cluster(Base):
-    """Define에서 사용자가 직접 만든 묶음."""
+    """Define에서 사용자가 직접 만든 묶음. 같은 주제(idea)의 Discover 카드만 담는다."""
 
     __tablename__ = "clusters"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    idea_id: Mapped[int | None] = mapped_column(ForeignKey("ideas.id"), index=True, nullable=True)
     name: Mapped[str] = mapped_column(String(80))
     statement: Mapped[str | None] = mapped_column(Text)  # 묶음 한 문장
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

@@ -23,6 +23,26 @@ class IdeaIn(BaseModel):
     input_type: Literal["text", "voice"] = "text"
 
 
+class IdeaPatch(BaseModel):
+    raw_text: str = Field(min_length=1, max_length=2000)
+
+
+class IdeaOut(BaseModel):
+    """메인 기록 하나. growing_since가 있으면 키우는 중."""
+
+    id: int
+    raw_text: str
+    growing_since: datetime | None
+    card_count: int
+    cluster_count: int
+    definition_count: int
+    created_at: datetime
+
+
+class ProblemCardIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+
+
 class CardOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -81,6 +101,7 @@ class MemberIn(BaseModel):
 
 class ClusterOut(BaseModel):
     id: int
+    idea_id: int | None
     name: str
     statement: str | None
     card_ids: list[int]

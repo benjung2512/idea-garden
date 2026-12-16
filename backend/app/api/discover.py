@@ -1,44 +1,128 @@
-"""Discover 발산: 아이디어 기록 → 문제 카드 → 구체 질문(concrete) / 되돌리기 질문(revert)."""
-from fastapi import APIRouter, Depends
-from sqlalchemy import select
+"""메인 기록 + Discover 발산.
+
+1. 메인: 불편함·아이디어를 자유롭게 기록한다 (POST /ideas). AI 질문 없음.
+2. 그중 하나를 골라 키우기 시작 (POST /ideas/{id}/grow) → 더블 다이아몬드의 주제가 된다.
+3. Discover: 그 주제 안에서 문제 인식을 발산한다 (POST /ideas/{id}/cards).
+   카드마다 구체 질문(concrete) / 해결책형이면 되돌리기 질문(revert).
+"""
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.common import get_state, own_card, safe_embed
+from app.api.common import get_state, growing_idea, own_card, own_idea, safe_embed
 from app.core.db import get_db
 from app.core.limits import check_daily_limit
 from app.core.security import current_user
 from app.deps import AppState
-from app.models import ClusterMember, Idea, ProblemCard, QuestionLog, User
-from app.schemas import CardOut, IdeaIn, QuestionOut, RevertIn
+from app.models import Cluster, ClusterMember, Idea, ProblemCard, ProblemDefinition, QuestionLog, User
+from app.schemas import CardOut, IdeaIn, IdeaOut, IdeaPatch, ProblemCardIn, QuestionOut, RevertIn
 from app.services.questions import ask, classify_solution_form
 
 router = APIRouter(tags=["discover"])
 
 
-@router.post("/ideas", response_model=CardOut)
-def create_idea(
-    body: IdeaIn,
+def idea_out(db: Session, idea: Idea) -> IdeaOut:
+    def count(q):
+        return db.scalar(q) or 0
+
+    cluster_ids = select(Cluster.id).where(Cluster.idea_id == idea.id)
+    return IdeaOut(
+        id=idea.id,
+        raw_text=idea.raw_text,
+        growing_since=idea.growing_since,
+        card_count=count(select(func.count(ProblemCard.id)).where(ProblemCard.idea_id == idea.id)),
+        cluster_count=count(select(func.count(Cluster.id)).where(Cluster.idea_id == idea.id)),
+        definition_count=count(
+            select(func.count(func.distinct(ProblemDefinition.cluster_id))).where(
+                ProblemDefinition.cluster_id.in_(cluster_ids)
+            )
+        ),
+        created_at=idea.created_at,
+    )
+
+
+@router.post("/ideas", response_model=IdeaOut)
+def create_idea(body: IdeaIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """메인 기록: 원문 그대로 저장만 한다. 정리는 키우기를 시작한 뒤에."""
+    idea = Idea(user_id=user.id, raw_text=body.raw_text.strip(), input_type=body.input_type)
+    db.add(idea)
+    db.commit()
+    return idea_out(db, idea)
+
+
+@router.get("/ideas", response_model=list[IdeaOut])
+def list_ideas(growing: bool | None = None, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    q = select(Idea).where(Idea.user_id == user.id)
+    if growing is True:
+        q = q.where(Idea.growing_since.is_not(None))
+    elif growing is False:
+        q = q.where(Idea.growing_since.is_(None))
+    return [idea_out(db, i) for i in db.scalars(q.order_by(Idea.id.desc())).all()]
+
+
+@router.get("/ideas/{idea_id}", response_model=IdeaOut)
+def get_idea(idea_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    return idea_out(db, own_idea(db, user, idea_id))
+
+
+@router.patch("/ideas/{idea_id}", response_model=IdeaOut)
+def edit_idea(idea_id: int, body: IdeaPatch, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    idea = own_idea(db, user, idea_id)
+    idea.raw_text = body.raw_text.strip()
+    db.commit()
+    return idea_out(db, idea)
+
+
+@router.delete("/ideas/{idea_id}", status_code=204)
+def delete_idea(idea_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    idea = own_idea(db, user, idea_id)
+    if idea.growing_since is not None:
+        raise HTTPException(400, "키우기 시작한 기록은 지울 수 없어요")
+    db.delete(idea)
+    db.commit()
+
+
+@router.post("/ideas/{idea_id}/grow", response_model=IdeaOut)
+def start_growing(
+    idea_id: int,
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
     state: AppState = Depends(get_state),
 ):
-    """원문을 그대로 저장하고, 같은 내용으로 문제 카드를 하나 만든다 (임베딩 포함)."""
-    idea = Idea(user_id=user.id, raw_text=body.raw_text, input_type=body.input_type)
-    db.add(idea)
-    db.flush()
-    text = body.raw_text.strip()
-    card = ProblemCard(
-        idea_id=idea.id, user_id=user.id, text=text, embedding=safe_embed(state, text)
-    )
+    """이 기록으로 더블 다이아몬드를 시작한다. 기록 문장이 Discover의 첫 카드가 된다. 두 번 불러도 같다."""
+    idea = own_idea(db, user, idea_id)
+    if idea.growing_since is None:
+        idea.growing_since = datetime.now(timezone.utc)
+        text = idea.raw_text.strip()
+        db.add(ProblemCard(idea_id=idea.id, user_id=user.id, text=text, embedding=safe_embed(state, text)))
+        db.commit()
+    return idea_out(db, idea)
+
+
+@router.post("/ideas/{idea_id}/cards", response_model=CardOut)
+def add_card(
+    idea_id: int,
+    body: ProblemCardIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+    state: AppState = Depends(get_state),
+):
+    """Discover 발산: 키우는 주제 안에서 문제 인식을 하나 더 적는다."""
+    idea = growing_idea(db, user, idea_id)
+    text = body.text.strip()
+    card = ProblemCard(idea_id=idea.id, user_id=user.id, text=text, embedding=safe_embed(state, text))
     db.add(card)
     db.commit()
     return card
 
 
-@router.get("/cards", response_model=list[CardOut])
-def list_cards(db: Session = Depends(get_db), user: User = Depends(current_user)):
+@router.get("/ideas/{idea_id}/cards", response_model=list[CardOut])
+def list_cards(idea_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    idea = own_idea(db, user, idea_id)
     return db.scalars(
-        select(ProblemCard).where(ProblemCard.user_id == user.id).order_by(ProblemCard.id.desc())
+        select(ProblemCard).where(ProblemCard.idea_id == idea.id).order_by(ProblemCard.id.desc())
     ).all()
 
 

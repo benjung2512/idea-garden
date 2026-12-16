@@ -10,16 +10,15 @@ import { SCAMPER_KO } from "../types";
 type Step = "develop" | "deliver" | "card";
 
 /** 키우기: 문제 정의 → Develop(해결책·SCAMPER) → Deliver(NUF·가정·한 문장 카드) */
-export default function Grow() {
+/** 발전·전달 단계: 이 주제에서 정의한 문제마다 해결책 → 고르기 → 한 문장 카드 */
+export default function Grow({ ideaId }: { ideaId: number }) {
   const [defs, setDefs] = useState<Definition[]>([]);
-  const [gallery, setGallery] = useState<OneLineCard[]>([]);
   const [open, setOpen] = useState<Definition | null>(null);
 
   function reload() {
-    api.definitions().then(setDefs);
-    api.gallery().then(setGallery);
+    api.definitions(ideaId).then(setDefs);
   }
-  useEffect(reload, []);
+  useEffect(reload, [ideaId]);
 
   if (open) {
     return (
@@ -35,6 +34,30 @@ export default function Grow() {
 
   return (
     <section>
+      <h3>정의한 문제</h3>
+      {defs.length === 0 && (
+        <p className="empty">정의 단계에서 묶음을 들여다보고 문제 정의를 저장하면 여기에 나타나요.</p>
+      )}
+      {defs.map((d) => (
+        <button key={d.id} className="def-item" onClick={() => setOpen(d)}>
+          <span className="small muted">
+            {d.who}는 {d.need}이 필요하다
+          </span>
+          <strong>{d.hmw_text}</strong>
+        </button>
+      ))}
+    </section>
+  );
+}
+
+/** 키우기 탭 아래: 지금까지 심은 한 문장 카드 + 예시 사례 둘러보기 */
+export function GardenExtras() {
+  const [gallery, setGallery] = useState<OneLineCard[]>([]);
+  useEffect(() => {
+    api.gallery().then(setGallery);
+  }, []);
+  return (
+    <>
       {gallery.length > 0 && (
         <>
           <h3>내 정원</h3>
@@ -45,20 +68,8 @@ export default function Grow() {
           </div>
         </>
       )}
-      <h3>문제 정의</h3>
-      {defs.length === 0 && (
-        <p className="empty">묶어 보기 → 들여다보기 → 문제 정의에서 첫 문제 정의를 저장해 주세요.</p>
-      )}
-      {defs.map((d) => (
-        <button key={d.id} className="def-item" onClick={() => setOpen(d)}>
-          <span className="small muted">
-            {d.who}는 {d.need}이 필요하다
-          </span>
-          <strong>{d.hmw_text}</strong>
-        </button>
-      ))}
       <Browse />
-    </section>
+    </>
   );
 }
 
@@ -73,7 +84,7 @@ function DefinitionWork({ def, onBack }: { def: Definition; onBack: () => void }
   return (
     <section>
       <button className="link" onClick={onBack}>
-        ← 문제 정의 목록
+        ← 정의한 문제 목록
       </button>
       <div className="whys-head">
         <p className="small muted">

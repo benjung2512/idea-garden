@@ -200,7 +200,7 @@ function DefineForm({ cluster, onGoGrow }: { cluster: Cluster; onGoGrow: () => v
         <div className="done">
           <p>🌿 문제 정의를 저장했어요. 이제 해결책을 키워 볼까요?</p>
           <button className="primary" onClick={onGoGrow}>
-            키우기로 가기
+            해결책 찾으러 가기
           </button>
         </div>
       )}

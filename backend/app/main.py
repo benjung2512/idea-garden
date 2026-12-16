@@ -47,6 +47,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         auth.router,
         discover.router,
         define.router,
+        define.idea_router,
         define_more.router,
         develop.router,
         deliver.router,

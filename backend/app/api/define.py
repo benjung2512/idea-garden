@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.common import get_state, own_card, own_cluster
+from app.api.common import get_state, growing_idea, own_card, own_cluster, own_idea
 from app.core.db import get_db
 from app.core.limits import check_daily_limit
 from app.core.security import current_user
@@ -21,6 +21,8 @@ from app.schemas import (
 from app.services.questions import ask
 
 router = APIRouter(prefix="/clusters", tags=["define"])
+# 묶음은 키우는 기록(주제) 하나에 속한다: /ideas/{id}/clusters
+idea_router = APIRouter(prefix="/ideas/{idea_id}/clusters", tags=["define"])
 
 MAX_WHYS = 5
 SUMMARY_CARDS = 8  # 범용 AI에 보낼 대표 카드 수
@@ -29,6 +31,7 @@ SUMMARY_CARDS = 8  # 범용 AI에 보낼 대표 카드 수
 def to_out(c: Cluster) -> ClusterOut:
     return ClusterOut(
         id=c.id,
+        idea_id=c.idea_id,
         name=c.name,
         statement=c.statement,
         card_ids=[m.problem_card_id for m in c.members],
@@ -49,15 +52,17 @@ def representative_cards(cards: list[ProblemCard], k: int = SUMMARY_CARDS) -> li
     return sorted(with_vec, key=lambda c: -cosine(c.embedding, center))[:k]
 
 
-@router.get("", response_model=list[ClusterOut])
-def list_clusters(db: Session = Depends(get_db), user: User = Depends(current_user)):
-    cs = db.scalars(select(Cluster).where(Cluster.user_id == user.id).order_by(Cluster.id)).all()
+@idea_router.get("", response_model=list[ClusterOut])
+def list_clusters(idea_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    idea = own_idea(db, user, idea_id)
+    cs = db.scalars(select(Cluster).where(Cluster.idea_id == idea.id).order_by(Cluster.id)).all()
     return [to_out(c) for c in cs]
 
 
-@router.post("", response_model=ClusterOut)
-def create_cluster(body: ClusterIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    c = Cluster(user_id=user.id, name=body.name.strip(), statement=body.statement)
+@idea_router.post("", response_model=ClusterOut)
+def create_cluster(idea_id: int, body: ClusterIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    idea = growing_idea(db, user, idea_id)
+    c = Cluster(user_id=user.id, idea_id=idea.id, name=body.name.strip(), statement=body.statement)
     db.add(c)
     db.commit()
     return to_out(c)
@@ -93,6 +98,8 @@ def add_member(
 ):
     c = own_cluster(db, user, cluster_id)
     card = own_card(db, user, body.card_id)
+    if card.idea_id != c.idea_id:
+        raise HTTPException(400, "같은 주제에서 발산한 카드만 묶을 수 있어요")
     if not any(m.problem_card_id == card.id for m in c.members):
         c.members.append(ClusterMember(problem_card_id=card.id, added_by=body.added_by))
         card.stage = "define"
@@ -134,7 +141,11 @@ def hints(
         center = state.embedder.embed([c.statement or c.name])[0]
     in_cluster = {m.id for m in members}
     candidates = db.scalars(
-        select(ProblemCard).where(ProblemCard.user_id == user.id, ProblemCard.embedding.is_not(None))
+        select(ProblemCard).where(
+            ProblemCard.user_id == user.id,
+            ProblemCard.idea_id == c.idea_id,
+            ProblemCard.embedding.is_not(None),
+        )
     ).all()
     scored = [
         HintOut(card=card, similarity=round(cosine(card.embedding, center), 4))

@@ -15,12 +15,13 @@ class DemoError extends Error {
   }
 }
 
-const KEY = "idea-garden-demo-v1";
+const KEY = "idea-garden-demo-v2"; // v2: 기록 하나를 골라 키우는 구조
 const now = () => new Date().toISOString();
 
 interface DB {
   seq: number;
   users: Json[];
+  ideas: Json[];
   cards: Json[];
   clusters: Json[];
   questions: Json[];
@@ -34,7 +35,7 @@ interface DB {
 }
 
 function fresh(): DB {
-  return { seq: 1, users: [], cards: [], clusters: [], questions: [], evals: [], defs: [], solutions: [], scores: {}, oneLine: [], feed: [], reactions: [] };
+  return { seq: 1, users: [], ideas: [], cards: [], clusters: [], questions: [], evals: [], defs: [], solutions: [], scores: {}, oneLine: [], feed: [], reactions: [] };
 }
 
 let mem: DB | null = null;
@@ -187,8 +188,8 @@ function own<T extends { id: number; user_id: number }>(list: T[], uid: number, 
   if (!x || x.user_id !== uid) throw notFound(what);
   return x;
 }
-const cardOut = (c: Json) => ({ id: c.id, idea_id: c.id, text: c.text, is_solution_form: c.is_solution_form, reverted_from: c.reverted_from, source: "user", created_at: c.created_at });
-const clusterOut = (c: Json) => ({ id: c.id, name: c.name, statement: c.statement, card_ids: c.card_ids, created_at: c.created_at });
+const cardOut = (c: Json) => ({ id: c.id, idea_id: c.idea_id ?? null, text: c.text, is_solution_form: c.is_solution_form, reverted_from: c.reverted_from, source: "user", created_at: c.created_at });
+const clusterOut = (c: Json) => ({ id: c.id, idea_id: c.idea_id ?? null, name: c.name, statement: c.statement, card_ids: c.card_ids, created_at: c.created_at });
 const defOut = (d: Json) => { const { user_id, ...r } = d; return r; }; // eslint-disable-line @typescript-eslint/no-unused-vars
 const solOut = (s: Json) => { const { user_id, embedding, ...r } = s; return r; }; // eslint-disable-line @typescript-eslint/no-unused-vars
 const feedOut = (f: Json) => { const { embedding, ...r } = f; return r; }; // eslint-disable-line @typescript-eslint/no-unused-vars
@@ -223,6 +224,7 @@ const isSolutionForm = (t: string) => /앱|만들|서비스|기능|플랫폼|하
 // ---------------- 라우터 ----------------
 type Handler = (m: RegExpMatchArray, body: Json, db: DB, uid: number) => Json;
 const routes: [string, RegExp, Handler][] = [];
+let query = new URLSearchParams(); // 지금 처리 중인 요청의 ?쿼리
 const on = (method: string, path: string, h: Handler) =>
   routes.push([method, new RegExp("^" + path.replace(/:(\w+)/g, "(\\d+)") + "(?:\\?.*)?$"), h]);
 
@@ -232,13 +234,67 @@ on("GET", "/auth/me", (_m, _b, db, uid) => {
   return { token: `demo.${u.id}`, user_id: u.id, nickname: u.nickname };
 });
 
-// Discover
-on("POST", "/ideas", (_m, b, db, uid) => {
-  const c = { id: id(db), user_id: uid, text: b.raw_text.trim(), is_solution_form: null, reverted_from: null, embedding: embed(b.raw_text), created_at: now() };
+// 메인 기록 → 하나 골라 키우기
+const ideaOut = (db: DB, i: Json) => {
+  const cids = db.clusters.filter((c) => c.idea_id === i.id).map((c) => c.id);
+  return {
+    id: i.id,
+    raw_text: i.raw_text,
+    growing_since: i.growing_since,
+    card_count: db.cards.filter((c) => c.idea_id === i.id).length,
+    cluster_count: cids.length,
+    definition_count: new Set(db.defs.filter((d) => cids.includes(d.cluster_id)).map((d) => d.cluster_id)).size,
+    created_at: i.created_at,
+  };
+};
+const growingIdea = (db: DB, uid: number, iid: number) => {
+  const i = own(db.ideas, uid, iid, "기록");
+  if (!i.growing_since) throw new DemoError(400, "먼저 이 기록으로 키우기를 시작해 주세요");
+  return i;
+};
+const newCard = (db: DB, uid: number, ideaId: number, text: string) => {
+  const c = { id: id(db), user_id: uid, idea_id: ideaId, text: text.trim(), is_solution_form: null, reverted_from: null, embedding: embed(text), created_at: now() };
   db.cards.push(c);
-  return cardOut(c);
+  return c;
+};
+on("POST", "/ideas", (_m, b, db, uid) => {
+  const i = { id: id(db), user_id: uid, raw_text: b.raw_text.trim(), growing_since: null, created_at: now() };
+  db.ideas.push(i);
+  return ideaOut(db, i);
 });
-on("GET", "/cards", (_m, _b, db, uid) => db.cards.filter((c) => c.user_id === uid).sort((a, b) => b.id - a.id).map(cardOut));
+on("GET", "/ideas", (_m, _b, db, uid) => {
+  const g = query.get("growing");
+  return db.ideas
+    .filter((i) => i.user_id === uid && (g === null || (g === "true") === !!i.growing_since))
+    .sort((a, b) => b.id - a.id)
+    .map((i) => ideaOut(db, i));
+});
+on("GET", "/ideas/:id", (m, _b, db, uid) => ideaOut(db, own(db.ideas, uid, +m[1], "기록")));
+on("PATCH", "/ideas/:id", (m, b, db, uid) => {
+  const i = own(db.ideas, uid, +m[1], "기록");
+  i.raw_text = b.raw_text.trim();
+  return ideaOut(db, i);
+});
+on("DELETE", "/ideas/:id", (m, _b, db, uid) => {
+  const i = own(db.ideas, uid, +m[1], "기록");
+  if (i.growing_since) throw new DemoError(400, "키우기 시작한 기록은 지울 수 없어요");
+  db.ideas = db.ideas.filter((x) => x !== i);
+});
+on("POST", "/ideas/:id/grow", (m, _b, db, uid) => {
+  const i = own(db.ideas, uid, +m[1], "기록");
+  if (!i.growing_since) {
+    i.growing_since = now();
+    newCard(db, uid, i.id, i.raw_text); // 기록 문장이 발견 단계의 첫 카드
+  }
+  return ideaOut(db, i);
+});
+
+// Discover (키우는 주제 안에서 발산)
+on("GET", "/ideas/:id/cards", (m, _b, db, uid) => {
+  const i = own(db.ideas, uid, +m[1], "기록");
+  return db.cards.filter((c) => c.idea_id === i.id).sort((a, b) => b.id - a.id).map(cardOut);
+});
+on("POST", "/ideas/:id/cards", (m, b, db, uid) => cardOut(newCard(db, uid, growingIdea(db, uid, +m[1]).id, b.text)));
 on("PATCH", "/cards/:id", (m, b, db, uid) => {
   const c = own(db.cards, uid, +m[1], "카드");
   Object.assign(c, { text: b.text.trim(), embedding: embed(b.text), is_solution_form: null });
@@ -283,9 +339,13 @@ on("POST", "/questions/:id/feedback", (m, b, db, uid) => {
 });
 
 // Define: 묶기
-on("GET", "/clusters", (_m, _b, db, uid) => db.clusters.filter((c) => c.user_id === uid).map(clusterOut));
-on("POST", "/clusters", (_m, b, db, uid) => {
-  const c = { id: id(db), user_id: uid, name: b.name.trim(), statement: b.statement ?? null, card_ids: [] as number[], created_at: now() };
+on("GET", "/ideas/:id/clusters", (m, _b, db, uid) => {
+  const i = own(db.ideas, uid, +m[1], "기록");
+  return db.clusters.filter((c) => c.idea_id === i.id).map(clusterOut);
+});
+on("POST", "/ideas/:id/clusters", (m, b, db, uid) => {
+  const i = growingIdea(db, uid, +m[1]);
+  const c = { id: id(db), user_id: uid, idea_id: i.id, name: b.name.trim(), statement: b.statement ?? null, card_ids: [] as number[], created_at: now() };
   db.clusters.push(c);
   return clusterOut(c);
 });
@@ -302,7 +362,8 @@ on("DELETE", "/clusters/:id", (m, _b, db, uid) => {
 });
 on("POST", "/clusters/:id/members", (m, b, db, uid) => {
   const c = own(db.clusters, uid, +m[1], "묶음");
-  own(db.cards, uid, b.card_id, "카드");
+  const card = own(db.cards, uid, b.card_id, "카드");
+  if (card.idea_id !== c.idea_id) throw new DemoError(400, "같은 주제에서 발산한 카드만 묶을 수 있어요");
   if (!c.card_ids.includes(b.card_id)) c.card_ids.push(b.card_id);
   return clusterOut(c);
 });
@@ -316,7 +377,7 @@ on("GET", "/clusters/:id/hints", (m, _b, db, uid) => {
   const members = db.cards.filter((x) => c.card_ids.includes(x.id));
   const center = members.length ? centroid(members.map((x) => x.embedding)) : embed(c.statement || c.name);
   return db.cards
-    .filter((x) => x.user_id === uid && !c.card_ids.includes(x.id))
+    .filter((x) => x.idea_id === c.idea_id && !c.card_ids.includes(x.id))
     .map((x) => ({ card: cardOut(x), similarity: +cos(x.embedding, center).toFixed(4) }))
     .sort((a, b) => b.similarity - a.similarity)
     .slice(0, 3);
@@ -347,11 +408,18 @@ on("POST", "/clusters/:id/paradox", (m, _b, db, uid) => {
   const prev = db.questions.filter((q) => q.question_type === "paradox" && q.target_id === c.id).map((q) => q.question_text);
   return qOut(newQuestion(db, uid, "paradox", "cluster", c.id, pickFixed("paradox", prev, prev.length)));
 });
-on("GET", "/links", (_m, _b, db, uid) => db.questions.filter((q) => q.user_id === uid && q.question_type === "link").map(qOut));
+on("GET", "/links", (_m, _b, db, uid) => {
+  const iid = query.get("idea_id");
+  const ids = iid ? db.clusters.filter((c) => c.idea_id === +iid).map((c) => c.id) : null;
+  return db.questions
+    .filter((q) => q.user_id === uid && q.question_type === "link" && (!ids || ids.includes(q.target_id)))
+    .map(qOut);
+});
 on("POST", "/links", (_m, b, db, uid) => {
   const ids: number[] = [...new Set<number>(b.cluster_ids)].sort((x, y) => x - y);
   if (ids.length < 2) throw new DemoError(400, "묶음을 두 개 이상 골라 주세요");
-  ids.forEach((i) => own(db.clusters, uid, i, "묶음"));
+  const cls = ids.map((i) => own(db.clusters, uid, i, "묶음"));
+  if (new Set(cls.map((c) => c.idea_id)).size > 1) throw new DemoError(400, "같은 주제 안의 묶음끼리만 이어 볼 수 있어요");
   checkLimit(db, uid);
   const prev = db.questions.filter((q) => q.user_id === uid && q.question_type === "link").map((q) => q.question_text);
   return qOut(newQuestion(db, uid, "link", "cluster_set", ids[0], pickFixed("link", prev, prev.length)));
@@ -412,7 +480,9 @@ on("POST", "/clusters/:id/definition", (m, b, db, uid) => {
 });
 on("GET", "/definitions", (_m, _b, db, uid) => {
   const latest = new Map<number, Json>();
-  db.defs.filter((d) => d.user_id === uid).sort((a, b) => b.version - a.version).forEach((d) => latest.has(d.cluster_id) || latest.set(d.cluster_id, d));
+  const iid = query.get("idea_id");
+  const cids = iid ? db.clusters.filter((c) => c.idea_id === +iid).map((c) => c.id) : null;
+  db.defs.filter((d) => d.user_id === uid && (!cids || cids.includes(d.cluster_id))).sort((a, b) => b.version - a.version).forEach((d) => latest.has(d.cluster_id) || latest.set(d.cluster_id, d));
   return [...latest.values()].sort((a, b) => b.id - a.id).map(defOut);
 });
 
@@ -565,6 +635,7 @@ export async function demoReq<T>(method: string, path: string, body: unknown, to
   }
   const uid = token?.startsWith("demo.") ? Number(token.slice(5)) : NaN;
   if (!db.users.some((u) => u.id === uid)) throw new DemoError(401, "로그인이 필요해요");
+  query = new URLSearchParams(path.split("?")[1] ?? "");
   for (const [m, re, h] of routes) {
     if (m !== method) continue;
     const match = path.match(re);
