@@ -17,7 +17,7 @@ from app.core.limits import check_daily_limit
 from app.core.security import current_user
 from app.deps import AppState
 from app.models import Cluster, ClusterMember, Idea, ProblemCard, ProblemDefinition, QuestionLog, User
-from app.schemas import CardOut, IdeaIn, IdeaOut, IdeaPatch, ProblemCardIn, QuestionOut, RevertIn
+from app.schemas import CardOut, DiscoverAskIn, IdeaIn, IdeaOut, IdeaPatch, ProblemCardIn, QuestionOut, RevertIn
 from app.services.questions import ask, classify_solution_form
 
 router = APIRouter(tags=["discover"])
@@ -112,10 +112,102 @@ def add_card(
     """Discover 발산: 키우는 주제 안에서 문제 인식을 하나 더 적는다."""
     idea = growing_idea(db, user, idea_id)
     text = body.text.strip()
-    card = ProblemCard(idea_id=idea.id, user_id=user.id, text=text, embedding=safe_embed(state, text))
+    lens = body.lens
+    if body.question_log_id is not None:
+        q = db.get(QuestionLog, body.question_log_id)
+        if q is None or q.user_id != user.id or q.target_type != "idea" or q.target_id != idea.id:
+            raise HTTPException(400, "이 주제의 질문이 아니에요")
+        lens = lens or (q.raw_output or {}).get("lens")
+    card = ProblemCard(idea_id=idea.id, user_id=user.id, text=text, lens=lens, embedding=safe_embed(state, text))
     db.add(card)
     db.commit()
     return card
+
+
+# ---------------- Discover 갈래 질문 (주제 단위) ----------------
+# 더블 다이아몬드 Discover의 실제 리서치 활동을 다섯 갈래로 나눠 돌아가며 묻는다.
+LENSES: dict[str, tuple[str, str]] = {
+    "assumption": ("가정 꺼내기", "사용자가 이 주제에서 당연하다고 믿고 있는 것과 그 근거를 꺼내게 한다"),
+    "who": ("누가 겪나", "나 말고 이 불편함을 겪거나 얽혀 있는 사람·기관(이해관계자)을 넓혀 보게 한다"),
+    "context": ("언제·어디서", "하루 흐름 속에서 불편함이 시작되고 심해지는 장면과 그 앞뒤를 따라가게 한다"),
+    "workaround": ("지금은 어떻게 버티나", "지금의 우회 방법, 드는 시간·돈, 써 본 기존 서비스와 그 아쉬움을 보게 한다"),
+    "verify": ("직접 확인할 일", "누구에게 물어보고 어디서 무엇을 관찰해 짐작을 확인할지 리서치 계획을 세우게 한다"),
+}
+RECENT_CARDS = 8
+RECENT_QA = 6
+
+
+def _discover_logs(db: Session, idea_id: int) -> list[QuestionLog]:
+    return db.scalars(
+        select(QuestionLog)
+        .where(
+            QuestionLog.question_type == "discover",
+            QuestionLog.target_type == "idea",
+            QuestionLog.target_id == idea_id,
+        )
+        .order_by(QuestionLog.id)
+    ).all()
+
+
+def _lens_of(q: QuestionLog) -> str | None:
+    return (q.raw_output or {}).get("lens")
+
+
+@router.get("/ideas/{idea_id}/discover", response_model=list[QuestionOut])
+def discover_questions(idea_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    idea = own_idea(db, user, idea_id)
+    return _discover_logs(db, idea.id)
+
+
+@router.post("/ideas/{idea_id}/discover", response_model=QuestionOut)
+async def discover_ask(
+    idea_id: int,
+    body: DiscoverAskIn | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+    state: AppState = Depends(get_state),
+):
+    """주제 단위 Discover 질문 하나. 갈래를 비우면 가장 덜 물어본 갈래(같으면 순서대로)."""
+    idea = growing_idea(db, user, idea_id)
+    check_daily_limit(db, user.id, state.settings.daily_ai_question_limit)
+    logs = _discover_logs(db, idea.id)
+    lens = body.lens if body and body.lens else None
+    if lens is None:
+        counts = {k: sum(1 for q in logs if _lens_of(q) == k) for k in LENSES}
+        lens = min(LENSES, key=lambda k: counts[k])  # dict 순서 = 갈래 순서
+    name, goal = LENSES[lens]
+
+    cards = db.scalars(
+        select(ProblemCard.text).where(ProblemCard.idea_id == idea.id).order_by(ProblemCard.id.desc()).limit(RECENT_CARDS)
+    ).all()
+    answered = [q for q in logs if q.answer_text][-RECENT_QA:]
+    qa = "\n".join(f"- Q: {q.question_text}\n  A: {q.answer_text}" for q in answered) or "(아직 없음)"
+    same_lens = [q.question_text for q in logs if _lens_of(q) == lens]
+    pool = state.prompts.get("discover").fixed_map.get(lens) or []
+
+    asked = await ask(
+        db,
+        state,
+        user,
+        question_type="discover",
+        target_type="idea",
+        target_id=idea.id,
+        variables={
+            "topic": idea.raw_text,
+            "lens_name": name,
+            "lens_goal": goal,
+            "cards": "\n".join(f"- {t}" for t in cards) or "(아직 없음)",
+            "qa": qa,
+        },
+        context_summary=f"[{lens}] {idea.raw_text}",
+        previous_questions=[q.question_text for q in logs],
+        fixed_index=len(same_lens),
+        fixed_pool=list(pool) if isinstance(pool, list) else [pool],
+    )
+    asked.log.raw_output = {**(asked.log.raw_output or {}), "lens": lens}
+    db.commit()
+    db.refresh(asked.log)
+    return asked.log
 
 
 @router.get("/ideas/{idea_id}/cards", response_model=list[CardOut])

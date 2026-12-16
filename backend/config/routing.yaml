@@ -8,6 +8,10 @@ routes:
     stage: discover
     tier: cheap
     prompt: solution_detect
+  discover:          # 주제 단위 발산 질문 (갈래: 가정·누가·언제어디서·버티는 법·확인할 일)
+    stage: discover
+    tier: cheap
+    prompt: discover
   concrete:
     stage: discover
     tier: cheap

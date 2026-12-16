@@ -152,3 +152,47 @@ def test_record_then_pick_one_to_grow(client, auth):
     assert client.delete(f"/api/ideas/{a['id']}", headers=auth).status_code == 400
     n = client.post("/api/ideas", json={"raw_text": "지울 메모"}, headers=auth).json()
     assert client.delete(f"/api/ideas/{n['id']}", headers=auth).status_code == 204
+
+
+def test_discover_lenses_rotate_and_answers_become_cards(client, auth, settings):
+    """주제 단위 Discover 질문: 다섯 갈래를 돌아가며 묻고, 답은 갈래가 붙은 카드가 된다."""
+    idea_id, _ = grow(client, auth, ["통학이 너무 힘들다"])
+    lenses = []
+    for _ in range(5):
+        q = client.post(f"/api/ideas/{idea_id}/discover", headers=auth).json()
+        assert q["question_type"] == "discover" and q["question_text"]
+        lenses.append(q["raw_output"]["lens"])
+    assert lenses == ["assumption", "who", "context", "workaround", "verify"]
+
+    # 갈래를 직접 고를 수도 있다
+    q = client.post(f"/api/ideas/{idea_id}/discover", json={"lens": "who"}, headers=auth).json()
+    assert q["raw_output"]["lens"] == "who"
+    client.post(f"/api/questions/{q['id']}/answer", json={"answer_text": "버스 기사님도 배차 간격 때문에 쫓긴다"}, headers=auth)
+    card = client.post(
+        f"/api/ideas/{idea_id}/cards",
+        json={"text": "버스 기사님도 배차 간격 때문에 쫓긴다", "question_log_id": q["id"]},
+        headers=auth,
+    ).json()
+    assert card["lens"] == "who"
+    assert len(client.get(f"/api/ideas/{idea_id}/discover", headers=auth).json()) == 6
+
+    # 다른 주제의 질문으로는 카드를 못 만든다
+    other_id, _ = grow(client, auth, ["학식 메뉴를 보기 어렵다"])
+    r = client.post(f"/api/ideas/{other_id}/cards", json={"text": "x", "question_log_id": q["id"]}, headers=auth)
+    assert r.status_code == 400
+
+
+async def _fail(*a, **k):
+    from app.llm.client import AllProvidersFailed
+
+    raise AllProvidersFailed(["테스트: 전부 실패"])
+
+
+def test_discover_falls_back_to_lens_fixed_questions(client, auth, monkeypatch):
+    idea_id, _ = grow(client, auth, ["통학이 너무 힘들다"])
+    monkeypatch.setattr(client.app.state.app_state.llm, "generate", _fail)
+    q1 = client.post(f"/api/ideas/{idea_id}/discover", json={"lens": "workaround"}, headers=auth).json()
+    q2 = client.post(f"/api/ideas/{idea_id}/discover", json={"lens": "workaround"}, headers=auth).json()
+    assert q1["question_text"] == "지금은 이 불편함을 어떻게 넘기고 있나요?"
+    assert q2["question_text"] == "이걸 버티느라 쓰는 시간이나 돈은 얼마나 되나요?"
+    assert q1["model_provider"] == "fixed"

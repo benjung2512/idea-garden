@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api";
 import QuestionBubble from "../components/QuestionBubble";
-import type { Card, Idea, Question } from "../types";
+import type { Card, Idea, Lens, Question } from "../types";
+import { LENSES, LENS_KO } from "../types";
 
 /** Discover 발산: 고른 주제(기록 하나) 안에서 문제 인식을 넓게 적는다. 카드마다 신선의 질문. */
 export default function Discover({ idea, onNext }: { idea: Idea; onNext: () => void }) {
@@ -28,8 +29,8 @@ export default function Discover({ idea, onNext }: { idea: Idea; onNext: () => v
     }
   }
 
-  async function saveAsCard(text: string) {
-    const card = await api.addCard(idea.id, text);
+  async function saveAsCard(text: string, from?: { question_log_id?: number }) {
+    const card = await api.addCard(idea.id, text, from);
     setCards((cs) => [card, ...cs]);
   }
 
@@ -39,15 +40,15 @@ export default function Discover({ idea, onNext }: { idea: Idea; onNext: () => v
 
   return (
     <section>
-      <p className="muted small">
-        이 주제에서 불편한 점을 최대한 넓게 적어 보세요. 누가, 언제, 어디서 불편한지 떠오르는 대로요. 카드를 누르면 신선이 질문해요.
-      </p>
+      <Guide idea={idea} cardTexts={cards.map((c) => c.text)} onSave={saveAsCard} />
+
+      <h3>발견한 문제 인식</h3>
       <div className="composer">
         <textarea
           ref={inputRef}
           rows={2}
           value={draft}
-          placeholder="이 주제에서 또 불편한 점"
+          placeholder="직접 떠오른 불편함·관찰도 적어 두세요"
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -128,9 +129,10 @@ function CardItem({
       <div className="card-head" onClick={toggle}>
         <p>{card.text}</p>
         <div className="badges">
+          {card.lens && <span className="badge lens">{LENS_KO[card.lens]}</span>}
           {card.reverted_from && <span className="badge">되돌림</span>}
           {card.is_solution_form && !card.reverted_from && <span className="badge warn">해결책형</span>}
-          <span className="muted small">{open ? "접기" : "질문 받기"}</span>
+          <span className="muted small">{open ? "접기" : "이 카드 파고들기"}</span>
         </div>
       </div>
       {card.reverted_from && open && <p className="muted small">처음 쓴 문장: {card.reverted_from}</p>}
@@ -189,6 +191,100 @@ function RevertSuggestion({ suggestion, onApply }: { suggestion: string; onApply
       <button className="primary" disabled={!text.trim()} onClick={() => onApply(text.trim())}>
         이 문장으로 바꾸기
       </button>
+    </div>
+  );
+}
+
+/** 주제 단위 발견 질문: 다섯 갈래를 돌아가며 묻고, 답을 카드로 심는다. */
+function Guide({
+  idea,
+  cardTexts,
+  onSave,
+}: {
+  idea: Idea;
+  cardTexts: string[];
+  onSave: (text: string, from: { question_log_id: number }) => Promise<void>;
+}) {
+  const [qs, setQs] = useState<Question[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [showAll, setShowAll] = useState(false);
+
+  useEffect(() => {
+    api.discoverList(idea.id).then(setQs);
+  }, [idea.id]);
+
+  async function ask(lens?: Lens) {
+    setLoading(true);
+    setError("");
+    try {
+      const q = await api.discoverAsk(idea.id, lens);
+      setQs((xs) => [...xs, q]);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "질문을 가져오지 못했어요");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const lensOf = (q: Question) => (q.raw_output?.lens as Lens | undefined) ?? "assumption";
+  const answered = (k: Lens) => qs.filter((q) => lensOf(q) === k && q.answer_text).length;
+  const last = qs[qs.length - 1];
+  const canNext = !last || !!last.answer_text || last.feedback === "skip";
+  const shown = showAll ? qs : qs.slice(-2);
+
+  return (
+    <div className="guide">
+      <h3>신선과 넓혀 보기</h3>
+      <p className="muted small">
+        발견 단계는 문제를 안다고 가정하지 않고 넓게 알아보는 단계예요. 다섯 갈래로 물어볼게요. 갈래를 눌러 골라도 돼요.
+      </p>
+      <div className="lens-row">
+        {LENSES.map((l) => (
+          <button
+            key={l.key}
+            className={`lens-pill${answered(l.key) ? " on" : ""}`}
+            disabled={loading}
+            onClick={() => ask(l.key)}
+            title={l.hint}
+          >
+            <span>{l.label}</span>
+            {answered(l.key) > 0 && <span className="lens-n">{answered(l.key)}</span>}
+          </button>
+        ))}
+      </div>
+      {qs.length > 2 && !showAll && (
+        <button className="link small" onClick={() => setShowAll(true)}>
+          이전 질문 {qs.length - 2}개 보기
+        </button>
+      )}
+      <div className="thread">
+        {shown.map((q) => (
+          <div key={q.id}>
+            <span className="badge lens">{LENS_KO[lensOf(q)]}</span>
+            <QuestionBubble
+              question={q}
+              onChange={(nq) => setQs((xs) => xs.map((x) => (x.id === nq.id ? nq : x)))}
+              afterAnswer={(qq) =>
+                qq.answer_text && !cardTexts.includes(qq.answer_text) ? (
+                  <button className="link small" onClick={() => onSave(qq.answer_text!, { question_log_id: qq.id })}>
+                    + 이 답을 문제 인식 카드로 심기
+                  </button>
+                ) : (
+                  <span className="muted small">카드로 심었어요</span>
+                )
+              }
+            />
+          </div>
+        ))}
+      </div>
+      {loading && <p className="muted small">신선이 생각하는 중…</p>}
+      {error && <p className="error">{error}</p>}
+      {canNext && !loading && (
+        <button className={qs.length ? "ghost" : "primary"} onClick={() => ask()}>
+          {qs.length ? "다음 질문 받기" : "첫 질문 받기"}
+        </button>
+      )}
     </div>
   );
 }

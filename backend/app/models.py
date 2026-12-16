@@ -97,6 +97,8 @@ class ProblemCard(Base):
     # 해결책형을 불편함으로 되돌렸을 때 원래 문장
     reverted_from: Mapped[str | None] = mapped_column(Text)
     persona: Mapped[str | None] = mapped_column(String(80))
+    # Discover 질문 갈래에 답하며 생긴 카드면 그 갈래 (assumption|who|context|workaround|verify)
+    lens: Mapped[str | None] = mapped_column(String(20), nullable=True)
     embedding: Mapped[list[float] | None] = mapped_column(Embedding, nullable=True)
     stage: Mapped[str] = mapped_column(String(20), default="discover")
     source: Mapped[str] = mapped_column(String(10), default="user")  # user | ai

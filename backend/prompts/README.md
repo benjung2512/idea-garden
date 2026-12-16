@@ -19,6 +19,7 @@ fixed_questions:        # AI가 모두 실패하거나 비용 상한일 때 순�
 
 | 파일 | 변수 |
 |---|---|
+| discover.yaml | `topic`, `lens_name`, `lens_goal`, `cards`, `qa` (갈래별 고정 질문은 `fixed_map`) |
 | concrete.yaml, revert.yaml, solution_detect.yaml | `card_text` |
 | fivewhys.yaml | `cluster_name`, `statement`, `cards`, `history`, `depth` |
 

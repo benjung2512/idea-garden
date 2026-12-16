@@ -65,6 +65,7 @@ async def ask(
     context_summary: str,
     previous_questions: list[str] | None = None,
     fixed_index: int | None = None,
+    fixed_pool: list[str] | None = None,
 ) -> Asked:
     route = state.router.route(question_type)
     spec = state.prompts.get(route.prompt)
@@ -95,7 +96,7 @@ async def ask(
     used_fallback = data is None
     if used_fallback:
         data = {
-            "question": pick_fixed(spec.fixed_questions, previous_questions, fixed_index),
+            "question": pick_fixed(fixed_pool or spec.fixed_questions, previous_questions, fixed_index),
             "reason": "고정 질문",
         }
         reason_parts.append("→ 고정 질문")

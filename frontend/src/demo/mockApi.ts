@@ -112,6 +112,12 @@ function seedFeed(db: DB) {
 
 // ---------------- 고정 질문 (backend/prompts/*.yaml 과 같은 문구) ----------------
 const FIXED: Record<string, string[]> = {
+  // 발견 단계 갈래별 질문 (backend/prompts/discover.yaml 의 fixed_map 과 같게)
+  "discover:assumption": ["이 주제에서 '당연히 그렇다'고 믿고 있는 것 하나는 무엇인가요?", "이 불편함이 생기는 이유를 지금은 무엇이라고 짐작하고 있나요?", "이게 정말 문제라고 생각하게 된 근거는 무엇인가요?", "같은 상황을 전혀 불편해하지 않는 사람이 있다면 왜일까요?"],
+  "discover:who": ["이 불편함을 나 말고 또 누가 겪고 있을까요?", "이 상황에서 가장 크게 손해 보는 사람은 누구인가요?", "이 불편함과 얽혀 있는 사람이나 기관을 떠올려 볼래요?", "이 불편함을 만드는 쪽에 있는 사람은 누구일까요?"],
+  "discover:context": ["하루 중 이 불편함이 시작되는 순간은 언제인가요?", "그 장면 바로 앞과 바로 뒤에는 무슨 일이 있나요?", "이 불편함이 가장 심해지는 장소나 조건은 어디인가요?", "마지막으로 이 불편을 겪은 날을 처음부터 따라가 볼래요?"],
+  "discover:workaround": ["지금은 이 불편함을 어떻게 넘기고 있나요?", "이걸 버티느라 쓰는 시간이나 돈은 얼마나 되나요?", "이 문제를 덜어 주려는 서비스나 방법을 써 본 적 있나요?", "그 방법들이 여전히 아쉬운 점은 무엇인가요?"],
+  "discover:verify": ["이 불편함을 직접 물어볼 수 있는 사람 한 명은 누구인가요?", "그 사람에게 가장 먼저 묻고 싶은 것은 무엇인가요?", "직접 가서 지켜보면 좋을 장소와 시간은 언제인가요?", "지금 짐작 중에 가장 먼저 확인해 봐야 할 것은 무엇인가요?"],
   concrete: [
     "이 불편함을 마지막으로 겪은 건 언제였나요?",
     "그때 어디에서, 무엇을 하던 중이었나요?",
@@ -152,7 +158,7 @@ const SCAMPER: Record<string, string> = {
   eliminate: "이 상황에서 한 단계를 아예 없앤다면 어떤 단계를 없애고 싶나요?",
   reverse: "순서를 거꾸로 하거나, 주는 쪽과 받는 쪽을 바꾸면 어떻게 될까요?",
 };
-const STAGE: Record<string, string> = { concrete: "discover", revert: "discover", "5whys": "define", paradox: "define", link: "define", scamper: "develop" };
+const STAGE: Record<string, string> = { discover: "discover", concrete: "discover", revert: "discover", "5whys": "define", paradox: "define", link: "define", scamper: "develop" };
 
 function pickFixed(type: string, prev: string[], index: number) {
   const list = FIXED[type];
@@ -188,7 +194,7 @@ function own<T extends { id: number; user_id: number }>(list: T[], uid: number, 
   if (!x || x.user_id !== uid) throw notFound(what);
   return x;
 }
-const cardOut = (c: Json) => ({ id: c.id, idea_id: c.idea_id ?? null, text: c.text, is_solution_form: c.is_solution_form, reverted_from: c.reverted_from, source: "user", created_at: c.created_at });
+const cardOut = (c: Json) => ({ id: c.id, idea_id: c.idea_id ?? null, text: c.text, is_solution_form: c.is_solution_form, reverted_from: c.reverted_from, lens: c.lens ?? null, source: "user", created_at: c.created_at });
 const clusterOut = (c: Json) => ({ id: c.id, idea_id: c.idea_id ?? null, name: c.name, statement: c.statement, card_ids: c.card_ids, created_at: c.created_at });
 const defOut = (d: Json) => { const { user_id, ...r } = d; return r; }; // eslint-disable-line @typescript-eslint/no-unused-vars
 const solOut = (s: Json) => { const { user_id, embedding, ...r } = s; return r; }; // eslint-disable-line @typescript-eslint/no-unused-vars
@@ -253,7 +259,7 @@ const growingIdea = (db: DB, uid: number, iid: number) => {
   return i;
 };
 const newCard = (db: DB, uid: number, ideaId: number, text: string) => {
-  const c = { id: id(db), user_id: uid, idea_id: ideaId, text: text.trim(), is_solution_form: null, reverted_from: null, embedding: embed(text), created_at: now() };
+  const c: Json = { id: id(db), user_id: uid, idea_id: ideaId, text: text.trim(), is_solution_form: null, reverted_from: null, lens: null, embedding: embed(text), created_at: now() };
   db.cards.push(c);
   return c;
 };
@@ -294,7 +300,33 @@ on("GET", "/ideas/:id/cards", (m, _b, db, uid) => {
   const i = own(db.ideas, uid, +m[1], "기록");
   return db.cards.filter((c) => c.idea_id === i.id).sort((a, b) => b.id - a.id).map(cardOut);
 });
-on("POST", "/ideas/:id/cards", (m, b, db, uid) => cardOut(newCard(db, uid, growingIdea(db, uid, +m[1]).id, b.text)));
+on("POST", "/ideas/:id/cards", (m, b, db, uid) => {
+  const i = growingIdea(db, uid, +m[1]);
+  let lens = b.lens ?? null;
+  if (b.question_log_id != null) {
+    const q = db.questions.find((x) => x.id === b.question_log_id && x.user_id === uid);
+    if (!q || q.target_type !== "idea" || q.target_id !== i.id) throw new DemoError(400, "이 주제의 질문이 아니에요");
+    lens = lens ?? q.raw_output?.lens ?? null;
+  }
+  const c = newCard(db, uid, i.id, b.text);
+  c.lens = lens;
+  return cardOut(c);
+});
+
+// 발견 단계 갈래 질문 (주제 단위)
+const LENS_ORDER = ["assumption", "who", "context", "workaround", "verify"];
+const discoverOf = (db: DB, iid: number) => db.questions.filter((q) => q.question_type === "discover" && q.target_type === "idea" && q.target_id === iid);
+on("GET", "/ideas/:id/discover", (m, _b, db, uid) => discoverOf(db, own(db.ideas, uid, +m[1], "기록").id).map(qOut));
+on("POST", "/ideas/:id/discover", (m, b, db, uid) => {
+  const i = growingIdea(db, uid, +m[1]);
+  checkLimit(db, uid);
+  const logs = discoverOf(db, i.id);
+  const count = (k: string) => logs.filter((q) => q.raw_output?.lens === k).length;
+  const lens: string = b?.lens ?? LENS_ORDER.reduce((best, k) => (count(k) < count(best) ? k : best), LENS_ORDER[0]);
+  const prev = logs.filter((q) => q.raw_output?.lens === lens).map((q) => q.question_text);
+  const text = pickFixed(`discover:${lens}`, prev, prev.length);
+  return qOut(newQuestion(db, uid, "discover", "idea", i.id, text, { question: text, lens }));
+});
 on("PATCH", "/cards/:id", (m, b, db, uid) => {
   const c = own(db.cards, uid, +m[1], "카드");
   Object.assign(c, { text: b.text.trim(), embedding: embed(b.text), is_solution_form: null });
