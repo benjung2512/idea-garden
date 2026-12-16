@@ -3,7 +3,7 @@ import { api, ApiError } from "../api";
 import { Answer, Choice, Focus, Loading, StuckScreen } from "../components/Focus";
 import { looksGuess, looksStuck } from "../components/StuckHelp";
 import type { Card, Idea, Lens, Mission, MissionKind, Question } from "../types";
-import { LENS_KO } from "../types";
+import { LENSES, LENS_KO } from "../types";
 import { DISCOVER_TOOLS, MISSION_KINDS, missionTemplate } from "../stuck";
 
 type Screen =
@@ -13,7 +13,24 @@ type Screen =
   | { s: "mKind"; q?: Question }
   | { s: "mNew"; kind: MissionKind; q?: Question }
   | { s: "mDo"; m: Mission }
-  | { s: "cards" };
+  | { s: "cards" }
+  | { s: "ready" };
+
+/** 정의로 넘어가자고 권하는 기준 (규칙만, AI 판단 없음): 카드 5장 이상 + 다섯 갈래 중 4갈래 이상, 또는 카드 8장 이상 */
+const READY_CARDS = 5;
+const READY_LENSES = 4;
+const READY_CARDS_ANY = 8;
+/** "조금 더 모을게요" 뒤에는 카드가 이만큼 더 모이면 다시 권한다 */
+const ASK_AGAIN_AFTER = 3;
+const snoozeKey = (ideaId: number) => `idea-garden-discover-ready-${ideaId}`;
+function readSnooze(ideaId: number): number | null {
+  try {
+    const v = localStorage.getItem(snoozeKey(ideaId));
+    return v === null ? null : Number(v);
+  } catch {
+    return null;
+  }
+}
 
 const lensOf = (q: Question) => (q.raw_output?.lens as Lens | undefined) ?? "assumption";
 const open = (q?: Question) => !!q && !q.answer_text && q.feedback !== "skip";
@@ -30,6 +47,8 @@ export default function Discover({ idea, onNext }: { idea: Idea; onNext: () => v
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const asking = useRef(false);
+  /** 마지막으로 "조금 더 모을게요"를 누른 때의 카드 수 (null이면 아직 권한 적 없음) */
+  const [snoozedAt, setSnoozedAt] = useState<number | null>(() => readSnooze(idea.id));
 
   useEffect(() => {
     api.discoverList(idea.id).then(setQs);
@@ -58,6 +77,30 @@ export default function Discover({ idea, onNext }: { idea: Idea; onNext: () => v
     }
   }
 
+  // 다섯 갈래 중 답한 갈래 (질문에 답했거나 그 갈래 카드가 있으면)
+  const covered = new Set<Lens>([
+    ...(qs ?? []).filter((q) => q.answer_text).map(lensOf),
+    ...cards.map((c) => c.lens).filter((l): l is Lens => !!l),
+  ]);
+  const missingLenses = LENSES.filter((l) => !covered.has(l.key)).map((l) => l.label);
+  const ready = (cards.length >= READY_CARDS && covered.size >= READY_LENSES) || cards.length >= READY_CARDS_ANY;
+  const suggestNow = ready && (snoozedAt === null || cards.length >= snoozedAt + ASK_AGAIN_AFTER);
+
+  // 기준을 넘으면 질문 대신 "이제 넘어가도 될 것 같아요" 한 장을 보여 준다
+  useEffect(() => {
+    if (qs && screen.s === "q" && suggestNow) setScreen({ s: "ready" });
+  }, [qs, cards.length, screen.s, suggestNow]);
+
+  function snooze() {
+    setSnoozedAt(cards.length);
+    try {
+      localStorage.setItem(snoozeKey(idea.id), String(cards.length));
+    } catch {
+      /* 저장이 안 되면 이번 화면에서만 */
+    }
+    setScreen({ s: "q" });
+  }
+
   const replaceQ = (q: Question) => setQs((xs) => (xs ?? []).map((x) => (x.id === q.id ? q : x)));
   const todo = missions.filter((m) => m.status === "todo");
 
@@ -84,15 +127,45 @@ export default function Discover({ idea, onNext }: { idea: Idea; onNext: () => v
       <button className="link small" onClick={() => setScreen({ s: "cards" })}>
         모은 카드 {cards.length}장
       </button>
-      {cards.length >= 3 && (
+      {ready && (
         <button className="link small" onClick={onNext}>
-          충분히 모았어요 → 정의
+          정의로 넘어가기
         </button>
       )}
     </>
   );
 
   // ---------------- 화면 ----------------
+
+  if (screen.s === "ready")
+    return (
+      <Focus
+        note={note}
+        kicker="발견 · 신선의 제안"
+        title="이제 정의로 넘어가도 될 것 같아요"
+        sub={
+          <>
+            카드 {cards.length}장을 모았고, 다섯 갈래 중 {covered.size}갈래를 살펴봤어요.
+            {missingLenses.length > 0 && <> 아직 안 본 갈래: {missingLenses.join(", ")}.</>}
+            {todo.length > 0 && <> 남은 현장 미션 {todo.length}개는 정의하면서 해도 괜찮아요.</>}
+            <br />
+            정의에서는 모은 카드를 비슷한 것끼리 묶고, 그중 하나를 깊이 파고들어요.
+          </>
+        }
+        links={
+          <button className="link small" onClick={() => setScreen({ s: "cards" })}>
+            모은 카드 {cards.length}장 보기
+          </button>
+        }
+      >
+        <button className="primary wide" onClick={onNext}>
+          정의로 넘어가기
+        </button>
+        <Choice hint={`질문을 더 받아요. 카드가 ${ASK_AGAIN_AFTER}장 더 모이면 다시 알려 드릴게요`} onClick={snooze}>
+          조금 더 모을게요
+        </Choice>
+      </Focus>
+    );
 
   if (screen.s === "stuck")
     return (
