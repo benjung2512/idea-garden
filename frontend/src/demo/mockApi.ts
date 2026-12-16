@@ -35,6 +35,8 @@ interface DB {
   missions: Json[];
   tests: Json[];
   rewards: Json[];
+  /** 체험판: "30개 더 쓰기"로 늘린 오늘 한도 { 날짜: 늘린 개수 } */
+  extraLimit?: Record<string, number>;
 }
 
 function fresh(): DB {
@@ -200,7 +202,8 @@ const REWARD = { per_idea: 1, idea_daily_max: 3, story_cost: 5 }; // backend/app
 function checkLimit(db: DB, uid: number) {
   const today = new Date().toDateString();
   const n = db.questions.filter((q) => q.user_id === uid && q.question_text && new Date(q.created_at).toDateString() === today).length;
-  if (n >= DAILY_LIMIT) throw new DemoError(429, { code: "daily_limit", message: `오늘 받을 수 있는 질문 ${DAILY_LIMIT}개를 모두 썼어요.` });
+  const limit = DAILY_LIMIT + (db.extraLimit?.[today] ?? 0);
+  if (n >= limit) throw new DemoError(429, { code: "daily_limit", message: `오늘 받을 수 있는 질문 ${limit}개를 모두 썼어요.` });
 }
 
 // ---------------- 공통 조회 ----------------
@@ -775,6 +778,14 @@ export function demoLogin(nickname: string) {
   if (!u) db.users.push((u = { id: id(db), nickname }));
   save();
   return { token: `demo.${u.id}`, user_id: u.id, nickname: u.nickname };
+}
+
+/** 체험판 전용: 오늘 질문 한도를 30개 더 늘린다 */
+export function demoExtendLimit() {
+  const db = load();
+  const today = new Date().toDateString();
+  db.extraLimit = { [today]: (db.extraLimit?.[today] ?? 0) + DAILY_LIMIT };
+  save();
 }
 
 export function demoReset() {

@@ -12,6 +12,15 @@ export default function App() {
   const [checking, setChecking] = useState(!!auth.token);
   const [tab, setTab] = useState<Tab>("notes");
   const [growing, setGrowing] = useState<Idea | null>(null); // 키우기 탭에서 열어 둔 기록
+  const [limitHit, setLimitHit] = useState(false); // 체험판: 하루 질문 한도에 닿음
+  const [refresh, setRefresh] = useState(0); // 한도를 늘린 뒤 화면을 다시 불러오기
+
+  useEffect(() => {
+    if (!IS_DEMO) return;
+    const on = () => setLimitHit(true);
+    window.addEventListener("demo-daily-limit", on);
+    return () => window.removeEventListener("demo-daily-limit", on);
+  }, []);
 
   useEffect(() => {
     if (!auth.token) return;
@@ -40,7 +49,22 @@ export default function App() {
           {nickname} · {IS_DEMO ? "처음부터" : "나가기"}
         </button>
       </header>
-      <main>
+      {limitHit && (
+        <div className="demo-limit">
+          <span className="small">오늘 질문을 다 썼어요. 체험판이라 더 쓸 수 있어요.</span>
+          <button
+            className="primary"
+            onClick={async () => {
+              (await import("./demo/mockApi")).demoExtendLimit();
+              setLimitHit(false);
+              setRefresh((r) => r + 1);
+            }}
+          >
+            30개 더 쓰기
+          </button>
+        </div>
+      )}
+      <main key={refresh}>
         {tab === "notes" && (
           <Notes
             onGrow={(idea) => {

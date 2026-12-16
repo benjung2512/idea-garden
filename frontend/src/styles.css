@@ -1403,3 +1403,18 @@ main {
   color: var(--ink);
   cursor: pointer;
 }
+
+/* 체험판: 하루 질문 한도 늘리기 */
+.demo-limit {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin: var(--s-2) var(--s-4);
+  padding: var(--s-2) var(--s-2) var(--s-2) var(--s-4);
+  background: var(--warn-soft);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+}
+.demo-limit span {
+  flex: 1;
+}

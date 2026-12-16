@@ -71,6 +71,8 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
       if (err instanceof DemoError) {
         if (err.status === 401) auth.clear();
         const d = err.detail as { message?: string; code?: string } | string;
+        // 체험판: 하루 질문 한도에 닿으면 화면 위에 "30개 더 쓰기" 버튼을 띄운다 (App.tsx)
+        if (typeof d === "object" && d?.code === "daily_limit") window.dispatchEvent(new Event("demo-daily-limit"));
         throw new ApiError(err.status, typeof d === "string" ? d : d?.message ?? "문제가 생겼어요.", typeof d === "object" ? d?.code : undefined);
       }
       throw err;
