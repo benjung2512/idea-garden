@@ -17,15 +17,34 @@ import type {
 const BASE = import.meta.env.VITE_API_BASE ?? "/api";
 const TOKEN_KEY = "idea-garden-token";
 
+/** 데모 빌드(npm run build:demo)에서는 서버 없이 브라우저 안의 가짜 API를 쓴다. */
+export const IS_DEMO = import.meta.env.VITE_DEMO === "1";
+
+// localStorage를 못 쓰는 환경(일부 미리보기·사파리 사생활 보호)에서도 돌아가도록 메모리로 대체
+let memToken: string | null = null;
 export const auth = {
   get token() {
-    return localStorage.getItem(TOKEN_KEY);
+    try {
+      return localStorage.getItem(TOKEN_KEY);
+    } catch {
+      return memToken;
+    }
   },
   set(token: string) {
-    localStorage.setItem(TOKEN_KEY, token);
+    memToken = token;
+    try {
+      localStorage.setItem(TOKEN_KEY, token);
+    } catch {
+      /* 메모리에만 보관 */
+    }
   },
   clear() {
-    localStorage.removeItem(TOKEN_KEY);
+    memToken = null;
+    try {
+      localStorage.removeItem(TOKEN_KEY);
+    } catch {
+      /* 무시 */
+    }
   },
 };
 
@@ -36,6 +55,19 @@ export class ApiError extends Error {
 }
 
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
+  if (IS_DEMO) {
+    const { demoReq, DemoError } = await import("./demo/mockApi");
+    try {
+      return await demoReq<T>(method, path, body, auth.token);
+    } catch (err) {
+      if (err instanceof DemoError) {
+        if (err.status === 401) auth.clear();
+        const d = err.detail as { message?: string; code?: string } | string;
+        throw new ApiError(err.status, typeof d === "string" ? d : d?.message ?? "문제가 생겼어요.", typeof d === "object" ? d?.code : undefined);
+      }
+      throw err;
+    }
+  }
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (auth.token) headers.Authorization = `Bearer ${auth.token}`;
   const res = await fetch(`${BASE}${path}`, {

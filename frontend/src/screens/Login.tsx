@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { api, auth } from "../api";
+import { api, auth, IS_DEMO } from "../api";
 
 export default function Login({ onLogin }: { onLogin: (nickname: string) => void }) {
-  const [invite, setInvite] = useState("");
+  const [invite, setInvite] = useState(IS_DEMO ? "DEMO" : "");
   const [nickname, setNickname] = useState("");
   const [university, setUniversity] = useState("");
   const [consentAi, setConsentAi] = useState(false);
@@ -31,7 +31,13 @@ export default function Login({ onLogin }: { onLogin: (nickname: string) => void
     <form className="login" onSubmit={submit}>
       <h1>🌱 아이디어 정원</h1>
       <p className="lead">떠오른 불편함이 사라지지 않게, 정원의 신선이 질문해 드려요.</p>
-      <input placeholder="초대 코드" value={invite} onChange={(e) => setInvite(e.target.value)} required />
+      {IS_DEMO ? (
+        <p className="demo-note">
+          체험판이에요. 진짜 AI 대신 미리 써 둔 질문이 나오고, 정보 피드의 사례는 지어 쓴 예시예요. 기록은 이 브라우저에만 남아요.
+        </p>
+      ) : (
+        <input placeholder="초대 코드" value={invite} onChange={(e) => setInvite(e.target.value)} required />
+      )}
       <input placeholder="닉네임" value={nickname} onChange={(e) => setNickname(e.target.value)} required maxLength={40} />
       <input placeholder="학교·동아리 (선택)" value={university} onChange={(e) => setUniversity(e.target.value)} />
       <label className="check">

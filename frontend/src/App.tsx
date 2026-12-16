@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, auth } from "./api";
+import { api, auth, IS_DEMO } from "./api";
 import Login from "./screens/Login";
 import Discover from "./screens/Discover";
 import Define from "./screens/Define";
@@ -30,12 +30,13 @@ export default function App() {
         <span className="brand">🌱 아이디어 정원</span>
         <button
           className="link"
-          onClick={() => {
+          onClick={async () => {
             auth.clear();
+            if (IS_DEMO) (await import("./demo/mockApi")).demoReset(); // 체험판은 나갈 때 기록을 지운다
             setNickname(null);
           }}
         >
-          {nickname} · 나가기
+          {nickname} · {IS_DEMO ? "처음부터" : "나가기"}
         </button>
       </header>
       <main>

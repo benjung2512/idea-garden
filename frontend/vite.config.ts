@@ -2,9 +2,13 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 
-export default defineConfig({
+// npm run build:demo → 서버 없이 도는 체험판(dist-demo/). 아티팩트·정적 호스팅은 서비스 워커를 막으므로 PWA를 끈다.
+export default defineConfig(({ mode }) => ({
+  base: mode === "demo" ? "./" : "/",
+  build: mode === "demo" ? { outDir: "dist-demo" } : {},
   plugins: [
     react(),
+    mode !== "demo" &&
     VitePWA({
       registerType: "autoUpdate",
       includeAssets: ["icon.svg"],
@@ -33,4 +37,4 @@ export default defineConfig({
     // 개발 중에는 /api 요청을 로컬 FastAPI로 넘긴다
     proxy: { "/api": "http://localhost:8000" },
   },
-});
+}));
