@@ -46,6 +46,9 @@ class Settings(BaseSettings):
 
     cors_origins: str = "http://localhost:5173"
 
+    # 운영: 프론트 빌드 결과 폴더. 지정하면 /api 외 경로에서 앱 화면을 내준다 (Dockerfile 참고).
+    static_dir: Path | None = None
+
     @property
     def invite_code_list(self) -> list[str]:
         return [c.strip() for c in self.invite_codes.split(",") if c.strip()]

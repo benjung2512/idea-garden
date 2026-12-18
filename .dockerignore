@@ -1,0 +1,11 @@
+**/node_modules
+**/dist
+**/dist-demo
+**/dev-dist
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.env
+**/*.db
+backend/prompts/eval/results
+.git

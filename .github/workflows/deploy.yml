@@ -1,0 +1,84 @@
+# main에 머지되면 Oracle 서버로 자동 배포한다.
+# 필요한 GitHub Secrets (Settings → Secrets and variables → Actions):
+#   SERVER_IP        서버 공인 IP
+#   SSH_PRIVATE_KEY  서버 만들 때 받은 SSH 개인 키 파일 내용 전체
+#   GEMINI_API_KEY   Gemini 키
+# 선택: OPENAI_API_KEY, INVITE_CODES(기본 BETA2027), SSH_USER(기본 ubuntu)
+# SERVER_IP가 없으면 배포 단계는 건너뛴다.
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SERVER_IP: ${{ secrets.SERVER_IP }}
+      SSH_USER: ${{ secrets.SSH_USER || 'ubuntu' }}
+    steps:
+      - name: 서버 설정 확인
+        id: check
+        run: |
+          if [ -z "$SERVER_IP" ]; then
+            echo "SERVER_IP가 없어 배포를 건너뜁니다."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.check.outputs.skip != 'true'
+
+      - name: SSH 준비
+        if: steps.check.outputs.skip != 'true'
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -T 20 "$SERVER_IP" >> ~/.ssh/known_hosts
+          echo "SSH=ssh -i $HOME/.ssh/id_deploy -o ServerAliveInterval=30 $SSH_USER@$SERVER_IP" >> "$GITHUB_ENV"
+
+      - name: 코드 올리기
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          rsync -az --delete \
+            --exclude .git --exclude node_modules --exclude 'deploy/.env' \
+            -e "ssh -i $HOME/.ssh/id_deploy" ./ "$SSH_USER@$SERVER_IP:idea-garden/"
+
+      - name: 서버 준비 (Docker 설치·방화벽, 이미 돼 있으면 건너뜀)
+        if: steps.check.outputs.skip != 'true'
+        run: $SSH 'bash ~/idea-garden/deploy/setup-server.sh'
+
+      - name: 설정 파일 만들고 다시 띄우기
+        if: steps.check.outputs.skip != 'true'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          INVITE_CODES: ${{ secrets.INVITE_CODES || 'BETA2027' }}
+        run: |
+          DOMAIN="$(echo "$SERVER_IP" | tr . -).sslip.io"
+          echo "DOMAIN=$DOMAIN" >> "$GITHUB_ENV"
+          # 키 값은 표준 입력으로만 넘긴다 (명령줄·로그에 남지 않게)
+          printf 'DOMAIN=%s\nINVITE_CODES=%s\nGEMINI_API_KEY=%s\nOPENAI_API_KEY=%s\n' \
+            "$DOMAIN" "$INVITE_CODES" "$GEMINI_API_KEY" "$OPENAI_API_KEY" \
+            | $SSH 'bash ~/idea-garden/deploy/remote-up.sh'
+
+      - name: 열리는지 확인
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          for i in $(seq 1 40); do
+            if curl -fsS "https://$DOMAIN/api/health"; then
+              echo; echo "열기: https://$DOMAIN"; exit 0
+            fi
+            sleep 15
+          done
+          $SSH 'cd ~/idea-garden && sudo docker compose -f deploy/docker-compose.yml logs --tail 80'
+          exit 1
