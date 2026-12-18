@@ -100,7 +100,7 @@ async def test_transient_retry_succeeds():
 
 
 async def test_budget_cap_stops_openai_and_premium_downgrades():
-    g = Scripted("gemini", [RateLimitError("q")])
+    g = Scripted("gemini", [RateLimitError("q"), RateLimitError("q")])
     o = Scripted("openai", [])
     with pytest.raises(AllProvidersFailed) as e:
         await make(g, o, spent=20.0).generate(PROMPT, "premium")
@@ -109,8 +109,8 @@ async def test_budget_cap_stops_openai_and_premium_downgrades():
 
 
 async def test_premium_downgrades_to_cheap_when_premium_fails():
-    g = Scripted("gemini", [RateLimitError("q"), ])
-    o = Scripted("openai", [RateLimitError("insufficient_quota", daily=True)])
+    g = Scripted("gemini", [RateLimitError("q"), RateLimitError("q")])
+    o = Scripted("openai", [RateLimitError("insufficient_quota", daily=True, whole_provider=True)])
     with pytest.raises(AllProvidersFailed):
         await make(g, o).generate(PROMPT, "premium")
 
@@ -123,3 +123,23 @@ async def test_invalid_json_moves_on():
 
     res = await make(Bad("gemini", []), Scripted("openai", [])).generate(PROMPT, "cheap")
     assert res.provider == "openai"
+
+
+async def test_429_blocks_only_that_model():
+    """Gemini 무료 한도는 모델마다 따로라서, 한 모델의 429가 다른 모델을 막으면 안 된다."""
+    g, o = Scripted("gemini", [RateLimitError("quota")]), Scripted("openai", [])
+    client = make(g, o)
+    await client.generate(PROMPT, "premium")  # pro 429 → terra
+    res = await client.generate(PROMPT, "cheap")
+    assert res.provider == "gemini" and res.model == "flash"
+    assert g.calls == ["pro", "flash"]
+
+
+async def test_whole_provider_block_skips_every_model():
+    g = Scripted("gemini", [])
+    o = Scripted("openai", [RateLimitError("insufficient_quota", daily=True, whole_provider=True)])
+    client = make(g, o)
+    client._blocked_until["gemini"] = 2e9  # Gemini 막아 두고 OpenAI만 쓰게
+    with pytest.raises(AllProvidersFailed):
+        await client.generate(PROMPT, "premium")
+    assert o.calls == ["terra"]  # luna는 계정 차단으로 건너뜀
