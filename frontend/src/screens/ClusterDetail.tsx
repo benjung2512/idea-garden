@@ -4,7 +4,7 @@ import { Answer, Choice, Focus, Loading, StuckScreen } from "../components/Focus
 import { looksStuck } from "../components/StuckHelp";
 import Scale from "../components/Scale";
 import type { StuckTool } from "../components/StuckHelp";
-import type { Card, Cluster, Definition, DefinitionDraft, EvalRow, FiveWhys, Question } from "../types";
+import type { Card, Cluster, Definition, DefinitionDraft, EvalRow, FiveWhys, Question, WhysSignal } from "../types";
 import { DEFINE_TOOLS } from "../stuck";
 
 const MAX_WHYS = 5;
@@ -166,6 +166,11 @@ export default function ClusterDetail({
         extraLinks={back}
         onStuck={() => setScreen({ s: "stuck", from: { s: "whys" } })}
         onDone={() => setScreen({ s: "root" })}
+        onCandidate={(root, go) => {
+          // 원인 후보는 본질 찾기에서도 골라 둔 채로 보이게 한다 (사용자가 언제든 바꿀 수 있다)
+          setRoots((r) => (r.picked.includes(root) ? r : { ...r, picked: [...r.picked, root] }));
+          setScreen(go === "check" ? { s: "check", root } : { s: "root" });
+        }}
       />
     );
 
@@ -369,7 +374,13 @@ export default function ClusterDetail({
   );
 }
 
-/** 5 Whys: 질문 한 장. 바로 앞 답을 함께 보여 준다. */
+/** 5 Whys: 질문 한 장. 바로 앞 답을 함께 보여 준다.
+ *
+ * 답을 저장하기 전에 경량 모델이 살핀다 (POST /fivewhys/check). 신호가 있으면 다음 "왜"를 바로 묻지 않고
+ * - 막힌 답(모르겠다·아주 짧은 답·앞 답 반복): "여기서 멈출까요, 다른 쪽에서 볼까요?"
+ * - 본성·사회 구조 수준 답: 바로 윗단계 답을 원인 후보로 보여 준다.
+ * 어느 쪽이든 고르는 건 사용자다 ("이 답 그대로 계속"도 늘 있다).
+ */
 function WhysFocus({
   cluster,
   kicker,
@@ -377,6 +388,7 @@ function WhysFocus({
   extraLinks,
   onStuck,
   onDone,
+  onCandidate,
 }: {
   cluster: Cluster;
   kicker: string;
@@ -384,17 +396,23 @@ function WhysFocus({
   extraLinks: React.ReactNode;
   onStuck: () => void;
   onDone: () => void;
+  /** 원인 후보로 본질 찾기: "check"면 그 원인으로 바로, "pick"이면 고르는 화면에서 */
+  onCandidate: (root: string, go: "check" | "pick") => void;
 }) {
   const [state, setState] = useState<FiveWhys | null>(null);
   const [error, setError] = useState("");
+  /** 살피기에서 신호가 나온 답 (아직 저장하지 않음) */
+  const [held, setHeld] = useState<{ text: string; signal: WhysSignal } | null>(null);
+  /** "답 다시 쓰기"로 돌아왔을 때 입력칸에 남겨 둘 답 */
+  const [draft, setDraft] = useState("");
   const inFlight = useRef(false);
 
-  async function next() {
+  async function next(angle: "same" | "other" = "same") {
     if (inFlight.current) return;
     inFlight.current = true;
     setError("");
     try {
-      setState(await api.fiveWhysNext(cluster.id));
+      setState(await api.fiveWhysNext(cluster.id, angle));
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "질문을 가져오지 못했어요");
     } finally {
@@ -412,6 +430,14 @@ function WhysFocus({
   const answered = state?.history.filter((q) => q.answer_text) ?? [];
   const prev = answered[answered.length - 1]?.answer_text ?? cluster.statement;
 
+  /** 답을 저장하고, 마지막 "왜"였으면 끝 상태로, 아니면 다음 질문으로 (go_on=false면 다음 질문은 묻지 않음) */
+  async function save(q: Question, text: string, goOn = true) {
+    setDraft("");
+    await api.answer(q.id, text);
+    if (!goOn || answered.length + 1 >= MAX_WHYS) setState(await api.fiveWhys(cluster.id));
+    else await next();
+  }
+
   if (error) return <Focus kicker={kicker} title="질문을 가져오지 못했어요" sub={error} links={extraLinks} />;
   if (!state) return <Loading />;
   if (state.done)
@@ -424,9 +450,122 @@ function WhysFocus({
     );
   if (!state.question) return <Loading />;
   const q: Question = state.question;
+  const step = `${kicker} · 왜 ${answered.length + 1}/${MAX_WHYS}`;
+  const rewrite = (text: string) => {
+    setDraft(text);
+    setHeld(null);
+  };
+
+  if (held?.signal.kind === "stuck") {
+    const { text, signal } = held;
+    const why =
+      signal.reason === "repeat"
+        ? `앞에서 적은 “${signal.similar_to}”와 거의 같은 답이에요.`
+        : signal.reason === "short"
+          ? "답이 아주 짧아요. 이 질문에서 막힌 걸 수도 있어요."
+          : "이 질문에서 답이 잘 떠오르지 않나 봐요.";
+    return (
+      <Focus kicker={step} title="여기서 멈출까요, 다른 쪽에서 볼까요?" sub={why} links={extraLinks}>
+        {answered.length > 0 && (
+          <Choice hint="지금까지 적은 답에서 진짜 원인 고르기" onClick={onDone}>
+            여기서 멈추기
+          </Choice>
+        )}
+        <Choice
+          hint="이 질문은 넘기고, 다른 사람·다른 때에서 다시 물어요"
+          onClick={async () => {
+            setHeld(null);
+            setDraft("");
+            await next("other");
+          }}
+        >
+          다른 쪽에서 보기
+        </Choice>
+        <Choice
+          hint={`“${text}”`}
+          onClick={async () => {
+            setHeld(null);
+            await save(q, text);
+          }}
+        >
+          이 답 그대로 계속
+        </Choice>
+        <button className="link small" onClick={() => rewrite(text)}>
+          답 다시 쓰기
+        </button>
+      </Focus>
+    );
+  }
+
+  if (held?.signal.kind === "bedrock") {
+    const { text, signal } = held;
+    const above = signal.candidate;
+    const level = signal.reason === "society" ? "사회 구조" : "사람의 본성";
+    return (
+      <Focus
+        kicker={step}
+        title={above ? "여기서 멈추고, 바로 윗단계를 원인으로 볼까요?" : "여기서 멈추고 본질 찾기로 갈까요?"}
+        sub={`“${text}”는 ${level}에 가까운 답이라, 더 물어도 바꿀 수 있는 원인이 나오기 어려워요.`}
+        links={extraLinks}
+      >
+        {above && (
+          <div className="focus-hint">
+            <span>
+              원인 후보 · 왜 {answered.length}: <b>{above}</b>
+            </span>
+          </div>
+        )}
+        {above ? (
+          <>
+            <Choice
+              hint="방금 답도 기록으로 남겨요"
+              onClick={async () => {
+                await save(q, text, false);
+                onCandidate(above, "check");
+              }}
+            >
+              이걸 원인으로 보기
+            </Choice>
+            <Choice
+              hint="적은 답 중에서 직접 고르기"
+              onClick={async () => {
+                await save(q, text, false);
+                onCandidate(above, "pick");
+              }}
+            >
+              다른 답에서 고르기
+            </Choice>
+          </>
+        ) : (
+          <Choice
+            hint="방금 답도 기록으로 남겨요"
+            onClick={async () => {
+              await save(q, text, false);
+              onDone();
+            }}
+          >
+            여기서 멈추기
+          </Choice>
+        )}
+        <Choice
+          hint="그래도 다음 “왜”를 물어요"
+          onClick={async () => {
+            setHeld(null);
+            await save(q, text);
+          }}
+        >
+          더 물어보기
+        </Choice>
+        <button className="link small" onClick={() => rewrite(text)}>
+          답 다시 쓰기
+        </button>
+      </Focus>
+    );
+  }
+
   return (
     <Focus
-      kicker={`${kicker} · 왜 ${answered.length + 1}/${MAX_WHYS}`}
+      kicker={step}
       title={q.question_text}
       hint={hint}
       sub={prev ? (answered.length ? `방금 적은 답: ${prev}` : `묶음: ${prev}`) : undefined}
@@ -445,20 +584,20 @@ function WhysFocus({
       }
     >
       <Answer
-        key={q.id}
+        key={`${q.id}-${draft}`}
+        initial={draft}
         button="답하기"
         onSubmit={async (text) => {
-          if (looksStuck(text)) return onStuck();
-          await api.answer(q.id, text);
-          if (answered.length + 1 >= MAX_WHYS) setState(await api.fiveWhys(cluster.id));
-          else await next();
+          // 살피기가 안 되면(네트워크 등) 그냥 저장하고 넘어간다
+          const signal = await api.fiveWhysCheck(cluster.id, text).then((r) => r.signal, () => null);
+          if (signal) return setHeld({ text, signal });
+          await save(q, text);
         }}
       />
     </Focus>
   );
 }
 
-/** 역설 질문 한 장 (막혔을 때 도구). 무슨 이야기를 나누던 중이었는지 먼저 보여 준다. */
 function ParadoxFocus({ cluster, kicker, root, onDone }: { cluster: Cluster; kicker: string; root?: string; onDone: () => void }) {
   const [q, setQ] = useState<Question | null>(null);
   const [recent, setRecent] = useState<{ q: string; a: string }[]>([]);

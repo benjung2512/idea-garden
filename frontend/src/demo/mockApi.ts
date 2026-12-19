@@ -146,6 +146,13 @@ const FIXED: Record<string, string[]> = {
     "다들 알면서도 그 방식을 바꾸지 않는 건 왜일까요?",
     "결국 사람들이 이 일에서 진짜 바라는 건 뭘까요?",
   ],
+  // "다른 쪽에서 보기" (backend/prompts/fivewhys.yaml fixed_map.other_angle)
+  "5whys:other": [
+    "이 일을 옆에서 지켜보는 사람은 왜 그렇다고 말할까요?",
+    "이 불편함이 없었던 날은 무엇이 달랐나요?",
+    "처음 이 일을 겪었을 때는 무엇 때문이었나요?",
+    "이 일로 이득을 보는 쪽이 있다면 누구일까요?",
+  ],
   paradox: [
     "이 불편함이 그렇게 싫은데도 계속 그 방식을 쓰게 되는 이유는 무엇일까요?",
     "이 묶음 안에서 서로 반대되는 바람이 있다면 무엇일까요?",
@@ -243,6 +250,33 @@ function scoreOut(db: DB, sid: number) {
   const s = db.scores[sid] ?? {};
   const v = [s.new ?? null, s.useful ?? null, s.feasible ?? null];
   return { solution_id: sid, new: v[0], useful: v[1], feasible: v[2], total: v.every((x) => x !== null) ? v[0] + v[1] + v[2] : null, assumptions: s.assumptions ?? [] };
+}
+// 5Whys 답 살피기: backend/app/services/whys_signal.py의 규칙 부분과 같다 (체험판엔 임베딩이 없어 글자 겹침만)
+const W_UNKNOWN = /^(음+|흠+|글쎄요?|어+|그게)?[\s.,…~]*(잘\s*)?(모르겠|몰라|모름|모르겟|막혀|막혔|생각이\s*안|안\s*떠올|떠오르지\s*않|글쎄)/;
+const W_FILLER = /^(그냥|딱히|별로|없어|없음|없어요|글쎄|음+|흠+|ㅇㅇ|ㄴㄴ|ㅎ+|ㅋ+|\?+|\.+|-+)$/;
+const W_NATURE = /(^(사람은|사람이란|인간이란|사람이라면)\s|본성|본능|천성|인간은|인간이니까|인간이라서|사람은\s*(원래|누구나|다)|사람이니까|누구나\s*다|원래\s*(다\s*그|사람|그래|그렇|그런)|다들\s*원래|원래\s*귀찮|(찾는|하는|좋아하는|싫어하는)\s*동물)/;
+const W_SOCIETY = /(사회\s*구조|구조적|자본주의|경쟁\s*사회|사회가\s*(원래|그렇|경쟁|그런)|세상이\s*(원래|그렇|그런)|한국\s*사회|어쩔\s*수\s*없(는\s*(일|거|것)|잖|[어지다죠][.!~]*$)|문화가\s*원래|시스템이\s*원래)/;
+const wContent = (t: string) => t.replace(/[\s.,!?~…·'"“”‘’()\-]/g, "");
+function charOverlap(a: string, b: string) {
+  const x = wContent(a), y = wContent(b);
+  if (!x || !y) return 0;
+  if (x.length >= 4 && y.length >= 4 && (x.includes(y) || y.includes(x))) return 1;
+  const bi = (s: string) => new Set(s.length > 1 ? Array.from({ length: s.length - 1 }, (_, i) => s.slice(i, i + 2)) : [s]);
+  const A = bi(x), B = bi(y);
+  const inter = [...A].filter((g) => B.has(g)).length;
+  return inter / (A.size + B.size - inter);
+}
+function whysSignal(answer: string, prev: string[], statement?: string | null) {
+  const text = answer.trim(), content = wContent(text);
+  const base = { candidate: null as string | null, similar_to: null as string | null };
+  if (!content || W_UNKNOWN.test(text) || W_FILLER.test(content)) return { ...base, kind: "stuck", reason: "unknown" };
+  const candidate = prev.length ? prev[prev.length - 1] : null;
+  if (W_SOCIETY.test(text)) return { ...base, kind: "bedrock", reason: "society", candidate };
+  if (W_NATURE.test(text)) return { ...base, kind: "bedrock", reason: "nature", candidate };
+  const earlier = [...prev.filter((a) => a.trim()), ...(statement?.trim() ? [statement] : [])];
+  for (const p of [...earlier].reverse()) if (charOverlap(text, p) >= 0.6) return { ...base, kind: "stuck", reason: "repeat", similar_to: p };
+  if (content.length < 4) return { ...base, kind: "stuck", reason: "short" };
+  return null;
 }
 const isSolutionForm = (t: string) => /앱|만들|서비스|기능|플랫폼|하면 좋겠|시스템|기계|로봇/.test(t);
 
@@ -448,8 +482,18 @@ on("GET", "/clusters/:id/hints", (m, _b, db, uid) => {
 
 // Define: 5Whys · 역설 · 연결고리
 on("GET", "/clusters/:id/fivewhys", (m, _b, db, uid) => (own(db.clusters, uid, +m[1], "묶음"), whysState(db, +m[1])));
+on("POST", "/clusters/:id/fivewhys/check", (m, b, db, uid) => {
+  const c = own(db.clusters, uid, +m[1], "묶음");
+  const answered = whys(db, c.id).filter((q) => q.answer_text).map((q) => q.answer_text as string);
+  return { signal: whysSignal(String(b.answer_text ?? ""), answered, c.statement) };
+});
 on("POST", "/clusters/:id/fivewhys/next", (m, _b, db, uid) => {
   const c = own(db.clusters, uid, +m[1], "묶음");
+  const other = query.get("angle") === "other";
+  if (other) {
+    const last = whys(db, c.id).at(-1);
+    if (last && !last.answer_text && last.feedback !== "skip") last.feedback = "skip";
+  }
   const st = whysState(db, c.id);
   if (st.question || st.done) return st;
   if (!c.card_ids.length) throw new DemoError(400, "묶음에 카드를 하나 이상 넣어 주세요");
@@ -457,7 +501,7 @@ on("POST", "/clusters/:id/fivewhys/next", (m, _b, db, uid) => {
   checkLimit(db, uid);
   const prev = whys(db, c.id).map((q) => q.question_text);
   // 깊이마다 보는 곳이 다른 고정 질문 (backend/prompts/fivewhys.yaml v2). 바로 앞 답은 화면이 질문 위에 보여 준다.
-  const text = pickFixed("5whys", prev, st.depth);
+  const text = other ? pickFixed("5whys:other", prev, 0) : pickFixed("5whys", prev, st.depth);
   newQuestion(db, uid, "5whys", "cluster", c.id, text);
   return whysState(db, c.id);
 });

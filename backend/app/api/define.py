@@ -1,4 +1,6 @@
 """Define: 사용자가 직접 묶기(AI는 요청할 때만 힌트) + 묶음별 5Whys."""
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -17,8 +19,12 @@ from app.schemas import (
     FiveWhysOut,
     HintOut,
     MemberIn,
+    WhysCheckIn,
+    WhysCheckOut,
+    WhysSignalOut,
 )
 from app.services.questions import ask
+from app.services.whys_signal import detect
 
 router = APIRouter(prefix="/clusters", tags=["define"])
 # 묶음은 키우는 기록(주제) 하나에 속한다: /ideas/{id}/clusters
@@ -197,17 +203,45 @@ def fivewhys_state(cluster_id: int, db: Session = Depends(get_db), user: User = 
     return _state(logs, _pending(logs))
 
 
-@router.post("/{cluster_id}/fivewhys/next", response_model=FiveWhysOut)
-async def fivewhys_next(
+@router.post("/{cluster_id}/fivewhys/check", response_model=WhysCheckOut)
+def fivewhys_check(
     cluster_id: int,
+    body: WhysCheckIn,
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
     state: AppState = Depends(get_state),
 ):
-    """다음 "왜" 질문. 답하지 않은 질문이 있으면 그 질문을 그대로 돌려준다."""
+    """답을 저장하기 전에 살핀다 (경량: 규칙 + 임베딩, AI 질문 한도에 세지 않음).
+
+    막힌 답이면 화면이 "여기서 멈출까요, 다른 쪽에서 볼까요?"를, 본성·사회 구조 수준의 답이면
+    바로 윗단계 답을 원인 후보로 보여 준다. 무엇을 할지는 사용자가 고른다.
+    """
+    c = own_cluster(db, user, cluster_id)
+    answered = [q.answer_text for q in _whys_logs(db, cluster_id) if q.answer_text]
+    sig = detect(body.answer_text, answered, state.embedder, state.settings, statement=c.statement)
+    return WhysCheckOut(signal=WhysSignalOut(**sig.__dict__) if sig else None)
+
+
+@router.post("/{cluster_id}/fivewhys/next", response_model=FiveWhysOut)
+async def fivewhys_next(
+    cluster_id: int,
+    angle: Literal["same", "other"] = "same",
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+    state: AppState = Depends(get_state),
+):
+    """다음 "왜" 질문. 답하지 않은 질문이 있으면 그 질문을 그대로 돌려준다.
+
+    angle=other: 사용자가 "다른 쪽에서 보기"를 골랐다. 답하지 않은 질문은 건너뛰고(feedback=skip)
+    같은 깊이에서 시선을 옮긴 질문을 새로 묻는다.
+    """
     c = own_cluster(db, user, cluster_id)
     logs = _whys_logs(db, cluster_id)
     pending = _pending(logs)
+    if pending and angle == "other":
+        pending.feedback = "skip"
+        db.commit()
+        pending = None
     if pending:
         return _state(logs, pending)
     answered = [q for q in logs if q.answer_text]
@@ -241,10 +275,14 @@ async def fivewhys_next(
             "cards": cards_text,
             "history": history,
             "depth": depth,
+            "angle_note": '[다른 쪽에서 보기] 바로 앞 질문에서 막혔다. 같은 깊이에서 시선을 옮겨 묻는다.'
+            if angle == "other"
+            else "",
         },
-        context_summary=summary,
+        context_summary=summary + ("\n[다른 쪽에서 보기]" if angle == "other" else ""),
         previous_questions=[q.question_text for q in logs],
-        fixed_index=len(answered),
+        fixed_index=None if angle == "other" else len(answered),
+        fixed_pool=list(state.prompts.get("5whys").fixed_map.get("other_angle") or []) if angle == "other" else None,
     )
     logs.append(asked.log)
     return _state(logs, asked.log)
