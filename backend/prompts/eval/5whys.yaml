@@ -8,6 +8,7 @@ cases:
       - 버스 정류장에 앉을 곳이 없다'
     history: (없음)
     depth: 1
+    angle_note: ''
 - input:
     cluster_name: 대중교통 대기
     statement: 버스를 기다리는 시간이 춥고 불안하다
@@ -16,6 +17,7 @@ cases:
       - 버스 정류장에 앉을 곳이 없다'
     history: "1. 질문: 왜 기다리는 시간이 불안하게 느껴졌을까요?\n   답: 수업에 늦을까 봐"
     depth: 2
+    angle_note: ''
 - input:
     cluster_name: 팀플 갈등
     statement: 팀플에서 일이 한 사람에게 몰린다
@@ -24,6 +26,7 @@ cases:
       - 결국 내가 다 한다'
     history: (없음)
     depth: 1
+    angle_note: ''
 - input:
     cluster_name: 마감 놓침
     statement: 해야 할 일을 자꾸 잊는다
@@ -33,3 +36,4 @@ cases:
     history: "1. 질문: 왜 마감일을 잊게 될까요?\n   답: 공지가 여러 곳에 흩어져 있어서\n2. 질문: 공지가 여러 곳에 흩어지는\
       \ 이유는 무엇일까요?\n   답: 교수님마다 쓰는 플랫폼이 달라서"
     depth: 3
+    angle_note: ''

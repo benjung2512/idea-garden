@@ -141,6 +141,21 @@ class FiveWhysOut(BaseModel):
     history: list[QuestionOut]
 
 
+class WhysCheckIn(BaseModel):
+    answer_text: str = Field(max_length=2000)
+
+
+class WhysSignalOut(BaseModel):
+    kind: Literal["stuck", "bedrock"]
+    reason: Literal["unknown", "short", "repeat", "nature", "society"]
+    candidate: str | None = None  # bedrock: 바로 윗단계 답 (원인 후보)
+    similar_to: str | None = None  # repeat: 겹치는 앞 답
+
+
+class WhysCheckOut(BaseModel):
+    signal: WhysSignalOut | None
+
+
 # ---------------- Define 나머지 ----------------
 
 

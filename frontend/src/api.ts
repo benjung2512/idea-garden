@@ -13,6 +13,7 @@ import type {
   EvalRow,
   FeedItem,
   FiveWhys,
+  WhysSignal,
   Idea,
   Lens,
   Hint,
@@ -156,7 +157,12 @@ export const api = {
   removeMember: (id: number, card_id: number) => req<Cluster>("DELETE", `/clusters/${id}/members/${card_id}`),
   hints: (id: number) => req<Hint[]>("GET", `/clusters/${id}/hints`),
   fiveWhys: (id: number) => req<FiveWhys>("GET", `/clusters/${id}/fivewhys`),
-  fiveWhysNext: (id: number) => req<FiveWhys>("POST", `/clusters/${id}/fivewhys/next`),
+  /** angle "other": 지금 질문은 건너뛰고 같은 깊이에서 다른 쪽을 묻는다 */
+  fiveWhysNext: (id: number, angle: "same" | "other" = "same") =>
+    req<FiveWhys>("POST", `/clusters/${id}/fivewhys/next${angle === "other" ? "?angle=other" : ""}`),
+  /** 답을 저장하기 전에 살피기 (경량, AI 한도에 세지 않음) */
+  fiveWhysCheck: (id: number, answer_text: string) =>
+    req<{ signal: WhysSignal | null }>("POST", `/clusters/${id}/fivewhys/check`, { answer_text }),
 
   // Define 나머지
   paradoxList: (id: number) => req<Question[]>("GET", `/clusters/${id}/paradox`),

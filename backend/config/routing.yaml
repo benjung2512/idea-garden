@@ -29,6 +29,9 @@ routes:
     stage: define
     tier: cheap
     prompt: 5whys
+  whys_signal:       # 5Whys 답 살피기: 모르겠다·짧은 답·반복 / 본성·사회 구조 (규칙 + 임베딩)
+    stage: define
+    tier: light
   link:              # 여러 묶음 사이 연결고리. 프롬프트 6번 시험 후 cheap으로 내릴지 결정
     stage: define
     tier: premium

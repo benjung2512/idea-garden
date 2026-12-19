@@ -29,6 +29,16 @@ class Settings(BaseSettings):
     # 사용자별 하루 AI 질문 한도 (미정, 설정값)
     daily_ai_question_limit: int = 30
 
+    # 5 Whys 답 살피기 (경량, app/services/whys_signal.py). 유사도 범위가 임베딩마다 달라 종류별로 둔다.
+    whys_short_min_chars: int = 4  # 띄어쓰기·기호 뺀 글자가 이보다 적으면 "아주 짧은 답"
+    whys_repeat_char_overlap: float = 0.6  # 앞 답과 글자 겹침이 이 이상이면 반복
+    whys_repeat_sim_e5: float = 0.925  # 2026-12-19 실측: 말 바꿔 쓰기 0.928~0.948, 다른 원인 ≤0.88
+    whys_repeat_sim_gemini: float = 0.90  # 실측 전 (Render 임시 서버에서 확인 필요)
+    whys_repeat_sim_fake: float = 0.85
+    whys_bedrock_sim_e5: float = 0.90  # 2026-12-19 실측: 본성·사회 0.898~0.994, 보통 원인 ≤0.88
+    whys_bedrock_sim_gemini: float = 0.85  # 실측 전
+    whys_bedrock_sim_fake: float = 1.01  # 가짜 임베딩은 뜻을 모르므로 규칙만 쓴다
+
     # 리워드 (베타 초기값, 미정): 아이디어 하나 기록할 때마다 적립(하루 상한), AI 이야기 정리 한 번에 사용
     reward_per_idea: int = 1
     reward_idea_daily_max: int = 3

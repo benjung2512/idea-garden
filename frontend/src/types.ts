@@ -82,6 +82,14 @@ export interface FiveWhys {
   history: Question[];
 }
 
+/** 5 Whys 답 살피기 결과: 막힌 답(stuck) / 본성·사회 구조 수준 답(bedrock) */
+export interface WhysSignal {
+  kind: "stuck" | "bedrock";
+  reason: "unknown" | "short" | "repeat" | "nature" | "society";
+  candidate: string | null; // bedrock: 바로 윗단계 답 (원인 후보)
+  similar_to: string | null; // repeat: 겹치는 앞 답
+}
+
 export interface EvalRow {
   criterion: string;
   label: string;
