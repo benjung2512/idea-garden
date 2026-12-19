@@ -96,6 +96,16 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
   return data as T;
 }
 
+export interface RewardInfo {
+  balance: number;
+  story_cost: number;
+  per_idea: number;
+  idea_daily_max: number;
+  /** 평소와 다른 영역의 카드 한 장에 쌓이는 양과 하루 횟수 */
+  new_area: number;
+  new_area_daily_max: number;
+}
+
 export const api = {
   login: (b: { invite_code: string; nickname: string; university?: string; consent_ai_transfer: boolean; consent_training: boolean }) =>
     req<{ token: string; user_id: number; nickname: string }>("POST", "/auth/login", b),
@@ -198,7 +208,7 @@ export const api = {
   dueTests: () => req<DueTest[]>("GET", "/tests/due"),
 
   // 리워드 · AI 이야기 정리 (리워드로만)
-  rewards: () => req<{ balance: number; story_cost: number; per_idea: number; idea_daily_max: number }>("GET", "/rewards"),
+  rewards: () => req<RewardInfo>("GET", "/rewards"),
   story: (did: number) => req<{ text: string; balance: number; log_id: number }>("POST", `/definitions/${did}/story`),
 
   // 정보 피드 (목업)

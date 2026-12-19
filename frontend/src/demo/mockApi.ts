@@ -198,7 +198,7 @@ const qOut = (q: Json) => {
 };
 
 const DAILY_LIMIT = 30;
-const REWARD = { per_idea: 1, idea_daily_max: 3, story_cost: 5 }; // backend/app/core/config.py 와 같게
+const REWARD = { per_idea: 1, idea_daily_max: 3, story_cost: 5, new_area: 2, new_area_daily_max: 2 }; // backend/app/core/config.py 와 같게
 function checkLimit(db: DB, uid: number) {
   const today = new Date().toDateString();
   const n = db.questions.filter((q) => q.user_id === uid && q.question_text && new Date(q.created_at).toDateString() === today).length;
@@ -752,7 +752,7 @@ on("PATCH", "/tests/:id", (m, b, db, uid) => {
 
 // 리워드 · AI 이야기 정리 (체험판은 AI 대신 적은 내용을 이어 붙인다)
 const balanceOf = (db: DB, uid: number) => db.rewards.filter((r) => r.user_id === uid).reduce((a, r) => a + r.delta, 0);
-on("GET", "/rewards", (_m, _b, db, uid) => ({ balance: balanceOf(db, uid), story_cost: REWARD.story_cost, per_idea: REWARD.per_idea, idea_daily_max: REWARD.idea_daily_max }));
+on("GET", "/rewards", (_m, _b, db, uid) => ({ balance: balanceOf(db, uid), story_cost: REWARD.story_cost, per_idea: REWARD.per_idea, idea_daily_max: REWARD.idea_daily_max, new_area: REWARD.new_area, new_area_daily_max: REWARD.new_area_daily_max }));
 on("POST", "/definitions/:id/story", (m, _b, db, uid) => {
   const d = own(db.defs, uid, +m[1], "문제 정의");
   const have = balanceOf(db, uid);

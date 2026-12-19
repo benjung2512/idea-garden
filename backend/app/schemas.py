@@ -72,6 +72,8 @@ class CardOut(BaseModel):
     lens: str | None = None
     source: str
     created_at: datetime
+    # 이번에 적은 카드가 평소 내 생각과 다른 영역이라 리워드를 받았으면 그 양 (POST /ideas/{id}/cards에서만)
+    new_area_reward: int = 0
 
 
 class QuestionOut(BaseModel):

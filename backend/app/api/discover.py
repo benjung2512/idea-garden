@@ -18,7 +18,7 @@ from app.core.limits import check_daily_limit
 from app.core.security import current_user
 from app.deps import AppState
 from app.models import Cluster, ClusterMember, Idea, ProblemCard, ProblemDefinition, QuestionLog, User
-from app.services import rewards
+from app.services import new_area, rewards
 from app.schemas import CardOut, DiscoverAskIn, IdeaIn, IdeaOut, IdeaPatch, ProblemCardIn, QuestionOut, RevertIn
 from app.services.questions import ask, classify_solution_form
 
@@ -144,8 +144,10 @@ def add_card(
         lens = lens or (q.raw_output or {}).get("lens")
     card = ProblemCard(idea_id=idea.id, user_id=user.id, text=text, lens=lens, embedding=safe_embed(state, text))
     db.add(card)
+    db.flush()
+    got = new_area.grant_for_card(db, state.settings, card)  # 평소와 다른 영역이면 리워드 (하루 상한)
     db.commit()
-    return card
+    return CardOut.model_validate(card).model_copy(update={"new_area_reward": got})
 
 
 # ---------------- Discover 갈래 질문 (주제 단위) ----------------

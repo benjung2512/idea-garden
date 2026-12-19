@@ -8,6 +8,8 @@ export interface Card {
   lens?: Lens | null;
   source: string;
   created_at: string;
+  /** 방금 적은 카드가 평소 내 생각과 다른 영역이라 받은 리워드 (카드 추가 응답에서만) */
+  new_area_reward?: number;
 }
 
 /** Discover 질문 갈래: 더블 다이아몬드 발견 단계의 리서치 활동 다섯 가지 */

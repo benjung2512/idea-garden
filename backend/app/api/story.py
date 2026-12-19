@@ -23,6 +23,8 @@ class RewardOut(BaseModel):
     story_cost: int
     per_idea: int
     idea_daily_max: int
+    new_area: int
+    new_area_daily_max: int
 
 
 class StoryOut(BaseModel):
@@ -39,6 +41,8 @@ def my_rewards(db: Session = Depends(get_db), user: User = Depends(current_user)
         story_cost=s.story_reward_cost,
         per_idea=s.reward_per_idea,
         idea_daily_max=s.reward_idea_daily_max,
+        new_area=s.reward_new_area,
+        new_area_daily_max=s.new_area_daily_max,
     )
 
 
