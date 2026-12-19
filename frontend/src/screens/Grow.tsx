@@ -785,15 +785,16 @@ function Story({ def, links }: { def: Definition; links: React.ReactNode }) {
   );
 }
 
-/** SCAMPER 카드 한 장 */
+/** SCAMPER 카드 한 장. 카드에 답해 해결책을 심으면 바로 다음 카드로 넘어간다. */
 function ScamperFocus({ def, onUse, onBack }: { def: Definition; onUse: (t: string, qid: number) => Promise<void>; onBack: () => void }) {
   const [q, setQ] = useState<Question | null>(null);
   const [error, setError] = useState("");
-  const [used, setUsed] = useState(false);
-  async function draw() {
+  const [note, setNote] = useState("");
+  const [planted, setPlanted] = useState(0); // 이 화면에서 카드로 심은 해결책 수
+  async function draw(afterUse = false) {
     setError("");
     setQ(null);
-    setUsed(false);
+    if (!afterUse) setNote("");
     try {
       setQ((await api.scamperCards(def.id, 1))[0]);
     } catch (e) {
@@ -803,22 +804,27 @@ function ScamperFocus({ def, onUse, onBack }: { def: Definition; onUse: (t: stri
   useEffect(() => {
     draw();
   }, [def.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const links = (
-    <>
-      <button className="link small" onClick={draw}>
-        다른 카드 뽑기
-      </button>
-      <button className="link small" onClick={onBack}>
-        해결책 쓰기로
-      </button>
-    </>
+  const drawButton = (
+    <button className="ghost wide draw-card" onClick={() => draw()}>
+      🃏 다른 카드 뽑기
+    </button>
   );
-  if (error) return <Focus kicker="발전 · SCAMPER" title="카드를 받지 못했어요" sub={error} links={links} />;
-  if (!q) return <Loading text="카드를 고르는 중…" />;
+  const links = (
+    <button className="link small" onClick={onBack}>
+      해결책 쓰기로{planted > 0 ? ` (카드로 ${planted}개 심음)` : ""}
+    </button>
+  );
+  if (error)
+    return (
+      <Focus kicker="발전 · SCAMPER" title="카드를 받지 못했어요" sub={error} links={links}>
+        {drawButton}
+      </Focus>
+    );
+  if (!q) return <Loading text={note ? "다음 카드를 고르는 중…" : "카드를 고르는 중…"} />;
   const type = String(q.raw_output?.type ?? "");
   return (
     <Focus
-      note={used ? "🌱 해결책으로 심었어요" : undefined}
+      note={note || undefined}
       kicker={`발전 · SCAMPER · ${SCAMPER_KO[type] ?? type}`}
       title={q.question_text}
       sub={def.hmw_text}
@@ -830,9 +836,12 @@ function ScamperFocus({ def, onUse, onBack }: { def: Definition; onUse: (t: stri
         button="해결책으로 심기"
         onSubmit={async (t) => {
           await onUse(t, q.id);
-          setUsed(true);
+          setPlanted((n) => n + 1);
+          setNote("🌱 해결책으로 심었어요 · 다음 카드예요");
+          await draw(true);
         }}
       />
+      {drawButton}
     </Focus>
   );
 }
