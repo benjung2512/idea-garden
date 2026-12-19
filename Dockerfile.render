@@ -1,0 +1,27 @@
+# 임시 서버(Render 무료, 메모리 512MB)용 가벼운 이미지.
+# torch·e5를 빼고 임베딩은 Gemini API(EMBEDDER=gemini)로 한다. 운영(Oracle)은 Dockerfile을 쓴다.
+
+# ---- 1) 프론트 빌드 ----
+FROM node:22-slim AS web
+WORKDIR /repo/frontend
+# 체험판 코드가 ../data 의 목업 사례를 가져오므로 저장소 구조를 그대로 둔다
+COPY data/ /repo/data/
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
+
+# ---- 2) 백엔드 (ML 라이브러리 없음) ----
+FROM python:3.12-slim
+ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+WORKDIR /srv/backend
+COPY backend/requirements.txt ./
+RUN pip install -r requirements.txt
+
+COPY data/ /srv/data/
+COPY backend/ ./
+COPY --from=web /repo/frontend/dist ./static
+ENV STATIC_DIR=/srv/backend/static EMBEDDER=gemini
+
+# Render는 PORT 환경 변수로 포트를 정해 준다
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*'"]
