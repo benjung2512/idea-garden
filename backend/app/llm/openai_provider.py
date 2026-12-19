@@ -49,7 +49,8 @@ class OpenAIProvider(Provider):
             raise TransientError(f"openai 연결 실패: {e}") from e
 
         if r.status_code == 429:
-            raise RateLimitError(r.text[:500], daily="insufficient_quota" in r.text)
+            no_credit = "insufficient_quota" in r.text
+            raise RateLimitError(r.text[:500], daily=no_credit, whole_provider=no_credit)
         if r.status_code >= 500:
             raise TransientError(f"openai {r.status_code}: {r.text[:300]}")
         if r.status_code >= 400:
