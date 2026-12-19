@@ -158,10 +158,14 @@ def test_widen_counts_once_toward_daily_limit(client, auth, definition):
     from sqlalchemy import select
     from app.models import User
 
-    uid = db.scalar(select(User.id).where(User.nickname == "윤수"))
-    before = questions_today(db, uid)
-    client.post(f"/api/definitions/{definition}/widen", headers=auth)
-    assert questions_today(db, uid) - before == 1
+    try:
+        uid = db.scalar(select(User.id).where(User.nickname == "윤수"))
+        before = questions_today(db, uid)
+        client.post(f"/api/definitions/{definition}/widen", headers=auth)
+        assert questions_today(db, uid) - before == 1
+    finally:
+        # 세션을 닫지 않으면 PostgreSQL에서 열린 트랜잭션이 테이블을 잡고 있어 정리(drop_all)가 멈춘다
+        db.close()
 
 
 def test_widen_falls_back_to_fixed_map(client, auth, definition, monkeypatch):
