@@ -1,0 +1,34 @@
+# Render 임시 배포 (팀원 확인용). Render 대시보드 → New → Blueprint → 이 저장소 선택.
+# 무료 웹 서비스는 15분 동안 접속이 없으면 잠들고, 다시 열 때 1분쯤 걸린다.
+# 무료 DB는 만든 날부터 30일 뒤 만료된다. 운영은 Oracle(deploy/README.md)로 옮긴다.
+services:
+  - type: web
+    name: idea-garden
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile.render
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: idea-garden-db
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false          # Blueprint 만들 때 직접 입력
+      - key: INVITE_CODES
+        value: BETA2027
+      - key: EMBEDDER
+        value: gemini
+      - key: DAILY_AI_QUESTION_LIMIT
+        value: "30"
+
+databases:
+  - name: idea-garden-db
+    plan: free
+    region: singapore
+    databaseName: idea_garden
+    user: idea

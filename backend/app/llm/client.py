@@ -80,7 +80,8 @@ class LLMClient:
         self.spent_this_month = spent_this_month  # DB에서 유료 제공사 이번 달 비용 합계
         self.alert_ratio = alert_ratio
         self.clock = clock
-        self._blocked_until: dict[str, float] = {}  # 제공사별 차단 기억
+        # 차단 기억. 키는 "제공사:모델"(모델별 한도) 또는 "제공사"(계정 전체 차단).
+        self._blocked_until: dict[str, float] = {}
         self._alerted_month: str | None = None
 
     # ---- 비용 ----
@@ -98,8 +99,9 @@ class LLMClient:
             log.warning("유료 LLM 월 비용 %.2f / 상한 %.2f USD (%.0f%%)", spent, self.monthly_budget_usd, ratio * 100)
         return ratio < 1.0
 
-    def _is_blocked(self, provider: str) -> bool:
-        return self._blocked_until.get(provider, 0) > self.clock()
+    def _is_blocked(self, provider: str, model: str) -> bool:
+        now = self.clock()
+        return self._blocked_until.get(provider, 0) > now or self._blocked_until.get(f"{provider}:{model}", 0) > now
 
     # ---- 호출 ----
     async def generate(self, prompt: Prompt, tier: str, json_schema: dict | None = None) -> LLMResponse:
@@ -112,8 +114,8 @@ class LLMClient:
                 if provider is None:
                     notes.append(f"{pname}: 설정 안 됨")
                     continue
-                if self._is_blocked(pname):
-                    notes.append(f"{pname}: 429 차단 기억 중")
+                if self._is_blocked(pname, model):
+                    notes.append(f"{pname}:{model}: 429 차단 기억 중")
                     continue
                 if pname in self.config.paid_providers and not self._budget_ok():
                     notes.append(f"{pname}: 월 비용 상한 도달")
@@ -135,8 +137,8 @@ class LLMClient:
                         )
                     except RateLimitError as e:
                         until = next_pacific_midnight(self.clock()) if e.daily else self.clock() + self.config.cooldown_sec
-                        self._blocked_until[pname] = until
-                        notes.append(f"{pname}: 429{'(일일)' if e.daily else ''}")
+                        self._blocked_until[pname if e.whole_provider else f"{pname}:{model}"] = until
+                        notes.append(f"{pname}:{model}: 429{'(일일)' if e.daily else ''}")
                         break
                     except TransientError as e:
                         notes.append(f"{pname}: 일시 오류 {attempt}회 ({str(e)[:80]})")

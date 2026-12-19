@@ -1,21 +1,29 @@
 # 등급(tier) → 제공사 순서와 실제 모델 이름. 서비스 코드는 등급만 안다.
 # 모델 이름·가격은 자주 바뀌므로 여기서만 고친다.
 #
-# 2026-12 기준 Gemini 무료 티어: gemini-3.8-flash, gemini-3.6-flash, gemini-3.5-flash-lite,
-# gemini-3.1-flash-lite. Pro 계열(gemini-3.1-pro-preview)은 무료 티어가 없다.
-# 그래서 premium의 1순위도 당분간 무료인 가장 좋은 Flash로 두고,
-# 결제 계정을 연결하면 gemini-3.1-pro-preview로 바꾼다.
+# 2026-12-18 실측 (무료 티어 키):
+# - gemini-3.5-flash-lite, gemini-3.1-flash-lite: 안정적으로 응답(보통 1~5초). 질문 품질도 쓸 만함.
+# - gemini-3.6-flash: 분당 5회 한도라 금방 429. 503(과부하)도 잦음.
+# - gemini-3.8-flash, gemini-3.5-flash: 이날 503(과부하)만 나옴.
+# - gemini-2.5-flash: 새 사용자에겐 404. Pro 계열(gemini-3.1-pro-preview)은 무료 티어 없음.
+# 그래서 cheap은 응답이 안정적인 lite 둘을 먼저 쓰고, premium은 좋은 Flash부터 시도하되
+# 429·503이면 다음 Gemini 모델로 넘어간다(429는 그 모델만 잠시 막는다).
+# 결제 계정을 연결하면 premium 1순위를 gemini-3.1-pro-preview로 바꾼다.
 # 실제 한도는 Google AI Studio에서 확인한다.
 
 tiers:
   cheap:
     - provider: gemini
-      model: gemini-3.6-flash
+      model: gemini-3.5-flash-lite
+    - provider: gemini
+      model: gemini-3.1-flash-lite
     - provider: openai
       model: gpt-6-luna
   premium:
     - provider: gemini
       model: gemini-3.8-flash   # 결제 연결 후: gemini-3.1-pro-preview
+    - provider: gemini
+      model: gemini-3.6-flash
     - provider: openai
       model: gpt-6.1-terra      # 품질이 부족하면 gpt-6.2-sol
 

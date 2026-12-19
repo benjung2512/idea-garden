@@ -2,6 +2,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -37,7 +38,7 @@ class Settings(BaseSettings):
     feed_autoseed: bool = True
 
     # 임베딩
-    embedder: str = "e5"  # e5 | fake
+    embedder: str = "e5"  # e5 | gemini(작은 서버용 API) | fake
     embedding_model: str = "intfloat/multilingual-e5-small"
 
     # 경로
@@ -45,6 +46,18 @@ class Settings(BaseSettings):
     prompts_dir: Path = BACKEND_DIR / "prompts"
 
     cors_origins: str = "http://localhost:5173"
+
+    # 운영: 프론트 빌드 결과 폴더. 지정하면 /api 외 경로에서 앱 화면을 내준다 (Dockerfile 참고).
+    static_dir: Path | None = None
+
+    @field_validator("database_url")
+    @classmethod
+    def _psycopg_driver(cls, v: str) -> str:
+        # 호스팅 업체가 주는 postgres:// · postgresql:// 주소를 psycopg3 드라이버 주소로 바꾼다
+        for prefix in ("postgres://", "postgresql://"):
+            if v.startswith(prefix):
+                return "postgresql+psycopg://" + v[len(prefix):]
+        return v
 
     @property
     def invite_code_list(self) -> list[str]:

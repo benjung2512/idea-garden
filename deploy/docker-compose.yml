@@ -1,0 +1,47 @@
+# 운영 서버용. 서버의 ~/idea-garden 에서: docker compose -f deploy/docker-compose.yml up -d --build
+# 값은 deploy/.env 에서 읽는다 (deploy/.env.example 참고, 자동 배포가 GitHub Secrets로 만들어 준다).
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: idea
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 필요}
+      POSTGRES_DB: idea_garden
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U idea -d idea_garden"]
+      interval: 5s
+      retries: 20
+
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://idea:${POSTGRES_PASSWORD}@db:5432/idea_garden
+      CORS_ORIGINS: https://${DOMAIN}
+
+  # https 자동 인증서(Let's Encrypt). 도메인이 없으면 <공인IP>.sslip.io 를 쓴다.
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [app]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?DOMAIN 필요}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+
+volumes:
+  pgdata:
+  caddy_data:

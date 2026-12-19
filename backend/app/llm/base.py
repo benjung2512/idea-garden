@@ -12,11 +12,16 @@ class ProviderError(Exception):
 
 
 class RateLimitError(ProviderError):
-    """429. `daily=True`면 일일 한도 소진으로 보고 다음 리셋까지 건너뛴다."""
+    """429. `daily=True`면 일일 한도 소진으로 보고 다음 리셋까지 건너뛴다.
 
-    def __init__(self, message: str = "", daily: bool = False):
+    한도는 보통 모델마다 따로라서 그 모델만 막는다. 계정 전체가 막힌 경우
+    (OpenAI 크레딧 소진 등)는 `whole_provider=True`로 제공사 전체를 막는다.
+    """
+
+    def __init__(self, message: str = "", daily: bool = False, whole_provider: bool = False):
         super().__init__(message)
         self.daily = daily
+        self.whole_provider = whole_provider
 
 
 class TransientError(ProviderError):

@@ -11,7 +11,7 @@ from app.llm.client import LLMClient, ModelsConfig
 from app.llm.fake import FakeProvider
 from app.llm.gemini import GeminiProvider
 from app.llm.openai_provider import OpenAIProvider
-from app.ml.embedder import E5Embedder, Embedder, FakeEmbedder
+from app.ml.embedder import E5Embedder, Embedder, FakeEmbedder, GeminiEmbedder
 from app.models import QuestionLog
 from app.prompts import PromptLibrary
 from app.router import Router
@@ -62,9 +62,13 @@ def build_state(settings: Settings) -> AppState:
         spent_this_month=spent_this_month,
         alert_ratio=settings.budget_alert_ratio,
     )
-    embedder: Embedder = (
-        FakeEmbedder() if settings.embedder == "fake" else E5Embedder(settings.embedding_model)
-    )
+    embedder: Embedder
+    if settings.embedder == "fake":
+        embedder = FakeEmbedder()
+    elif settings.embedder == "gemini":  # 메모리가 작은 임시 서버용 (Render)
+        embedder = GeminiEmbedder(settings.gemini_api_key)
+    else:
+        embedder = E5Embedder(settings.embedding_model)
     return AppState(
         settings=settings,
         embedder=embedder,

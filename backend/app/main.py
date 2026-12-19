@@ -1,8 +1,10 @@
 """FastAPI 진입점. 실행: uvicorn app.main:app --reload (backend/ 폴더에서)."""
 import logging
+from pathlib import Path
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import auth, define, define_more, deliver, develop, discover, feed, field_tests, missions, questions, story
@@ -63,7 +65,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def health():
         return {"ok": True, "llm_mode": settings.llm_mode, "embedder": settings.embedder}
 
+    if settings.static_dir and (settings.static_dir / "index.html").exists():
+        mount_spa(app, settings.static_dir)
+
     return app
+
+
+def mount_spa(app: FastAPI, root: Path) -> None:
+    """프론트 빌드 결과를 내준다. 파일이 있으면 그 파일, 없으면 index.html(앱 안 경로)."""
+    root = root.resolve()
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def spa(path: str):
+        if path.startswith("api/"):
+            raise HTTPException(status_code=404)
+        f = (root / path).resolve()
+        if path and f.is_file() and f.is_relative_to(root):
+            # 해시가 붙은 빌드 파일은 오래 캐시, 나머지(서비스 워커 등)는 매번 확인
+            cache = "public, max-age=31536000, immutable" if path.startswith("assets/") else "no-cache"
+            return FileResponse(f, headers={"Cache-Control": cache})
+        return FileResponse(root / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 app = create_app()
