@@ -135,6 +135,54 @@ def test_scamper_falls_back_to_fixed_map(client, auth, definition, monkeypatch):
         assert c["question_text"] == spec.fixed_map[c["raw_output"]["type"]]
 
 
+def test_widen_questions_made_once_and_linked(client, auth, definition):
+    from app.services.questions import WIDEN_KEYS
+
+    qs = client.post(f"/api/definitions/{definition}/widen", headers=auth).json()
+    assert [q["raw_output"]["type"] for q in qs] == list(WIDEN_KEYS)
+    assert all(q["question_type"] == "widen" and q["model_provider"] != "fixed" for q in qs)
+    # 두 번째 부르면 새로 만들지 않고 저장된 것을 준다
+    again = client.post(f"/api/definitions/{definition}/widen", headers=auth).json()
+    assert [q["id"] for q in again] == [q["id"] for q in qs]
+    # 질문에 답해 심은 해결책은 그 질문과 이어지고, SCAMPER 유형은 붙지 않는다
+    s = client.post(f"/api/definitions/{definition}/solutions",
+                    json={"text": "편의점 계산대 옆 안주 추천 카드", "question_log_id": qs[0]["id"]}, headers=auth).json()
+    assert s["question_log_id"] == qs[0]["id"] and s["scamper_type"] is None
+
+
+def test_widen_counts_once_toward_daily_limit(client, auth, definition):
+    from app.core.limits import questions_today
+    from app.core.db import get_db
+
+    db = next(get_db())
+    from sqlalchemy import select
+    from app.models import User
+
+    try:
+        uid = db.scalar(select(User.id).where(User.nickname == "윤수"))
+        before = questions_today(db, uid)
+        client.post(f"/api/definitions/{definition}/widen", headers=auth)
+        assert questions_today(db, uid) - before == 1
+    finally:
+        # 세션을 닫지 않으면 PostgreSQL에서 열린 트랜잭션이 테이블을 잡고 있어 정리(drop_all)가 멈춘다
+        db.close()
+
+
+def test_widen_falls_back_to_fixed_map(client, auth, definition, monkeypatch):
+    state = client.app.state.app_state
+
+    async def boom(*a, **k):
+        raise AllProvidersFailed(["테스트"])
+
+    monkeypatch.setattr(state.llm, "generate", boom)
+    qs = client.post(f"/api/definitions/{definition}/widen", headers=auth).json()
+    spec = state.prompts.get("widen")
+    assert len(qs) == 10
+    for q in qs:
+        assert q["model_provider"] == "fixed"
+        assert q["question_text"] == spec.fixed_map[q["raw_output"]["type"]]
+
+
 def test_group_solutions_unit():
     def s(i, v):
         return Solution(id=i, definition_id=1, user_id=1, text=str(i), embedding=v)

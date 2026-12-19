@@ -1,0 +1,43 @@
+id: widen
+version: 1
+stage: develop
+question_type: widen
+kind: structured
+temperature: 0.7
+task: |
+  발전 단계의 '생각 넓히기' 질문 묶음을 사용자의 문제 정의에 맞게 다시 쓴다.
+  기본 질문마다 생각의 방향(관점)은 그대로 두고, 사용자의 상황(누구·무엇이 필요한지·HMW)에 맞는 말로 바꾼다.
+  예: "호텔, 게임, 편의점 중 하나라면" → 사용자의 문제와 대비되는 분야 셋으로 바꾸기.
+  사용자의 상황과 너무 동떨어진 관점이면, 같은 방향을 유지하되 상황에 닿는 장면으로 바꾼다.
+  해결책이나 답을 넣지 않는다. 질문은 한 문장, 물음표 하나.
+  출력: {"cards": [{"type": "기본 질문 키", "question": "다시 쓴 질문"}, ...]} (기본 질문 순서대로, 모든 키를 한 번씩)
+user_template: |
+  문제 정의: {definition}
+  HMW: {hmw}
+  기본 질문:
+  {base}
+output_schema:
+  type: object
+  properties:
+    cards:
+      type: array
+      items:
+        type: object
+        properties:
+          type: {type: string}
+          question: {type: string}
+        required: [type, question]
+  required: [cards]
+fixed_questions: []
+# AI가 실패하거나 검증을 못 넘은 질문은 이 고정 질문으로 채운다 (예전 frontend/src/stuck.ts의 WIDEN_QUESTIONS)
+fixed_map:
+  no_money: 돈이 하나도 없다면, 이 문제를 어떻게 풀 수 있을까요?
+  by_hand: 앱 없이 사람 한 명이 직접 해 준다면 무엇을 해 줄까요?
+  worse: 이 문제를 일부러 더 심하게 만들려면 어떻게 하면 될까요? 그걸 거꾸로 뒤집어 보세요.
+  other_field: 호텔, 게임, 편의점 중 하나라면 이 문제를 어떻게 풀고 있을까요?
+  child: 초등학생이 이 문제를 푼다면 어떤 방법을 낼까요?
+  one_minute: 1분 안에 끝나야 한다면 무엇을 빼야 할까요?
+  peers: 이 불편을 겪는 사람들이 서로 도울 수 있다면 어떤 모습일까요?
+  nearby: 이미 그 사람 곁에 있는 물건이나 장소 중 이 문제에 쓸 수 있는 건 무엇일까요?
+  million: 백만 명이 동시에 겪는다면, 어떤 방식이어야 할까요?
+  who_pays: 이 문제를 풀어서 돈을 버는 쪽은 누구일 수 있을까요?

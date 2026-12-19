@@ -169,6 +169,8 @@ export const api = {
   editSolution: (sid: number, text: string) => req<Solution>("PATCH", `/solutions/${sid}`, { text }),
   deleteSolution: (sid: number) => req<void>("DELETE", `/solutions/${sid}`),
   scamperList: (did: number) => req<Question[]>("GET", `/definitions/${did}/scamper`),
+  /** 생각 넓히기 질문 10개 (문제 정의에 맞게 다시 쓴 것, 정의마다 한 번 만들고 저장) */
+  widenQuestions: (did: number) => req<Question[]>("POST", `/definitions/${did}/widen`),
   scamperCards: (did: number, count = 4) => req<Question[]>("POST", `/definitions/${did}/scamper`, { count }),
   groupSolutions: (did: number) =>
     req<{ group_id: number; solutions: Solution[] }[]>("POST", `/definitions/${did}/solutions/group`),

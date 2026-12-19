@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.api.common import get_state
 from app.api.develop import _solutions, own_definition
+from app.api.field_tests import SOLO_AUDIENCE
 from app.core.db import get_db
 from app.core.security import current_user
 from app.deps import AppState
@@ -80,7 +81,9 @@ async def write_story(
     test_lines = []
     for t in tests:
         parts = [f"가설: {t.hypothesis}", f"한 일: {t.action}", f"기준: {t.success_criterion}"]
-        if t.audience:
+        if t.audience == SOLO_AUDIENCE:
+            parts.insert(1, "방법: 다른 사람에게 보여 주지 않고 혼자 찾아보며 확인")
+        elif t.audience:
             parts.insert(1, f"누구에게: {t.audience}")
         for label, v in (("결과", t.result), ("들은 말", t.quote), ("배운 것", t.learned), ("판단", t.decision)):
             if v:

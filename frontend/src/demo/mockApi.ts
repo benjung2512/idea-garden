@@ -175,7 +175,19 @@ const SCAMPER: Record<string, string> = {
   eliminate: "이 상황에서 한 단계를 아예 없앤다면 어떤 단계를 없애고 싶나요?",
   reverse: "순서를 거꾸로 하거나, 주는 쪽과 받는 쪽을 바꾸면 어떻게 될까요?",
 };
-const STAGE: Record<string, string> = { discover: "discover", concrete: "discover", revert: "discover", "5whys": "define", paradox: "define", link: "define", scamper: "develop" };
+const WIDEN: Record<string, string> = {
+  no_money: "돈이 하나도 없다면, 이 문제를 어떻게 풀 수 있을까요?",
+  by_hand: "앱 없이 사람 한 명이 직접 해 준다면 무엇을 해 줄까요?",
+  worse: "이 문제를 일부러 더 심하게 만들려면 어떻게 하면 될까요? 그걸 거꾸로 뒤집어 보세요.",
+  other_field: "호텔, 게임, 편의점 중 하나라면 이 문제를 어떻게 풀고 있을까요?",
+  child: "초등학생이 이 문제를 푼다면 어떤 방법을 낼까요?",
+  one_minute: "1분 안에 끝나야 한다면 무엇을 빼야 할까요?",
+  peers: "이 불편을 겪는 사람들이 서로 도울 수 있다면 어떤 모습일까요?",
+  nearby: "이미 그 사람 곁에 있는 물건이나 장소 중 이 문제에 쓸 수 있는 건 무엇일까요?",
+  million: "백만 명이 동시에 겪는다면, 어떤 방식이어야 할까요?",
+  who_pays: "이 문제를 풀어서 돈을 버는 쪽은 누구일 수 있을까요?",
+};
+const STAGE: Record<string, string> = { discover: "discover", concrete: "discover", revert: "discover", "5whys": "define", paradox: "define", link: "define", scamper: "develop", widen: "develop" };
 
 function pickFixed(type: string, prev: string[], index: number) {
   const list = FIXED[type];
@@ -201,7 +213,8 @@ const DAILY_LIMIT = 30;
 const REWARD = { per_idea: 1, idea_daily_max: 3, story_cost: 5 }; // backend/app/core/config.py 와 같게
 function checkLimit(db: DB, uid: number) {
   const today = new Date().toDateString();
-  const n = db.questions.filter((q) => q.user_id === uid && q.question_text && new Date(q.created_at).toDateString() === today).length;
+  // '생각 넓히기' 10개는 한 번에 만드는 묶음이라 첫 장만 센다 (backend/app/core/limits.py와 같은 규칙)
+  const n = db.questions.filter((q) => q.user_id === uid && q.question_text && !(q.question_type === "widen" && q.raw_output?.index > 0) && new Date(q.created_at).toDateString() === today).length;
   const limit = DAILY_LIMIT + (db.extraLimit?.[today] ?? 0);
   if (n >= limit) throw new DemoError(429, { code: "daily_limit", message: `오늘 받을 수 있는 질문 ${limit}개를 모두 썼어요.` });
 }
@@ -583,6 +596,14 @@ on("POST", "/definitions/:id/scamper", (m, b, db, uid) => {
   const types = [...shuffle(all.filter((t) => !used.has(t))), ...shuffle(all.filter((t) => used.has(t)))].slice(0, b.count ?? 4);
   return types.map((t) => qOut(newQuestion(db, uid, "scamper", "definition", d.id, SCAMPER[t], { type: t })));
 });
+// 생각 넓히기: 실제 앱은 AI가 문제 정의에 맞게 다시 쓴다. 체험판은 고정 질문 그대로 (backend/prompts/widen.yaml fixed_map)
+on("POST", "/definitions/:id/widen", (m, _b, db, uid) => {
+  const d = own(db.defs, uid, +m[1], "문제 정의");
+  const saved = db.questions.filter((q) => q.question_type === "widen" && q.target_id === d.id);
+  if (saved.length) return saved.map(qOut);
+  checkLimit(db, uid);
+  return Object.entries(WIDEN).map(([t, text], index) => qOut(newQuestion(db, uid, "widen", "definition", d.id, text, { type: t, index })));
+});
 on("POST", "/definitions/:id/solutions/group", (m, _b, db, uid) => {
   own(db.defs, uid, +m[1], "문제 정의");
   const sols = solsOf(db, +m[1]);
@@ -762,7 +783,7 @@ on("POST", "/definitions/:id/story", (m, _b, db, uid) => {
   const t = ts[ts.length - 1];
   const card = db.oneLine.filter((c) => c.definition_id === d.id).sort((a, b) => b.version - a.version)[0];
   let text = `${d.who}는 ${d.need}을(를) 원하지만, ${d.insight} 그래서 "${d.hmw_text}"라는 질문에서 출발해 ${sols[0]?.text ?? "해결책"}을(를) 떠올렸다.`;
-  text += t ? ` ${t.audience ?? "사람들"}에게 ${t.action}을(를) 해 보니 ${t.result ?? "아직 결과 전"}${t.learned ? `였고, ${t.learned}는 것을 알게 됐다.` : "."}` : " 아직 시험 전이다.";
+  text += t ? ` ${t.audience === "혼자 확인" ? "혼자서" : `${t.audience ?? "사람들"}에게`} ${t.action}을(를) 해 보니 ${t.result ?? "아직 결과 전"}${t.learned ? `였고, ${t.learned}는 것을 알게 됐다.` : "."}` : " 아직 시험 전이다.";
   if (card) text += ` 한 문장으로는 "${card.sentence}".`;
   text = `(체험판 정리) ${text}`.slice(0, 300);
   const q = newQuestion(db, uid, "story", "definition", d.id, "", { text });

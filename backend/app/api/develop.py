@@ -20,7 +20,7 @@ from app.schemas import (
     SolutionOut,
     SolutionPatch,
 )
-from app.services.questions import SCAMPER_TYPES, ask_scamper
+from app.services.questions import SCAMPER_TYPES, ask_scamper, ask_widen
 
 router = APIRouter(tags=["develop"])
 
@@ -70,9 +70,10 @@ def add_solution(
     scamper_type = body.scamper_type
     if body.question_log_id:
         q = own_question(db, user, body.question_log_id)
-        if q.question_type != "scamper" or q.target_id != d.id:
-            raise HTTPException(400, "이 문제 정의의 SCAMPER 카드가 아니에요")
-        scamper_type = scamper_type or (q.raw_output or {}).get("type")
+        if q.question_type not in ("scamper", "widen") or q.target_type != "definition" or q.target_id != d.id:
+            raise HTTPException(400, "이 문제 정의의 발전 질문이 아니에요")
+        if q.question_type == "scamper":
+            scamper_type = scamper_type or (q.raw_output or {}).get("type")
         # 카드에 답한 것으로도 기록 (좋은 질문 판별 재료)
         from app.api.questions import record_answer
 
@@ -158,6 +159,35 @@ async def scamper_cards(
     variables = {"definition": definition_text(d), "hmw": d.hmw_text, "solutions": sol_text}
     summary = f"[정의] {variables['definition']}\n[HMW] {d.hmw_text}\n[해결책]\n{sol_text}"
     return await ask_scamper(db, state, user, d.id, types, variables, summary)
+
+
+@router.post("/definitions/{definition_id}/widen", response_model=list[QuestionOut])
+async def widen_questions(
+    definition_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+    state: AppState = Depends(get_state),
+):
+    """'생각 넓히기' 질문 10개를 이 문제 정의에 맞게 다시 쓴 것. 정의마다 한 번만 만들고 이후엔 저장된 것을 준다.
+
+    하루 질문 한도는 새로 만들 때만 본다 (10개 묶음을 한 번의 호출로 만들기 때문).
+    """
+    d = own_definition(db, user, definition_id)
+    saved = db.scalars(
+        select(QuestionLog)
+        .where(
+            QuestionLog.question_type == "widen",
+            QuestionLog.target_type == "definition",
+            QuestionLog.target_id == d.id,
+        )
+        .order_by(QuestionLog.id)
+    ).all()
+    if saved:
+        return saved
+    check_daily_limit(db, user.id, state.settings.daily_ai_question_limit)
+    variables = {"definition": definition_text(d), "hmw": d.hmw_text}
+    summary = f"[정의] {variables['definition']}\n[HMW] {d.hmw_text}"
+    return await ask_widen(db, state, user, d.id, variables, summary)
 
 
 # ---------------- 중복 해결책 정리 (light) ----------------

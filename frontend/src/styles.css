@@ -1462,3 +1462,11 @@ main {
 }
 .recap p { margin: 0 0 8px; }
 .recap p:last-child { margin-bottom: 0; }
+
+/* SCAMPER '다른 카드 뽑기': 링크 대신 눈에 띄는 두 번째 버튼 */
+.ghost.draw-card {
+  color: var(--action);
+  border-color: var(--action);
+  background: var(--soft);
+  font-size: var(--t-body);
+}
