@@ -5,6 +5,7 @@ import Discover from "./Discover";
 import Define from "./Define";
 import Grow, { GardenExtras } from "./Grow";
 import SparkButton from "../components/SparkButton";
+import { useSaved } from "../resume";
 
 export type JourneyStage = "discover" | "define" | "grow";
 type Stage = JourneyStage;
@@ -53,8 +54,8 @@ export default function Journeys({
 }
 
 function Journey({ idea, onBack, onStage }: { idea: Idea; onBack: () => void; onStage: (s: FlowStage | null) => void }) {
-  // 처음 열면 진행 상황에 맞는 단계로
-  const [stage, setStage] = useState<Stage>(
+  // 마지막으로 보던 단계로. 처음 여는 주제면 진행 상황에 맞는 단계로
+  const [stage, setStage] = useSaved<Stage>(`idea-${idea.id}-stage`, () =>
     idea.definition_count > 0 ? "grow" : idea.cluster_count > 0 ? "define" : "discover",
   );
   const [growStep, setGrowStep] = useState<"develop" | "deliver">("develop");

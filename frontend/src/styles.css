@@ -293,6 +293,12 @@ main {
 .brand {
   font-weight: 700;
   letter-spacing: -0.02em;
+  /* 로고 = 홈 버튼 (44px 터치) */
+  background: none;
+  border: 0;
+  padding: 0;
+  min-height: 44px;
+  font-size: inherit;
 }
 .tabs {
   position: fixed;

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useSaved } from "../resume";
 import { api, ApiError } from "../api";
 import { Answer, Choice, Focus, Loading, StuckScreen } from "../components/Focus";
 import { looksStuck } from "../components/StuckHelp";
@@ -64,12 +65,14 @@ export default function ClusterDetail({
 }) {
   const [cluster, setCluster] = useState<Cluster>(initialCluster);
   // 묶음 문장이 없으면 5 Whys의 출발점이 될 한 문장부터 묻는다
-  const [screen, setScreen] = useState<Screen>(initialCluster.statement?.trim() ? { s: "whys" } : { s: "statement" });
-  const [form, setForm] = useState<DefinitionDraft>({ who: "", need: "", insight: "", hmw_text: "", draft_log_id: null });
+  // 파고들던 화면·적던 칸·본질 찾기에서 고른 것은 기기에 남겨, 다시 열면 그 자리에서 이어 간다
+  const k = `cluster-${initialCluster.id}`;
+  const [screen, setScreen] = useSaved<Screen>(`${k}-screen`, initialCluster.statement?.trim() ? { s: "whys" } : { s: "statement" });
+  const [form, setForm] = useSaved<DefinitionDraft>(`${k}-form`, { who: "", need: "", insight: "", hmw_text: "", draft_log_id: null });
   const [version, setVersion] = useState(0);
   /** 본질 찾기에서 사용자가 고르거나 적은 것 (문제 정의 칸에 그대로 이어 붙인다) */
-  const [essence, setEssence] = useState<{ root: string; pain: string } | null>(null);
-  const [roots, setRoots] = useState<RootState>({ picked: [], extras: [], merged: "", mergedKey: "", pain: "" });
+  const [essence, setEssence] = useSaved<{ root: string; pain: string } | null>(`${k}-essence`, null);
+  const [roots, setRoots] = useSaved<RootState>(`${k}-roots`, { picked: [], extras: [], merged: "", mergedKey: "", pain: "" });
   /** "막혔어요"에서 본 안내 (답하는 동안 계속 보이게) */
   const [seen, setSeen] = useState<StuckTool | null>(null);
   const hint = seen?.body ? { title: seen.label.split("→").pop()!.trim(), body: seen.body, onClose: () => setSeen(null) } : null;
@@ -79,7 +82,8 @@ export default function ClusterDetail({
       setVersion(d.latest?.version ?? 0);
       if (d.latest) {
         const { who, need, insight, hmw_text } = d.latest;
-        setForm({ who, need, insight, hmw_text, draft_log_id: null });
+        // 저장 전에 적던 칸이 있으면 그것을 살린다
+        setForm((f) => (f.who || f.need || f.insight || f.hmw_text ? f : { who, need, insight, hmw_text, draft_log_id: null }));
       }
     });
   }, [cluster.id]);

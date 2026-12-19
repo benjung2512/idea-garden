@@ -13,6 +13,7 @@ import { api, ApiError } from "../api";
 import ClusterDetail from "./ClusterDetail";
 import { Answer, Focus } from "../components/Focus";
 import type { Card, Cluster, Hint, Idea } from "../types";
+import { useSaved } from "../resume";
 
 /**
  * Define 묶기: 비슷한 문제 인식 카드끼리 먼저 잇고(여러 장 고르기), 그다음 그 묶음을 부를 이름과 한 문장을 적는다.
@@ -22,10 +23,12 @@ export default function Define({ idea, onGoGrow }: { idea: Idea; onGoGrow: () =>
   const [cards, setCards] = useState<Card[]>([]);
   const [clusters, setClusters] = useState<Cluster[]>([]);
   const [selected, setSelected] = useState<number[]>([]); // 탭으로 고른 카드들 (잇기 / 드래그 대안)
-  const [detailFor, setDetailFor] = useState<Cluster | null>(null);
+  // 파고들던 묶음·이름 짓기 전의 묶음은 남겨 두어, 다시 열면 그 자리로
+  const [detailId, setDetailId] = useSaved<number | null>(`idea-${idea.id}-define-cluster`, null);
+  const [loaded, setLoaded] = useState(false);
   // 여러 묶음을 먼저 다 잇고 → 다 묶으면 차례로 이름 짓기. 묶음 한 문장은 "이 묶음 파고들기"의 첫 질문에서.
-  const [pending, setPending] = useState<number[][]>([]); // 이름 짓기 전의 이은 묶음들
-  const [naming, setNaming] = useState<number | null>(null); // 이름 짓는 중인 pending 번호
+  const [pending, setPending] = useSaved<number[][]>(`idea-${idea.id}-define-pending`, []); // 이름 짓기 전의 이은 묶음들
+  const [naming, setNaming] = useSaved<number | null>(`idea-${idea.id}-define-naming`, null); // 이름 짓는 중인 pending 번호
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -33,8 +36,7 @@ export default function Define({ idea, onGoGrow }: { idea: Idea; onGoGrow: () =>
   );
 
   useEffect(() => {
-    api.cards(idea.id).then(setCards);
-    api.clusters(idea.id).then(setClusters);
+    Promise.all([api.cards(idea.id).then(setCards), api.clusters(idea.id).then(setClusters)]).then(() => setLoaded(true));
   }, [idea.id]);
 
   const cardById = new Map(cards.map((c) => [c.id, c]));
@@ -110,14 +112,17 @@ export default function Define({ idea, onGoGrow }: { idea: Idea; onGoGrow: () =>
     );
   }
 
+  if (!loaded && (detailId !== null || naming !== null)) return <p className="muted">불러오는 중…</p>;
+
+  const detailFor = clusters.find((c) => c.id === detailId);
   if (detailFor) {
-    const cl = clusters.find((c) => c.id === detailFor.id) ?? detailFor;
+    const cl = detailFor;
     return (
       <ClusterDetail
         cluster={cl}
         cards={cl.card_ids.map((id) => cardById.get(id)).filter((c): c is Card => !!c)}
         onBack={() => {
-          setDetailFor(null);
+          setDetailId(null);
           api.clusters(idea.id).then(setClusters); // 파고들며 적은 한 문장 반영
         }}
         onGoGrow={onGoGrow}
@@ -215,7 +220,7 @@ export default function Define({ idea, onGoGrow }: { idea: Idea; onGoGrow: () =>
               await api.deleteCluster(cl.id);
               setClusters((cs) => cs.filter((x) => x.id !== cl.id));
             }}
-            onOpen={() => setDetailFor(cl)}
+            onOpen={() => setDetailId(cl.id)}
           />
         ))}
       </section>

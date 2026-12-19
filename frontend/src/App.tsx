@@ -4,6 +4,7 @@ import Login from "./screens/Login";
 import Notes from "./screens/Notes";
 import Journeys from "./screens/Journeys";
 import SparkButton from "./components/SparkButton";
+import { clearSaved } from "./resume";
 import type { Idea, Stage } from "./types";
 
 type Tab = "notes" | "grow";
@@ -39,13 +40,25 @@ export default function App() {
   return (
     <div className="app">
       <header className="top">
-        <span className="brand">🌱 아이디어 정원</span>
+        {/* 어느 화면에서든 로고를 누르면 홈(기록하기)으로. 진행 위치는 남아 있어 "이어서 키우기"로 돌아온다 */}
+        <button
+          className="brand"
+          aria-label="홈으로"
+          onClick={() => {
+            setGrowing(null);
+            setTab("notes");
+            window.scrollTo({ top: 0 });
+          }}
+        >
+          🌱 아이디어 정원
+        </button>
         {/* 어느 화면에서든 떠오른 아이디어를 바로 적는다 */}
         <SparkButton key={`${growing?.id ?? 0}-${stage ?? ""}`} ideaId={tab === "grow" && stage ? growing?.id : undefined} stage={tab === "grow" ? stage ?? undefined : undefined} />
         <button
           className="link"
           onClick={async () => {
             auth.clear();
+            clearSaved();
             if (IS_DEMO) (await import("./demo/mockApi")).demoReset(); // 체험판은 나갈 때 기록을 지운다
             setNickname(null);
           }}

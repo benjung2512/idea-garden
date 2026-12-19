@@ -5,6 +5,7 @@ import { looksGuess, looksStuck } from "../components/StuckHelp";
 import type { Card, Idea, Lens, Mission, MissionKind, Question } from "../types";
 import { LENSES, LENS_KO } from "../types";
 import { DISCOVER_TOOLS, MISSION_KINDS, missionTemplate } from "../stuck";
+import { useSaved } from "../resume";
 
 type Screen =
   | { s: "q" }
@@ -44,7 +45,7 @@ export default function Discover({ idea, onNext }: { idea: Idea; onNext: () => v
   const [qs, setQs] = useState<Question[] | null>(null);
   const [cards, setCards] = useState<Card[]>([]);
   const [missions, setMissions] = useState<Mission[]>([]);
-  const [screen, setScreen] = useState<Screen>({ s: "q" });
+  const [screen, setScreen] = useSaved<Screen>(`idea-${idea.id}-discover-screen`, { s: "q" }); // 마지막으로 보던 화면
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const asking = useRef(false);
