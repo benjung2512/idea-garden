@@ -1,7 +1,7 @@
 """Deliver의 가장 작은 테스트.
 
 더블 다이아몬드의 Deliver는 '완성해서 내놓기'가 아니라 작게 시험해 보고, 안 되는 건 버리고 되는 건 다듬는 단계다.
-1) 테스트 계획: 가설 · 누구에게 몇 명(audience) · 할 일(시제품: 앱 없이 사람이 흉내 내도 됨)
+1) 테스트 계획: 가설 · 누구에게 몇 명(audience, 보여 줄 사람 없이 혼자 확인하면 SOLO_AUDIENCE) · 할 일(시제품: 앱 없이 사람이 흉내 내도 됨)
    · 성공 기준(미리 숫자로) · 실패하면 돌아갈 단계(선택지)
 2) 며칠 뒤(due_at) 앱이 "테스트 해 보셨어요?"라고 다시 묻는다
    → 결과(숫자) · 기준 달성(met) · 기억에 남는 반응(quote) · 배운 것 · 유지/수정/버리기
@@ -18,6 +18,9 @@ from app.core.db import get_db
 from app.core.security import current_user
 from app.models import Cluster, Idea, ProblemDefinition, Solution, SolutionTest, User
 from app.schemas import DueTestOut, TestIn, TestOut, TestPatch
+
+# 보여 줄 사람 없이 혼자 찾아보며 확인하는 테스트는 audience에 이 말을 저장한다 (frontend Grow.tsx SOLO와 같은 값)
+SOLO_AUDIENCE = "혼자 확인"
 
 router = APIRouter(tags=["deliver-tests"])
 

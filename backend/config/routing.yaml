@@ -51,6 +51,10 @@ routes:
     stage: develop
     tier: cheap
     prompt: scamper
+  widen:             # '생각 넓히기' 질문 10개를 문제 정의에 맞게 다시 쓰기 (정의마다 한 번)
+    stage: develop
+    tier: cheap
+    prompt: widen
   solution_group:    # 중복 해결책 정리 (임베딩 군집)
     stage: develop
     tier: light

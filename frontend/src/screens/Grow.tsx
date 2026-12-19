@@ -106,8 +106,12 @@ type TestDraft = { hypothesis: string; audience: string; action: string; success
 const EMPTY_DRAFT: TestDraft = { hypothesis: "", audience: "", action: "", success_criterion: "", on_fail: null };
 type TestField = { key: Exclude<keyof TestDraft, "on_fail">; title: string; sub?: string; placeholder: string; examples: string[] };
 
-/** 전달 질문: 가설 → 누구에게 몇 명 → 무엇을 보여 줄지 → 성공 기준. 앞에서 쓴 말을 다음 질문에 이어 붙인다. */
+/** 보여 줄 사람 없이 혼자 찾아보며 확인하는 테스트 (audience 칸에 이 말을 저장한다, backend SOLO_AUDIENCE와 같은 값) */
+const SOLO = "혼자 확인";
+
+/** 전달 질문: 가설 → 누구에게 몇 명(또는 혼자 확인) → 무엇을 해 볼지 → 성공 기준. 앞에서 쓴 말을 다음 질문에 이어 붙인다. */
 function testFields(def: Definition, d: TestDraft): TestField[] {
+  if (d.audience === SOLO) return soloTestFields(def, d);
   return [
     {
       key: "hypothesis",
@@ -139,6 +143,32 @@ function testFields(def: Definition, d: TestDraft): TestField[] {
         d.audience ? `${d.audience} 중 절반 이상이 실제로 신청한다` : "10명 중 5명 이상이 실제로 신청한다",
         "일주일 안에 3명 이상이 먼저 다시 찾는다",
       ],
+    },
+  ];
+}
+/** 혼자 확인: 누구에게 칸은 그대로 두고(SOLO), 할 일과 성공 기준을 혼자 할 수 있는 말로 묻는다. */
+function soloTestFields(def: Definition, d: TestDraft): TestField[] {
+  const [hypothesis, audience] = testFields(def, { ...d, audience: "" });
+  return [
+    hypothesis,
+    audience,
+    {
+      key: "action",
+      title: "혼자서 무엇을 찾아보거나 해 볼까요?",
+      sub: "다른 사람에게 보여 주지 않고도 가설을 확인할 수 있는 일이요.",
+      placeholder: "혼자 해 볼 일",
+      examples: [
+        "비슷한 서비스 3개를 찾아 후기에서 이 불편이 나오는지 보기",
+        `${def.who}가 모이는 커뮤니티에서 같은 불편을 말한 글 세기`,
+        "일주일 동안 내가 직접 이 방법대로 해 보기",
+      ],
+    },
+    {
+      key: "success_criterion",
+      title: "해 보기 전에 정해요. 무엇을 찾으면 성공인가요?",
+      sub: "숫자로 정해 두면 나중에 판단하기 쉬워요.",
+      placeholder: "무엇이 몇 개 나오면 성공",
+      examples: ["같은 불편을 말한 글이 10개 이상 있다", "비슷한 서비스 후기 중 3곳 이상에서 이 불편이 나온다", "일주일 중 5일 이상 이 방법을 계속 쓴다"],
     },
   ];
 }
@@ -180,9 +210,16 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
   const [draft, setDraft] = useState<TestDraft>(EMPTY_DRAFT);
   const [picked, setPicked] = useState<number | null>(null);
   const [widen, setWiden] = useState(() => Math.floor(Math.random() * WIDEN_QUESTIONS.length)); // 생각 넓히기 질문 번호
+  // 생각 넓히기 질문: 이 문제 정의에 맞게 다시 쓴 것. 받지 못하면 고정 문구(id 없음)
+  const [widenQs, setWidenQs] = useState<{ text: string; id?: number }[] | null>(null);
 
   // 처음 열 때: 결과를 적을 테스트가 있으면 그것부터, 아니면 해결책 쓰기
   useEffect(() => {
+    const fixed = WIDEN_QUESTIONS.map((text) => ({ text }));
+    api
+      .widenQuestions(def.id)
+      .then((qs) => setWidenQs(qs.length ? qs.map((q) => ({ text: q.question_text, id: q.id })) : fixed))
+      .catch(() => setWidenQs(fixed));
     api.solutions(def.id).then(async (ss) => {
       setSolutions(ss);
       const ts = (await Promise.all(ss.map((x) => api.tests(x.id)))).flat();
@@ -196,7 +233,8 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
     if (screen) nav.onStep(DEVELOP_SCREENS.includes(screen.s) ? "develop" : "deliver");
   }, [screen?.s]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!solutions || !screen) return <Loading text="불러오는 중…" />;
+  if (!solutions || !screen || !widenQs) return <Loading text="불러오는 중…" />;
+  const widenQ = widenQs[widen % widenQs.length];
 
   const sol = (id: number) => solutions.find((x) => x.id === id);
   async function add(text: string, qid?: number, type?: string) {
@@ -232,7 +270,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
         <Focus
           note={note}
           kicker={`발전 · 해결책 ${solutions.length}개`}
-          title={WIDEN_QUESTIONS[widen % WIDEN_QUESTIONS.length]}
+          title={widenQ.text}
           sub={`HMW: ${def.hmw_text}`}
           links={
             <>
@@ -271,7 +309,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
             button="심기"
             onSubmit={async (t) => {
               if (looksStuck(t)) return setScreen({ s: "stuck" });
-              await add(t);
+              await add(t, widenQ.id);
               setWiden((w) => w + 1); // 하나 심으면 다음 질문으로 생각을 넓힌다
             }}
           />
@@ -407,7 +445,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
         >
           <Answer
             key={f.key}
-            initial={draft[f.key]}
+            initial={f.key === "audience" && draft.audience === SOLO ? "" : draft[f.key]}
             placeholder={f.placeholder}
             examples={f.examples}
             button="다음"
@@ -417,6 +455,17 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
               setScreen(screen.i < fields.length - 1 ? { ...screen, i: screen.i + 1 } : { s: "onFail", sid: screen.sid });
             }}
           />
+          {f.key === "audience" && (
+            <button
+              className="ghost wide"
+              onClick={() => {
+                setDraft((d) => ({ ...d, audience: SOLO }));
+                setScreen({ ...screen, i: screen.i + 1 });
+              }}
+            >
+              보여 줄 사람 없이 혼자 확인할게요
+            </button>
+          )}
         </Focus>
       );
     }
@@ -491,7 +540,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
           title={screen.t.action}
           sub={
             <>
-              {screen.t.audience && <>누구에게: {screen.t.audience} · </>}성공 기준: {screen.t.success_criterion}
+              {screen.t.audience && <>{screen.t.audience === SOLO ? "혼자 확인" : `누구에게: ${screen.t.audience}`} · </>}성공 기준: {screen.t.success_criterion}
               <br />
               {today ? "해 보고 나서 결과를 적어 주세요." : `${due.toLocaleDateString("ko-KR")}에 결과를 물어볼게요.`}
             </>
@@ -532,6 +581,13 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
         replaceTest(nt);
         setScreen({ s: "result", t: nt, i: screen.i + 1 });
       };
+      const solo = t.audience === SOLO;
+      if (screen.i === 0 && solo)
+        return (
+          <Focus kicker={kicker} title="찾아보거나 해 보니, 무엇이 몇 개 나왔나요?" sub={`한 일: ${t.action} · 기준: ${t.success_criterion}`} links={later}>
+            <Answer key="result" initial={t.result ?? ""} placeholder="숫자 그대로" examples={["같은 불편을 말한 글 12개, 그중 4개는 가격 이야기"]} button="다음" onSubmit={saveText("result")} />
+          </Focus>
+        );
       if (screen.i === 0)
         return (
           <Focus
@@ -571,8 +627,8 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
         return (
           <Focus
             kicker={kicker}
-            title="가장 기억에 남는 반응이나 말 한마디는요?"
-            sub="들은 말 그대로, 표정이나 행동도 좋아요."
+            title={solo ? "가장 기억에 남는 글이나 장면은요?" : "가장 기억에 남는 반응이나 말 한마디는요?"}
+            sub={solo ? "찾은 글 그대로 옮겨도 좋아요." : "들은 말 그대로, 표정이나 행동도 좋아요."}
             links={
               <>
                 <button className="link small" onClick={() => setScreen({ s: "result", t, i: 3 })}>
@@ -582,7 +638,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
               </>
             }
           >
-            <Answer key="quote" initial={t.quote ?? ""} placeholder="들은 말 그대로" examples={["“가격부터 보여 주면 좋겠어요”"]} button="다음" onSubmit={saveText("quote")} />
+            <Answer key="quote" initial={t.quote ?? ""} placeholder={solo ? "찾은 글이나 장면 그대로" : "들은 말 그대로"} examples={solo ? [] : ["“가격부터 보여 주면 좋겠어요”"]} button="다음" onSubmit={saveText("quote")} />
           </Focus>
         );
       if (screen.i === 3)

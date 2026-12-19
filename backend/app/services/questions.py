@@ -223,13 +223,43 @@ async def ask_scamper(
     variables: dict,
     context_summary: str,
 ) -> list[QuestionLog]:
-    """SCAMPER 카드 여러 장을 한 번의 호출로 만들고, 카드마다 question_logs 한 행씩 남긴다.
+    """SCAMPER 카드 여러 장을 한 번의 호출로 만들고, 카드마다 question_logs 한 행씩 남긴다."""
+    return await ask_card_set(
+        db, state, user, "scamper", definition_id, types, {"types": ", ".join(types), **variables}, context_summary
+    )
+
+
+WIDEN_KEYS = ("no_money", "by_hand", "worse", "other_field", "child", "one_minute", "peers", "nearby", "million", "who_pays")
+
+
+async def ask_widen(
+    db: Session, state: AppState, user: User, definition_id: int, variables: dict, context_summary: str
+) -> list[QuestionLog]:
+    """발전 '생각 넓히기' 질문 10개를 문제 정의에 맞게 한 번의 호출로 다시 쓴다."""
+    spec = state.prompts.get(state.router.route("widen").prompt)
+    base = "\n".join(f"- {k}: {spec.fixed_map[k]}" for k in WIDEN_KEYS)
+    return await ask_card_set(
+        db, state, user, "widen", definition_id, list(WIDEN_KEYS), {"base": base, **variables}, context_summary
+    )
+
+
+async def ask_card_set(
+    db: Session,
+    state: AppState,
+    user: User,
+    question_type: str,
+    definition_id: int,
+    types: list[str],
+    variables: dict,
+    context_summary: str,
+) -> list[QuestionLog]:
+    """문제 정의 하나에 대한 질문 카드 여러 장(유형별 한 장)을 한 번의 호출로 만든다.
 
     빠지거나 검증에 실패한 카드는 그 유형의 고정 질문으로 채운다. 토큰·비용은 첫 카드에 기록한다.
     """
-    route = state.router.route("scamper")
+    route = state.router.route(question_type)
     spec = state.prompts.get(route.prompt)
-    prompt = state.prompts.build(route.prompt, types=", ".join(types), **variables)
+    prompt = state.prompts.build(route.prompt, **variables)
     notes = [route.reason]
     by_type: dict[str, str] = {}
     provider, model = "fixed", "fixed_questions"
@@ -255,7 +285,7 @@ async def ask_scamper(
         qlog = QuestionLog(
             user_id=user.id,
             stage=route.stage,
-            question_type="scamper",
+            question_type=question_type,
             target_type="definition",
             target_id=definition_id,
             context_summary=context_summary,

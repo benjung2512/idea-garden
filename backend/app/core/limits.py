@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, not_, select
 from sqlalchemy.orm import Session
 
 from app.models import QuestionLog
@@ -23,6 +23,8 @@ def questions_today(db: Session, user_id: int) -> int:
             QuestionLog.user_id == user_id,
             QuestionLog.created_at >= kst_day_start_utc(),
             QuestionLog.question_text != "",  # 판별·평가·초안 같은 구조화 로그는 질문이 아님
+            # '생각 넓히기' 10개는 한 번의 호출로 만들므로 토큰이 기록된 첫 행 하나만 센다
+            not_(and_(QuestionLog.question_type == "widen", QuestionLog.tokens_in == 0)),
         )
     ) or 0
 

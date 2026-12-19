@@ -34,6 +34,9 @@ class FakeProvider(Provider):
         elif pid == "scamper":
             types = [t.strip() for t in prompt.user.rsplit("만들 카드 유형:", 1)[-1].split(",")]
             out = {"cards": [{"type": t, "question": f"(가짜 {t}) 이걸 바꿔 본다면 어떨까요? #{random.randint(1, 999)}"} for t in types]}
+        elif pid == "widen":
+            keys = [line.split(":", 1)[0].lstrip("- ").strip() for line in prompt.user.split("기본 질문:", 1)[-1].strip().splitlines()]
+            out = {"cards": [{"type": k, "question": f"(가짜 {k}) 이 상황이라면 어떻게 풀 수 있을까요?"} for k in keys]}
         elif pid == "assumptions":
             out = {"assumptions": ["(가짜) 사람들이 이 문제를 자주 겪는다", "(가짜) 사람들이 기꺼이 써 본다", "(가짜) 적은 비용으로 만들 수 있다"]}
         elif pid == "one_line_card":
