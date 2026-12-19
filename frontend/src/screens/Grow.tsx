@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, ApiError } from "../api";
+import { api, ApiError, type RewardInfo } from "../api";
 import Scale from "../components/Scale";
 import OneLine from "../components/OneLine";
 import FeedCard from "../components/FeedCard";
@@ -800,7 +800,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
  * 리워드를 써야만 쓸 수 있다. 정리에 실패하면 리워드는 쓰지 않는다.
  */
 function Story({ def, links }: { def: Definition; links: React.ReactNode }) {
-  const [info, setInfo] = useState<{ balance: number; story_cost: number; per_idea: number; idea_daily_max: number } | null>(null);
+  const [info, setInfo] = useState<RewardInfo | null>(null);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -842,6 +842,7 @@ function Story({ def, links }: { def: Definition; links: React.ReactNode }) {
             <>
               <br />
               리워드가 부족해요. 아이디어를 하나 기록할 때마다 {info.per_idea}씩, 하루 {info.idea_daily_max}개까지 쌓여요.
+              발견 단계에서 평소 적던 쪽과 다른 영역의 문제 인식을 적으면 {info.new_area}씩 더 쌓여요 (하루 {info.new_area_daily_max}번).
             </>
           )}
         </>

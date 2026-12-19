@@ -33,6 +33,14 @@ class Settings(BaseSettings):
     reward_per_idea: int = 1
     reward_idea_daily_max: int = 3
     story_reward_cost: int = 5
+    # 새로운 영역 리워드 (베타 초기값, 미정): 발견 카드가 평소 내 생각보다 먼 쪽이면 적립. app/services/new_area.py 참고
+    reward_new_area: int = 2
+    new_area_daily_max: int = 2  # 하루 적립 횟수
+    new_area_min_chars: int = 15  # 이보다 짧은 글은 판단하지 않음
+    new_area_min_history: int = 10  # 지난 카드가 이만큼 쌓이기 전엔 판단하지 않음
+    new_area_history_window: int = 200  # 최근 몇 장과 비교할지
+    new_area_top_percent: float = 15.0  # 내 평소보다 이 %만큼 드물게 멀면 새로운 영역
+    new_area_topic_floor_percent: float = 5.0  # 주제와의 거리가 내 평소 하위 이 %보다 멀면 무관한 글로 보고 제외
 
     # 정보 피드: 비어 있으면 서버 시작 때 목업 사례(data/feed_seed/mock_cases.csv)를 넣는다
     feed_autoseed: bool = True

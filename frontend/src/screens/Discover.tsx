@@ -41,6 +41,11 @@ const open = (q?: Question) => !!q && !q.answer_text && q.feedback !== "skip";
  * 발견: 한 화면에 질문 하나. 답은 말 그대로 카드가 되고, 짐작이 섞이면 현장 미션 한 장을 권한다.
  * 모은 카드·남은 미션·다음 단계는 아래 작은 링크로만.
  */
+/** 평소 적던 쪽과 먼 카드였으면 알려 준다. 생각의 좋고 나쁨이 아니라 '어디로 가 봤는지'만 말한다. */
+function savedNote(base: string, card: Card) {
+  return card.new_area_reward ? `${base} · 🧭 평소와 다른 영역을 밟았어요 (리워드 +${card.new_area_reward})` : base;
+}
+
 export default function Discover({ idea, onNext }: { idea: Idea; onNext: () => void }) {
   const [qs, setQs] = useState<Question[] | null>(null);
   const [cards, setCards] = useState<Card[]>([]);
@@ -114,7 +119,7 @@ export default function Discover({ idea, onNext }: { idea: Idea; onNext: () => v
     const nq = await api.answer(q.id, text);
     const card = await api.addCard(idea.id, text, { question_log_id: q.id });
     setCards((cs) => [card, ...cs]);
-    setNote("📌 답을 카드로 저장했어요");
+    setNote(savedNote("📌 답을 카드로 저장했어요", card));
     replaceQ(nq);
     setScreen(lensOf(q) === "verify" || looksGuess(text) ? { s: "offer", q: nq } : { s: "q" });
   }
@@ -126,7 +131,7 @@ export default function Discover({ idea, onNext }: { idea: Idea; onNext: () => v
           현장 미션 결과 적기 ({todo.length})
         </button>
       )}
-      <button className="link small" onClick={() => setScreen({ s: "cards" })}>
+      <button className="link small" onClick={() => (setNote(""), setScreen({ s: "cards" }))}>
         모은 카드 {cards.length}장
       </button>
       {cards.length > 0 && (
@@ -155,7 +160,7 @@ export default function Discover({ idea, onNext }: { idea: Idea; onNext: () => v
           </>
         }
         links={
-          <button className="link small" onClick={() => setScreen({ s: "cards" })}>
+          <button className="link small" onClick={() => (setNote(""), setScreen({ s: "cards" }))}>
             모은 카드 {cards.length}장 보기
           </button>
         }
@@ -296,8 +301,9 @@ export default function Discover({ idea, onNext }: { idea: Idea; onNext: () => v
       <Focus
         kicker="발견"
         title={`모은 카드 ${cards.length}장`}
+        note={note}
         links={
-          <button className="link small" onClick={() => setScreen({ s: "q" })}>
+          <button className="link small" onClick={() => (setNote(""), setScreen({ s: "q" }))}>
             질문으로 돌아가기
           </button>
         }
@@ -316,6 +322,7 @@ export default function Discover({ idea, onNext }: { idea: Idea; onNext: () => v
           onSubmit={async (text) => {
             const c = await api.addCard(idea.id, text);
             setCards((cs) => [c, ...cs]);
+            setNote(c.new_area_reward ? savedNote("📌 카드를 심었어요", c) : "");
           }}
         />
       </Focus>
