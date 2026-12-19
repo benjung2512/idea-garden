@@ -8,6 +8,7 @@ import { looksStuck } from "../components/StuckHelp";
 import type { Definition, FailStage, FeedItem, OneLineCard, Question, Score, Solution, SolutionTest } from "../types";
 import { SCAMPER_KO } from "../types";
 import { DELIVER_TOOLS, DEVELOP_TOOLS, WIDEN_QUESTIONS } from "../stuck";
+import { loadSaved, saveNow, useSaved } from "../resume";
 
 export interface GrowNav {
   /** 테스트가 실패했을 때 발견·정의 단계로 돌아가기 */
@@ -20,12 +21,21 @@ export interface GrowNav {
 /** 발전·전달 단계: 이 주제에서 정의한 문제마다 해결책 → 고르기 → 한 문장 카드 */
 export default function Grow({ ideaId, nav }: { ideaId: number; nav: GrowNav }) {
   const [defs, setDefs] = useState<Definition[]>([]);
-  const [open, setOpen] = useState<Definition | null>(null);
+  // 열어 둔 문제 정의는 번호로 남겨 두고, 다시 열면 그 문제로 바로 들어간다
+  const [openId, setOpenId] = useSaved<number | null>(`idea-${ideaId}-def`, null);
+  const open = defs.find((d) => d.id === openId) ?? null;
+  const setOpen = (d: Definition | null) => setOpenId(d?.id ?? null);
+  const [loaded, setLoaded] = useState(false);
 
   function reload() {
-    api.definitions(ideaId).then(setDefs);
+    api.definitions(ideaId).then((ds) => {
+      setDefs(ds);
+      setLoaded(true);
+    });
   }
   useEffect(reload, [ideaId]);
+
+  if (!loaded && openId !== null) return <Loading text="불러오는 중…" />;
 
   if (open) {
     return (
@@ -202,18 +212,34 @@ type Screen =
 
 const DEVELOP_SCREENS = ["write", "stuck", "scamper", "borrowSimilar", "list"];
 
+/** 남겨 둔 화면을 지금 서버 내용에 맞춘다. 가리키던 해결책·테스트가 사라졌으면 버린다. */
+function restoreScreen(saved: Screen | undefined, ss: Solution[], ts: SolutionTest[]): Screen | null {
+  if (!saved || typeof saved !== "object" || !("s" in saved)) return null;
+  if ("sid" in saved && !ss.some((x) => x.id === saved.sid)) return null;
+  if ("t" in saved) {
+    const t = ts.find((x) => x.id === saved.t.id);
+    return t ? { ...saved, t } : null;
+  }
+  if (saved.s === "deliverStuck") {
+    const back = restoreScreen(saved.back, ss, ts);
+    return back ? { ...saved, back } : null;
+  }
+  return saved;
+}
+
 function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; onBack: () => void }) {
   const [solutions, setSolutions] = useState<Solution[] | null>(null);
   const [tests, setTests] = useState<SolutionTest[]>([]);
   const [screen, setScreen] = useState<Screen | null>(null);
   const [note, setNote] = useState("");
-  const [draft, setDraft] = useState<TestDraft>(EMPTY_DRAFT);
-  const [picked, setPicked] = useState<number | null>(null);
+  // 전달 질문에 적던 칸·고른 해결책도 남겨 두어, 다시 열면 이어서 쓴다
+  const [draft, setDraft] = useSaved<TestDraft>(`def-${def.id}-draft`, EMPTY_DRAFT);
+  const [picked, setPicked] = useSaved<number | null>(`def-${def.id}-picked`, null);
   const [widen, setWiden] = useState(() => Math.floor(Math.random() * WIDEN_QUESTIONS.length)); // 생각 넓히기 질문 번호
   // 생각 넓히기 질문: 이 문제 정의에 맞게 다시 쓴 것. 받지 못하면 고정 문구(id 없음)
   const [widenQs, setWidenQs] = useState<{ text: string; id?: number }[] | null>(null);
 
-  // 처음 열 때: 결과를 적을 테스트가 있으면 그것부터, 아니면 해결책 쓰기
+  // 처음 열 때: 마지막으로 보던 화면으로. 처음이면 결과를 적을 테스트부터, 아니면 해결책 쓰기
   useEffect(() => {
     const fixed = WIDEN_QUESTIONS.map((text) => ({ text }));
     api
@@ -224,10 +250,15 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
       setSolutions(ss);
       const ts = (await Promise.all(ss.map((x) => api.tests(x.id)))).flat();
       setTests(ts);
+      const saved = restoreScreen(loadSaved<Screen>(`def-${def.id}-screen`), ss, ts);
       const due = ts.find((t) => !t.decision && new Date(t.due_at).getTime() <= Date.now());
-      setScreen(due ? { s: "result", t: due, i: 0 } : { s: "write" });
+      setScreen(saved ?? (due ? { s: "result", t: due, i: 0 } : { s: "write" }));
     });
   }, [def.id]);
+
+  useEffect(() => {
+    if (screen) saveNow(`def-${def.id}-screen`, screen);
+  }, [screen, def.id]);
 
   useEffect(() => {
     if (screen) nav.onStep(DEVELOP_SCREENS.includes(screen.s) ? "develop" : "deliver");
