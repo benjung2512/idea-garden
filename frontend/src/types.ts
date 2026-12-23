@@ -6,7 +6,9 @@ export interface Card {
   is_solution_form: boolean | null;
   reverted_from: string | null;
   lens?: Lens | null;
+  /** "memo"면 단계를 하다 자유롭게 적은 생각 메모 (stage = 적은 단계) */
   source: string;
+  stage?: Stage;
   created_at: string;
   /** 방금 적은 카드가 평소 내 생각과 다른 영역이라 받은 리워드 (카드 추가 응답에서만) */
   new_area_reward?: number;

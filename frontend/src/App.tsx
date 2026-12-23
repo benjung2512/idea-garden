@@ -16,6 +16,7 @@ export default function App() {
   const [growing, setGrowing] = useState<Idea | null>(null); // 키우기 탭에서 열어 둔 기록
   const [stage, setStage] = useState<Stage | null>(null); // 키우는 주제의 지금 단계 (떠오른 아이디어 출처)
   const [limitHit, setLimitHit] = useState(false); // 체험판: 하루 질문 한도에 닿음
+  const [memoRev, setMemoRev] = useState(0); // 생각 메모가 바뀔 때마다 올려, 열린 단계의 카드를 다시 읽는다
   const [refresh, setRefresh] = useState(0); // 한도를 늘린 뒤 화면을 다시 불러오기
 
   useEffect(() => {
@@ -52,8 +53,13 @@ export default function App() {
         >
           🌱 아이디어 정원
         </button>
-        {/* 어느 화면에서든 떠오른 아이디어를 바로 적는다 */}
-        <SparkButton key={`${growing?.id ?? 0}-${stage ?? ""}`} ideaId={tab === "grow" && stage ? growing?.id : undefined} stage={tab === "grow" ? stage ?? undefined : undefined} />
+        {/* 키우는 중이면 이 주제에 메모, 아니면 새 아이디어로 적는다. 단계가 바뀌어도 쓰던 글은 남는다 */}
+        <SparkButton
+          key={tab === "grow" ? growing?.id ?? 0 : 0}
+          ideaId={tab === "grow" && stage ? growing?.id : undefined}
+          stage={tab === "grow" ? stage ?? undefined : undefined}
+          onMemo={() => setMemoRev((r) => r + 1)}
+        />
         <button
           className="link"
           onClick={async () => {
@@ -91,7 +97,7 @@ export default function App() {
             }}
           />
         )}
-        {tab === "grow" && <Journeys key={growing?.id ?? 0} open={growing} onOpen={setGrowing} onStage={setStage} />}
+        {tab === "grow" && <Journeys key={growing?.id ?? 0} open={growing} onOpen={setGrowing} onStage={setStage} memoRev={memoRev} />}
       </main>
       <nav className="tabs">
         <button className={tab === "notes" ? "on" : ""} onClick={() => setTab("notes")}>

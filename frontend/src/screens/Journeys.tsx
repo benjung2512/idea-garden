@@ -22,11 +22,14 @@ export default function Journeys({
   open,
   onOpen,
   onStage,
+  memoRev,
 }: {
   open: Idea | null;
   onOpen: (idea: Idea | null) => void;
   /** 지금 보고 있는 단계 (위쪽 "떠오른 아이디어 적기"가 출처로 남긴다) */
   onStage: (s: FlowStage | null) => void;
+  /** 위쪽에서 생각 메모가 바뀐 횟수. 바뀌면 카드 목록을 다시 읽는다 */
+  memoRev: number;
 }) {
   const [ideas, setIdeas] = useState<Idea[]>([]);
 
@@ -34,7 +37,7 @@ export default function Journeys({
     if (!open) api.ideas(true).then(setIdeas);
   }, [open]);
 
-  if (open) return <Journey idea={open} onBack={() => onOpen(null)} onStage={onStage} />;
+  if (open) return <Journey idea={open} onBack={() => onOpen(null)} onStage={onStage} memoRev={memoRev} />;
 
   return (
     <section>
@@ -53,7 +56,17 @@ export default function Journeys({
   );
 }
 
-function Journey({ idea, onBack, onStage }: { idea: Idea; onBack: () => void; onStage: (s: FlowStage | null) => void }) {
+function Journey({
+  idea,
+  onBack,
+  onStage,
+  memoRev,
+}: {
+  idea: Idea;
+  onBack: () => void;
+  onStage: (s: FlowStage | null) => void;
+  memoRev: number;
+}) {
   // 마지막으로 보던 단계로. 처음 여는 주제면 진행 상황에 맞는 단계로
   const [stage, setStage] = useSaved<Stage>(`idea-${idea.id}-stage`, () =>
     idea.definition_count > 0 ? "grow" : idea.cluster_count > 0 ? "define" : "discover",
@@ -79,8 +92,8 @@ function Journey({ idea, onBack, onStage }: { idea: Idea; onBack: () => void; on
           </button>
         ))}
       </div>
-      {stage === "discover" && <Discover idea={idea} onNext={() => setStage("define")} />}
-      {stage === "define" && <Define idea={idea} onGoGrow={() => setStage("grow")} />}
+      {stage === "discover" && <Discover idea={idea} memoRev={memoRev} onNext={() => setStage("define")} />}
+      {stage === "define" && <Define idea={idea} memoRev={memoRev} onGoGrow={() => setStage("grow")} />}
       {stage === "grow" && <Grow ideaId={idea.id} nav={{ onGoStage: setStage, onStep: setGrowStep }} />}
     </section>
   );

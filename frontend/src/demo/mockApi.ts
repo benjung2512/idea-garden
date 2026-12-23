@@ -233,7 +233,7 @@ function own<T extends { id: number; user_id: number }>(list: T[], uid: number, 
   if (!x || x.user_id !== uid) throw notFound(what);
   return x;
 }
-const cardOut = (c: Json) => ({ id: c.id, idea_id: c.idea_id ?? null, text: c.text, is_solution_form: c.is_solution_form, reverted_from: c.reverted_from, lens: c.lens ?? null, source: "user", created_at: c.created_at });
+const cardOut = (c: Json) => ({ id: c.id, idea_id: c.idea_id ?? null, text: c.text, is_solution_form: c.is_solution_form, reverted_from: c.reverted_from, lens: c.lens ?? null, source: c.source ?? "user", stage: c.stage ?? "discover", created_at: c.created_at });
 const clusterOut = (c: Json) => ({ id: c.id, idea_id: c.idea_id ?? null, name: c.name, statement: c.statement, card_ids: c.card_ids, created_at: c.created_at });
 const defOut = (d: Json) => { const { user_id, ...r } = d; return r; }; // eslint-disable-line @typescript-eslint/no-unused-vars
 const solOut = (s: Json) => { const { user_id, embedding, ...r } = s; return r; }; // eslint-disable-line @typescript-eslint/no-unused-vars
@@ -387,6 +387,15 @@ on("POST", "/ideas/:id/cards", (m, b, db, uid) => {
   }
   const c = newCard(db, uid, i.id, b.text);
   c.lens = lens;
+  return cardOut(c);
+});
+
+// 생각 메모: 질문과 상관없이 이 주제에 남기는 생각 (적은 단계를 함께)
+on("POST", "/ideas/:id/memos", (m, b, db, uid) => {
+  const i = growingIdea(db, uid, +m[1]);
+  const c = newCard(db, uid, i.id, b.text.trim());
+  c.source = "memo";
+  c.stage = b.stage;
   return cardOut(c);
 });
 
