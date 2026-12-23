@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class LoginIn(BaseModel):
@@ -57,6 +57,18 @@ class ProblemCardIn(BaseModel):
     question_log_id: int | None = None  # 이 카드가 답한 Discover 질문
 
 
+class MemoIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+    stage: Literal["discover", "define", "develop", "deliver"]  # 어느 단계에서 떠올랐는지
+
+    @field_validator("text")
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("메모가 비어 있어요")
+        return v.strip()
+
+
 class DiscoverAskIn(BaseModel):
     lens: LensKey | None = None  # 비우면 가장 덜 물어본 갈래
 
@@ -70,7 +82,8 @@ class CardOut(BaseModel):
     is_solution_form: bool | None
     reverted_from: str | None
     lens: str | None = None
-    source: str
+    source: str  # user | ai | memo (단계를 하다 자유롭게 적은 생각 메모)
+    stage: str = "discover"  # 메모면 적은 단계
     created_at: datetime
     # 이번에 적은 카드가 평소 내 생각과 다른 영역이라 리워드를 받았으면 그 양 (POST /ideas/{id}/cards에서만)
     new_area_reward: int = 0

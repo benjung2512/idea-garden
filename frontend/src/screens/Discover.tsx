@@ -46,7 +46,7 @@ function savedNote(base: string, card: Card) {
   return card.new_area_reward ? `${base} · 🧭 평소와 다른 영역을 밟았어요 (리워드 +${card.new_area_reward})` : base;
 }
 
-export default function Discover({ idea, onNext }: { idea: Idea; onNext: () => void }) {
+export default function Discover({ idea, onNext, memoRev }: { idea: Idea; onNext: () => void; memoRev: number }) {
   const [qs, setQs] = useState<Question[] | null>(null);
   const [cards, setCards] = useState<Card[]>([]);
   const [missions, setMissions] = useState<Mission[]>([]);
@@ -59,9 +59,12 @@ export default function Discover({ idea, onNext }: { idea: Idea; onNext: () => v
 
   useEffect(() => {
     api.discoverList(idea.id).then(setQs);
-    api.cards(idea.id).then(setCards);
     api.missions(idea.id).then(setMissions);
   }, [idea.id]);
+
+  useEffect(() => {
+    api.cards(idea.id).then(setCards);
+  }, [idea.id, memoRev]);
 
   const current = qs?.[qs.length - 1];
 
@@ -90,18 +93,20 @@ export default function Discover({ idea, onNext }: { idea: Idea; onNext: () => v
     ...cards.map((c) => c.lens).filter((l): l is Lens => !!l),
   ]);
   const missingLenses = LENSES.filter((l) => !covered.has(l.key)).map((l) => l.label);
-  const ready = (cards.length >= READY_CARDS && covered.size >= READY_LENSES) || cards.length >= READY_CARDS_ANY;
-  const suggestNow = ready && (snoozedAt === null || cards.length >= snoozedAt + ASK_AGAIN_AFTER);
+  // 메모는 세지 않는다: 자유롭게 적었다고 "넘어가자"는 제안이 앞당겨지면 안 된다
+  const counted = cards.filter((c) => c.source !== "memo").length;
+  const ready = (counted >= READY_CARDS && covered.size >= READY_LENSES) || counted >= READY_CARDS_ANY;
+  const suggestNow = ready && (snoozedAt === null || counted >= snoozedAt + ASK_AGAIN_AFTER);
 
   // 기준을 넘으면 질문 대신 "이제 넘어가도 될 것 같아요" 한 장을 보여 준다
   useEffect(() => {
     if (qs && screen.s === "q" && suggestNow) setScreen({ s: "ready" });
-  }, [qs, cards.length, screen.s, suggestNow]);
+  }, [qs, counted, screen.s, suggestNow]);
 
   function snooze() {
-    setSnoozedAt(cards.length);
+    setSnoozedAt(counted);
     try {
-      localStorage.setItem(snoozeKey(idea.id), String(cards.length));
+      localStorage.setItem(snoozeKey(idea.id), String(counted));
     } catch {
       /* 저장이 안 되면 이번 화면에서만 */
     }
@@ -313,6 +318,7 @@ export default function Discover({ idea, onNext }: { idea: Idea; onNext: () => v
             <li key={c.id}>
               {c.text}
               {c.lens && <span className="muted small"> · {LENS_KO[c.lens]}</span>}
+              {c.source === "memo" && <span className="muted small"> · 메모</span>}
             </li>
           ))}
         </ul>

@@ -108,7 +108,8 @@ def add_member(
         raise HTTPException(400, "같은 주제에서 발산한 카드만 묶을 수 있어요")
     if not any(m.problem_card_id == card.id for m in c.members):
         c.members.append(ClusterMember(problem_card_id=card.id, added_by=body.added_by))
-        card.stage = "define"
+        if card.source != "memo":  # 메모의 stage는 적은 단계라 그대로 둔다
+            card.stage = "define"
     db.commit()
     db.refresh(c)
     return to_out(c)

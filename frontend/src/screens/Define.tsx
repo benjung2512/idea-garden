@@ -19,7 +19,7 @@ import { useSaved } from "../resume";
  * Define 묶기: 비슷한 문제 인식 카드끼리 먼저 잇고(여러 장 고르기), 그다음 그 묶음을 부를 이름과 한 문장을 적는다.
  * 이미 만든 묶음에는 카드를 끌어 놓거나 골라서 더 넣을 수 있다. AI는 요청할 때만 힌트를 준다.
  */
-export default function Define({ idea, onGoGrow }: { idea: Idea; onGoGrow: () => void }) {
+export default function Define({ idea, onGoGrow, memoRev }: { idea: Idea; onGoGrow: () => void; memoRev: number }) {
   const [cards, setCards] = useState<Card[]>([]);
   const [clusters, setClusters] = useState<Cluster[]>([]);
   const [selected, setSelected] = useState<number[]>([]); // 탭으로 고른 카드들 (잇기 / 드래그 대안)
@@ -38,6 +38,18 @@ export default function Define({ idea, onGoGrow }: { idea: Idea; onGoGrow: () =>
   useEffect(() => {
     Promise.all([api.cards(idea.id).then(setCards), api.clusters(idea.id).then(setClusters)]).then(() => setLoaded(true));
   }, [idea.id]);
+
+  // 위쪽에서 생각 메모를 적거나 고치면 여기 카드에도 바로 보이게
+  useEffect(() => {
+    if (!memoRev) return;
+    api.cards(idea.id).then((cs) => {
+      const has = new Set(cs.map((c) => c.id));
+      setCards(cs);
+      setSelected((xs) => xs.filter((x) => has.has(x)));
+      setPending((ps) => ps.map((g) => g.filter((x) => has.has(x))).filter((g) => g.length));
+    });
+    api.clusters(idea.id).then(setClusters);
+  }, [memoRev]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const cardById = new Map(cards.map((c) => [c.id, c]));
   const clustered = new Set(clusters.flatMap((c) => c.card_ids));
@@ -251,6 +263,7 @@ function DraggableCard({
       className={`chip ${selected ? "selected" : ""} ${isDragging ? "dragging" : ""} ${inCluster ? "used" : ""}`}
     >
       {card.text}
+      {card.source === "memo" && <span className="memo-tag">메모</span>}
     </div>
   );
 }

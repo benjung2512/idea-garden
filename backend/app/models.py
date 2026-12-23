@@ -104,7 +104,7 @@ class ProblemCard(Base):
     lens: Mapped[str | None] = mapped_column(String(20), nullable=True)
     embedding: Mapped[list[float] | None] = mapped_column(Embedding, nullable=True)
     stage: Mapped[str] = mapped_column(String(20), default="discover")
-    source: Mapped[str] = mapped_column(String(10), default="user")  # user | ai
+    source: Mapped[str] = mapped_column(String(10), default="user")  # user | ai | memo (stage = 메모를 적은 단계)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

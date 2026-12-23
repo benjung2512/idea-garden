@@ -141,6 +141,7 @@ export const api = {
   cards: (ideaId: number) => req<Card[]>("GET", `/ideas/${ideaId}/cards`),
   addCard: (ideaId: number, text: string, from?: { lens?: Lens; question_log_id?: number }) =>
     req<Card>("POST", `/ideas/${ideaId}/cards`, { text, ...from }),
+  addMemo: (ideaId: number, text: string, stage: Stage) => req<Card>("POST", `/ideas/${ideaId}/memos`, { text, stage }),
   discoverList: (ideaId: number) => req<Question[]>("GET", `/ideas/${ideaId}/discover`),
   discoverAsk: (ideaId: number, lens?: Lens) => req<Question>("POST", `/ideas/${ideaId}/discover`, lens ? { lens } : {}),
   editCard: (id: number, text: string) => req<Card>("PATCH", `/cards/${id}`, { text }),

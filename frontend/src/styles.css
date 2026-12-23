@@ -1376,7 +1376,7 @@ main {
 .link-bar {
   position: sticky;
   bottom: 76px;
-  z-index: 5;
+  z-index: 4; /* 위쪽 메모 창(.top 안, 5)이 이 막대에 가리지 않게 */
   display: flex;
   align-items: center;
   gap: var(--s-2);
@@ -1475,6 +1475,31 @@ main {
   border-color: var(--action);
   background: var(--soft);
   font-size: var(--t-body);
+}
+
+/* 생각 메모: 정의의 카드 표시, 위쪽 메모 창의 지난 메모 목록 */
+.memo-tag {
+  margin-left: var(--s-2);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.memo-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 32vh;
+  overflow-y: auto;
+}
+.memo-list li {
+  padding: var(--s-2) 0;
+  border-top: 1px solid var(--line);
+  font-size: var(--t-small);
+  overflow-wrap: anywhere;
+}
+.memo-actions {
+  display: flex;
+  gap: var(--s-4);
 }
 
 /* ---------------- 마인드맵 ---------------- */
