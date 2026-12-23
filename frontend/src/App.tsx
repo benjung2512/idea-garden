@@ -3,17 +3,19 @@ import { api, auth, IS_DEMO } from "./api";
 import Login from "./screens/Login";
 import Notes from "./screens/Notes";
 import Journeys from "./screens/Journeys";
+import Mindmaps from "./screens/Mindmaps";
 import SparkButton from "./components/SparkButton";
-import { clearSaved } from "./resume";
+import { clearSaved, useSaved } from "./resume";
 import type { Idea, Stage } from "./types";
 
-type Tab = "notes" | "grow";
+type Tab = "notes" | "map" | "grow";
 
 export default function App() {
   const [nickname, setNickname] = useState<string | null>(null);
   const [checking, setChecking] = useState(!!auth.token);
   const [tab, setTab] = useState<Tab>("notes");
   const [growing, setGrowing] = useState<Idea | null>(null); // 키우기 탭에서 열어 둔 기록
+  const [mapId, setMapId] = useSaved<number | null>("open-map", null); // 마인드맵 탭에서 열어 둔 지도
   const [stage, setStage] = useState<Stage | null>(null); // 키우는 주제의 지금 단계 (떠오른 아이디어 출처)
   const [limitHit, setLimitHit] = useState(false); // 체험판: 하루 질문 한도에 닿음
   const [refresh, setRefresh] = useState(0); // 한도를 늘린 뒤 화면을 다시 불러오기
@@ -58,6 +60,7 @@ export default function App() {
           className="link"
           onClick={async () => {
             auth.clear();
+            setMapId(null);
             clearSaved();
             if (IS_DEMO) (await import("./demo/mockApi")).demoReset(); // 체험판은 나갈 때 기록을 지운다
             setNickname(null);
@@ -89,6 +92,21 @@ export default function App() {
               setGrowing(idea);
               setTab("grow");
             }}
+            onMap={(id) => {
+              setMapId(id);
+              setTab("map");
+            }}
+          />
+        )}
+        {tab === "map" && (
+          <Mindmaps
+            openId={mapId}
+            onOpen={setMapId}
+            onStart={(idea) => {
+              setGrowing(idea);
+              setTab("grow");
+              window.scrollTo({ top: 0 });
+            }}
           />
         )}
         {tab === "grow" && <Journeys key={growing?.id ?? 0} open={growing} onOpen={setGrowing} onStage={setStage} />}
@@ -96,6 +114,15 @@ export default function App() {
       <nav className="tabs">
         <button className={tab === "notes" ? "on" : ""} onClick={() => setTab("notes")}>
           기록하기
+        </button>
+        <button
+          className={tab === "map" ? "on" : ""}
+          onClick={() => {
+            if (tab === "map") setMapId(null); // 다시 누르면 목록으로
+            setTab("map");
+          }}
+        >
+          마인드맵
         </button>
         <button
           className={tab === "grow" ? "on" : ""}

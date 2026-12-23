@@ -222,3 +222,25 @@ export interface FeedItem {
   source_url: string | null;
   is_mock: boolean;
 }
+
+/** 마인드맵 가지. source: user(앱에서 씀) | me(대화에서 내가 한 말) | ai(대화에서 AI가 한 말) | file(그 밖의 글) */
+export interface MapNode {
+  id: number;
+  parent_id: number | null;
+  text: string;
+  note: string | null;
+  source: "user" | "me" | "ai" | "file";
+  idea_id: number | null;
+  card_id: number | null;
+}
+export interface MindmapSummary {
+  id: number;
+  title: string;
+  origin: "user" | "file";
+  node_count: number;
+  created_at: string;
+}
+export interface Mindmap extends MindmapSummary {
+  file_name: string | null;
+  nodes: MapNode[];
+}

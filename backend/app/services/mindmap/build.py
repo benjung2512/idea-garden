@@ -1,0 +1,267 @@
+"""나무 → 3단계 마인드맵 (중심 주제 / 큰 가지 / 작은 가지 + 근거 원문).
+
+원칙: 글에 이미 있는 구조와 순서를 먼저 쓴다. 층이 부족하거나 가지가 너무 많을 때만 임베딩으로 '이웃한 것끼리' 묶는다.
+(2026-12-23 실측: 뜻만으로 묶으면 거의 맞지 않고, 이웃 순서를 쓰면 크게 좋아진다.)
+제목은 지어내지 않고 원문에서 고른다.
+"""
+import re
+from pathlib import PurePath
+from typing import Callable
+
+import numpy as np
+
+from app.services.mindmap.parse import TITLE_MAX, Node, condense, clean_inline, parse_outline, sentences, split_turns
+
+Embed = Callable[[list[str]], np.ndarray]
+
+DEPTH = 3  # 중심 주제를 포함한 층 수
+MAIN = (3, 7)  # 큰 가지 수
+SUB = (2, 5)  # 문장만 있는 큰 가지를 나눌 때 작은 가지 수
+SUB_MAX = 10  # 원문 구조에서 온 작은 가지는 이만큼까지 그대로 둔다
+MIN_UNITS = 8  # 문장이 이보다 적으면 묶지 않고 그대로 가지로
+MAX_UNITS = 160  # 임베딩할 조각 상한. 넘으면 이웃 문장을 합친다
+NOTE_MAX = 1500
+
+
+# ---------------- 이웃끼리 묶기 ----------------
+def segment(vectors: np.ndarray, lo: int, hi: int) -> list[tuple[int, int]]:
+    """순서를 지키는 Ward 군집. [시작, 끝) 구간 목록. 개수는 lo~hi 중 합치는 비용이 가장 크게 뛰는 곳."""
+    n = len(vectors)
+    if n <= lo:
+        return [(i, i + 1) for i in range(n)]
+    x = vectors - vectors.mean(0)  # e5 계열은 값이 한곳에 몰려 평균을 빼야 차이가 드러난다
+    x = x / np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1e-9)
+    parts = [(i, i + 1, x[i]) for i in range(n)]  # 시작, 끝, 중심
+    snapshots: dict[int, list[tuple[int, int]]] = {}
+    cost_to_leave: dict[int, float] = {}  # k개에서 k-1개로 합칠 때 드는 비용
+    while len(parts) > 1:
+        k = len(parts)
+        costs = []
+        for (s1, e1, c1), (s2, e2, c2) in zip(parts, parts[1:]):
+            a, b = e1 - s1, e2 - s2
+            costs.append(a * b / (a + b) * float(np.sum((c1 - c2) ** 2)))
+        j = int(np.argmin(costs))
+        if k <= hi:
+            snapshots[k] = [(s, e) for s, e, _ in parts]
+            cost_to_leave[k] = costs[j]
+        if k == lo:
+            break
+        (s1, e1, c1), (s2, e2, c2) = parts[j], parts[j + 1]
+        a, b = e1 - s1, e2 - s2
+        parts[j : j + 2] = [(s1, e2, (c1 * a + c2 * b) / (a + b))]
+    # 여기서 더 합칠 때 비용이 가장 크게 뛰는 k. 한 문장짜리 외톨이 구간이 생기는 k는 되도록 피한다
+    ks = sorted(snapshots)
+    solid = [k for k in ks if min(e - s for s, e in snapshots[k]) >= 2] or ks
+    best = max(solid, key=lambda k: cost_to_leave[k] - cost_to_leave.get(k + 1, 0.0))
+    return snapshots[best]
+
+
+def nearest_center(vectors: np.ndarray) -> int:
+    return int(np.argmax(vectors @ vectors.mean(0)))
+
+
+# ---------------- 묶음 제목 ----------------
+_JOSA = re.compile(r"(?<=[가-힣]{2})(에게서|에서는|으로는|에서|에게|으로|까지|부터|처럼|보다|이나|마다|을|를|이|가|은|는|에|의|와|과|로|도|만)$")
+_NOT_TOPIC = set("사람 경우 때문 정도 이것 그것 저것 우리 자기 하나 모두 이상 이하 방법 문제 생각 부분 가지 다음 지금 오늘 매일 매주 다른 같은 있는 없는 하는 되는 것".split())
+
+
+def _nouns(sentence: str) -> dict[str, bool]:
+    """{낱말: 조사가 붙어 있었나}. 형태소 분석기(메모리 500MB 넘음) 대신 조사만 떼어 본다."""
+    out: dict[str, bool] = {}
+    for w in re.findall(r"[가-힣A-Za-z0-9]{2,}", sentence):
+        base = _JOSA.sub("", w)
+        if base not in _NOT_TOPIC and not base.isdigit():
+            out[base] = out.get(base, False) or base != w
+    return out
+
+
+def _group_title(units: list[str], vectors: np.ndarray, others: list[str]) -> str:
+    """묶음에서 되풀이되고 다른 묶음엔 드문 낱말. 없으면 한가운데 문장."""
+    seen = [_nouns(u) for u in units]
+    elsewhere = [_nouns(u) for u in others]
+    scores = {}
+    for w in {w for s in seen for w in s}:
+        inside = sum(w in s for s in seen)
+        # 두 문장 넘게 나오고, 조사가 붙은 적이 있어야 이름말로 본다
+        if inside < 2 or not any(s.get(w) for s in seen):
+            continue
+        share = inside / (inside + sum(w in s for s in elsewhere))
+        if share >= 0.6:
+            scores[w] = inside * share
+    if scores:
+        top = sorted(scores, key=lambda w: (-scores[w], next(i for i, s in enumerate(seen) if w in s)))[:2]
+        return " · ".join(top)
+    return condense(units[nearest_center(vectors)])
+
+
+# ---------------- 층 맞추기 ----------------
+def _all_text(n: Node) -> str:
+    return " ".join([n.title, *n.units, *(_all_text(c) for c in n.children)])
+
+
+def _outline_text(n: Node, depth: int = 0) -> list[str]:
+    pad = "  " * depth
+    lines = [f"{pad}- {n.title}", *(f"{pad}  {u}" for u in n.units if u != n.title)]
+    for c in n.children:
+        lines += _outline_text(c, depth + 1)
+    return lines
+
+
+def _from_units(units: list[str], who: str, embed: Embed, lo: int, hi: int) -> list[Node]:
+    """문장들만 있는 글 → 가지들. 적으면 문장 하나가 가지 하나."""
+    if len(units) < MIN_UNITS:
+        return [Node(t := condense(u), [] if t == u.strip(" .") else [u], who=who) for u in units]
+    if len(units) > MAX_UNITS:
+        step = -(-len(units) // MAX_UNITS)
+        units = [" ".join(units[i : i + step]) for i in range(0, len(units), step)]
+    v = embed(units)
+    out = []
+    for s, e in segment(v, lo, hi):
+        out.append(Node(_group_title(units[s:e], v[s:e], units[:s] + units[e:]), units[s:e], who=who))
+    return out
+
+
+def _group(nodes: list[Node], embed: Embed, lo: int, hi: int) -> list[Node]:
+    """가지가 너무 많으면 이웃한 것끼리 묶어 한 층 위를 만든다."""
+    v = embed([_all_text(n)[:200] for n in nodes])
+    out = []
+    for s, e in segment(v, lo, hi):
+        part = nodes[s:e]
+        if len(part) == 1:
+            out.append(part[0])
+            continue
+        joined = " · ".join(p.title for p in part)
+        if len(joined) > TITLE_MAX:
+            joined = f"{part[nearest_center(v[s:e])].title} 외 {len(part) - 1}"
+        out.append(Node(joined, children=part, who=part[0].who))
+    return out
+
+
+def _lift(n: Node) -> Node:
+    """가지가 하나뿐인 층은 접는다 (글 전체를 감싼 큰 제목 등)."""
+    while len(n.children) == 1 and n.children[0].children:
+        only = n.children[0]
+        n = Node(n.title or only.title, [*n.units, *only.units], only.children, n.who)
+    return n
+
+
+def fit_levels(root: Node, embed: Embed) -> Node:
+    root = _lift(root)
+    mains = root.children
+    if len(mains) < 2:
+        units = root.units + [u for m in mains for u in ([m.title] if not m.units else m.units)]
+        mains = _from_units(units, root.who, embed, *MAIN)
+        root = Node(root.title, [], mains, root.who)
+    if len(mains) > MAIN[1]:
+        mains = _group(mains, embed, *MAIN)
+    for m in mains:
+        if not m.children and len(m.units) >= 2:
+            subs = _from_units(m.units, m.who, embed, *SUB)
+            if len(subs) >= 2:
+                m.children = subs
+                m.units = []
+        if len(m.children) > SUB_MAX:
+            m.children = _group(m.children, embed, *SUB)
+        for sub in m.children:  # 3층 아래는 근거로 접는다
+            if sub.children:
+                sub.units += [line for c in sub.children for line in _outline_text(c)]
+                sub.children = []
+    root.children = mains
+    return root
+
+
+# ---------------- 대화 ----------------
+_FOLLOW_UP = re.compile(
+    r"^(응|어|네|넵|예|좋아|좋네|그래|오케이|ok|okay|yes|ㅇㅇ|ㅇㅋ|계속|이어서|다음|더|고마워|감사|맞아|오+|와+)", re.IGNORECASE
+)
+
+
+def _dialogue(turns) -> Node:
+    """질문 하나와 그 답을 큰 가지 하나로. '응 계속해줘' 같은 짧은 이어가기는 앞 가지에 붙인다."""
+    root = Node("", who="me")
+    for t in turns:
+        if t.who == "me":
+            said = [s for line in t.text.split("\n") if line.strip() for s in sentences(clean_inline(line))]
+            if not said:
+                continue
+            short = len(re.sub(r"\W", "", t.text)) <= 14 and _FOLLOW_UP.match(t.text.strip())
+            if short and root.children:
+                continue
+            # 부탁이 담긴 마지막 문장보다 첫 문장이 주제일 때가 많다
+            node = Node(condense(t.text), who="me")
+            if len(said) > 1 or node.title != said[0].strip(" ."):
+                node.units = said
+            # 길게 적은 내 생각은 AI 답과 나란히 작은 가지로 남긴다
+            if len(said) >= 3:
+                node.children = [Node(condense(s), [s], who="me") for s in said[1:4]]
+            root.children.append(node)
+        else:
+            answer = _lift(parse_outline(t.text, who="ai"))
+            if not root.children:
+                root.children.append(Node(condense(t.text), who="ai"))
+            q = root.children[-1]
+            if answer.children:
+                q.children += answer.children
+                if answer.units:
+                    q.units += [f"AI: {u}" for u in answer.units]
+            else:
+                q.children += [Node(condense(u), [u], who="ai") for u in answer.units]
+    if len(root.children) == 1:  # 질문이 하나면 그 질문이 중심 주제
+        root = root.children[0]
+    return root
+
+
+_GENERIC_NAME = re.compile(
+    r"^[\s\d_.-]*(chat|chatgpt|claude|gemini|conversation|untitled|new|대화|대화내용|제목 ?없음|새 ?텍스트 ?문서|메모|노트|note|text|txt|download|export|kakaotalk)?[\s\d_().-]*$",
+    re.IGNORECASE,
+)
+
+
+def _topic(root: Node, file_name: str | None, preamble: str) -> str:
+    """중심 주제: 글 맨 앞의 큰 제목 → 파일 이름 → 첫 큰 가지."""
+    if m := re.search(r"^\s*#{1,2}\s+(.+)$", preamble, re.MULTILINE):
+        return condense(m.group(1))
+    if root.title:
+        return root.title
+    stem = re.sub(r"[_]+", " ", PurePath(file_name).stem).strip() if file_name else ""
+    if re.search(r"[가-힣]{2}|[A-Za-z]{3}", stem) and not _GENERIC_NAME.match(stem):
+        return condense(stem)
+    return root.children[0].title if root.children else "새 마인드맵"
+
+
+def _note(n: Node) -> str | None:
+    text = "\n".join(u for u in n.units if u.strip(" .") != n.title).strip()
+    return (text[:NOTE_MAX].rstrip() + "…" if len(text) > NOTE_MAX else text) or None
+
+
+def _dedupe(nodes: list[Node]) -> list[Node]:
+    seen: dict[str, Node] = {}
+    for n in nodes:
+        if not n.title:
+            continue
+        key = re.sub(r"\W", "", n.title)
+        if key in seen:
+            seen[key].units += n.units
+            seen[key].children += n.children
+        else:
+            seen[key] = n
+    return list(seen.values())
+
+
+def build_map(text: str, file_name: str | None, embed: Embed) -> Node:
+    """완성된 마인드맵의 뿌리. units는 화면에 '근거'로 보여 줄 원문 한 덩어리(0~1개)."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\ufeff", "").replace("\u00a0", " ").replace("\x00", "")
+    preamble, turns = split_turns(text)
+    root = _dialogue(turns) if turns else parse_outline(text)
+    root = fit_levels(root, embed)
+    root.title = _topic(root, file_name, preamble if turns else "")
+
+    def finish(n: Node):
+        n.children = _dedupe(n.children)
+        note = _note(n)
+        n.units = [note] if note else []
+        for c in n.children:
+            finish(c)
+
+    finish(root)
+    return root

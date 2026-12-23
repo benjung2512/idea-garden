@@ -9,3 +9,4 @@
 **/*.db
 backend/prompts/eval/results
 .git
+backend/models

@@ -1,0 +1,244 @@
+"""글 → 나무. 제목(#), 굵은 줄, 번호·글머리표와 들여쓰기, 대화의 말한 사람 표시를 읽는다. AI 없음."""
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Node:
+    """가지 하나. who: me(대화에서 내가 한 말) | ai(대화에서 AI가 한 말) | file(그 밖의 글)."""
+
+    title: str
+    units: list[str] = field(default_factory=list)  # 이 가지에 바로 딸린 문장들 (원문)
+    children: list["Node"] = field(default_factory=list)
+    who: str = "file"
+
+
+@dataclass
+class Turn:
+    who: str  # me | ai
+    text: str
+
+
+# ---------------- 대화 읽기 ----------------
+_ME = r"나의 말|내가 한 말|나|사용자|유저|질문|말씀하신 내용|You said|You|User|Human|Me|Prompt|Q"
+_AI = (
+    r"ChatGPT의 말|챗GPT의 말|Gemini의 응답|ChatGPT said|Claude said|Gemini said|Claude responded|"
+    r"ChatGPT|챗GPT|챗지피티|GPT[-\w.]*|Claude|클로드|Gemini|제미나이|Copilot|코파일럿|Perplexity|퍼플렉시티|"
+    r"Grok|뤼튼|클로바X|AI|Assistant|Response|답변|Bot|A"
+)
+_DECOR = r"[\s#>*_\[\]🧑👤🤖💬🙋]*"
+# "나: 안녕" · "**ChatGPT:** …" · "## User" · "나의 말:" (표시만 있는 줄)
+_ROLE = re.compile(
+    rf"^{_DECOR}(?:(?P<me>{_ME})|(?P<ai>{_AI}))[\s*_\]]*(?:[:：][\s*_]*(?P<rest>.*)|(?P<alone>))$", re.IGNORECASE
+)
+# 한 글자 표시는 콜론이 있을 때만 믿는다 ("나"로만 된 줄은 흔한 글일 수 있다)
+_NEEDS_COLON = {"나", "me", "q", "a", "ai", "질문", "답변", "you", "bot", "prompt", "response"}
+_FENCE = re.compile(r"^\s*(```|~~~)")
+
+
+def split_turns(text: str) -> tuple[str, list[Turn]]:
+    """(첫 발화 앞의 글, 발화 목록). 대화가 아니면 발화 목록이 비어 있다."""
+    lines = text.split("\n")
+    found: list[tuple[int, str, str, str]] = []  # 줄 번호, me|ai, 표시, 나머지
+    fenced = False
+    for i, line in enumerate(lines):
+        if _FENCE.match(line):
+            fenced = not fenced
+        if fenced:
+            continue
+        m = _ROLE.match(line)
+        if not m:
+            continue
+        who = "me" if m.group("me") else "ai"
+        label = (m.group("me") or m.group("ai")).lower()
+        heading = line.lstrip().startswith("#")
+        if m.group("rest") is None and label in _NEEDS_COLON and not heading:
+            continue
+        found.append((i, who, label, m.group("rest") or ""))
+
+    # AI 답 속의 "질문: …"에 속지 않게, 역할마다 가장 자주 나온 표시 하나만 쓴다
+    labels = {}
+    for who in ("me", "ai"):
+        counts = Counter(f[2] for f in found if f[1] == who)
+        if not counts:
+            return text, []
+        labels[who] = counts.most_common(1)[0][0]
+    marks = [f for f in found if f[2] == labels[f[1]]]
+
+    turns: list[Turn] = []
+    for n, (i, who, _, rest) in enumerate(marks):
+        end = marks[n + 1][0] if n + 1 < len(marks) else len(lines)
+        body = "\n".join([rest, *lines[i + 1 : end]]).strip()
+        if not body:
+            continue
+        if turns and turns[-1].who == who:
+            turns[-1].text += "\n\n" + body
+        else:
+            turns.append(Turn(who, body))
+    return "\n".join(lines[: marks[0][0]]).strip(), turns
+
+
+# ---------------- 문장 다듬기 ----------------
+_AI_FILLER = re.compile(
+    r"^(좋은 질문|훌륭한 질문|물론(이|입|이에)|네[,!. ]|알겠습니다|좋습니다|좋아요|도움이 되(셨|었)|"
+    r"(더 )?궁금한 (점|것)|원하(시면|신다면)|필요하(시면|신다면)|추가로 (궁금|필요)|언제든|"
+    r"Sure|Certainly|Of course|Great question|Let me know)",
+    re.IGNORECASE,
+)
+
+
+def clean_inline(s: str) -> str:
+    s = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", s)  # 링크는 글자만
+    s = re.sub(r"【[^】]*】|\[\^?\d+\]", "", s)  # 출처 표시
+    s = re.sub(r"(\*\*|__|`|~~)", "", s)
+    s = re.sub(r"(?<!\w)\*(\S.*?\S|\S)\*(?!\w)", r"\1", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def sentences(paragraph: str) -> list[str]:
+    parts = [p.strip() for p in re.split(r"(?<=[.!?。…])[\"'”’)]?\s+", paragraph) if p.strip()]
+    out: list[str] = []
+    for p in parts:
+        if out and len(p) < 8:  # "네." 같은 토막은 앞 문장에 붙인다
+            out[-1] += " " + p
+        else:
+            out.append(p)
+    return out
+
+
+_REQUEST_TAIL = re.compile(
+    r"\s*(?:에 대해서?|에 관해서?|(?:에 |와 |과 )?관련해서?|좀|한번|자세히|간단히)*\s*"
+    r"(?:(?P<noun>추천|정리|설명|비교|요약|분석|조사|제안|작성|번역|검토|계획)(?:을|를)?\s*(?:좀\s*)?해|알려|말해|가르쳐|찾아|보여|도와)\s*"
+    r"(?:줘|줘요|주세요|주라|줄래|줄래요|줄 수 있어|줄 수 있나요|주실 수 있나요|봐|봐줘)[\s?!.~]*$"
+)
+TITLE_MAX = 40
+
+
+def condense(text: str, limit: int = TITLE_MAX) -> str:
+    """원문을 짧은 제목으로. 말을 지어내지 않고 첫 문장에서 부탁하는 말끝만 뗀다."""
+    parts = sentences(clean_inline(text)) or [clean_inline(text)]
+    s = parts[0]
+    m = _REQUEST_TAIL.search(s)
+    if m and m.start() >= 2:
+        s = f"{s[: m.start()].strip()} {m.group('noun') or ''}".strip()
+        s = s if m.group("noun") else re.sub(r"(?<=[가-힣]{2})[을를]$", "", s)
+    s = s.strip(" .。,:：-–—·")
+    if len(s) <= limit:
+        return s
+    cut = s[:limit].rsplit(" ", 1)[0] if " " in s[: limit] else s[:limit]
+    return cut.rstrip(" ,.·") + "…"
+
+
+# ---------------- 글의 뼈대 읽기 ----------------
+_HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.+?)\s*#*$")
+_CHAPTER = re.compile(r"^\s*(제\s*\d+\s*[장절]|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+[.)])\s*(.*)$")
+_BOLD_LINE = re.compile(r"^\s*(?:\*\*|__)([^*_]{2,60})(?:\*\*|__)\s*[:：]?\s*$")
+_ITEM = re.compile(
+    r"^(?P<indent>\s*)(?:(?P<bullet>[-*+•·▪◦○●■□▶])|(?P<num>\d{1,2}[.)]|\(\d{1,2}\)|[①-⑳])|(?P<ko>[가나다라마바사아자차카타파하][.)]))"
+    r"(?:(?<=[①-⑳])\s*|\s+)(?P<text>\S.*)$"
+)
+_RULE = re.compile(r"^\s*([-*_=]\s*){3,}$")
+_TABLE_RULE = re.compile(r"^\s*\|?[\s:|-]+\|?\s*$")
+_LEAD = re.compile(r"^(?:\*\*|__)(?P<bold>[^*]{2,40}?)[:：]?(?:\*\*|__)\s*[:：–—-]?\s*(?P<rest>.*)$")
+_COLON = re.compile(r"^(?P<head>[^:：.!?]{2,30})[:：]\s+(?P<rest>\S.*)$")
+
+
+def _item_node(raw: str, who: str) -> Node:
+    """목록 한 줄 → 가지. '제목: 설명' 꼴이면 앞만 제목으로."""
+    m = _LEAD.match(raw.strip()) or None
+    if m:
+        head, rest = clean_inline(m.group("bold")), clean_inline(m.group("rest"))
+        return Node(condense(head), sentences(rest), who=who)
+    text = clean_inline(raw)
+    m = _COLON.match(text)
+    if m:
+        return Node(condense(m.group("head")), sentences(m.group("rest")), who=who)
+    title = condense(text)
+    return Node(title, [] if title == text.strip(" .") else [text], who=who)
+
+
+def parse_outline(text: str, who: str = "file") -> Node:
+    """제목·목록 구조를 나무로. 구조가 없으면 units만 채워진 뿌리 하나."""
+    root = Node("", who=who)
+    heads: list[tuple[int, Node]] = [(0, root)]  # 열려 있는 제목들 (깊이, 가지)
+    items: list[tuple[int, str, Node]] = []  # 열려 있는 목록들 (들여쓰기, 표시 종류, 가지)
+    para: list[str] = []
+    fenced = False
+    blank = True
+
+    def flush():
+        nonlocal para
+        if para:
+            target = items[-1][2] if items else heads[-1][1]
+            for s in sentences(clean_inline(" ".join(para))):
+                if not (who == "ai" and _AI_FILLER.match(s)):
+                    target.units.append(s)
+        para = []
+
+    def open_heading(level: int, title: str):
+        nonlocal items
+        flush()
+        items = []
+        while heads[-1][0] >= level:
+            heads.pop()
+        node = Node(condense(title), who=who)
+        heads[-1][1].children.append(node)
+        heads.append((level, node))
+
+    for line in text.split("\n"):
+        if _FENCE.match(line):
+            flush()
+            fenced = not fenced
+            continue
+        if fenced:  # 코드는 마인드맵에 넣지 않는다
+            continue
+        if not line.strip():
+            flush()
+            blank = True
+            continue
+        if _RULE.match(line):
+            flush()
+            items = []
+            blank = True
+            continue
+        if m := _HEADING.match(line):
+            # "## 1. 준비물"처럼 제목에 붙은 번호는 뗀다
+            open_heading(len(m.group(1)), re.sub(r"^\d{1,2}[.)]\s+", "", clean_inline(m.group(2))))
+        elif m := _CHAPTER.match(line):
+            open_heading(1, clean_inline(m.group(2)) or m.group(1))
+        elif m := _BOLD_LINE.match(line):
+            open_heading(7, re.sub(r"^\d{1,2}[.)]\s+", "", clean_inline(m.group(1))))
+        elif m := _ITEM.match(line):
+            flush()
+            indent = len(m.group("indent").expandtabs(4))
+            kind = "bullet" if m.group("bullet") else "num" if m.group("num") else "ko"
+            while items and items[-1][0] > indent:
+                items.pop()
+            # 같은 들여쓰기에 같은 표시가 열려 있으면 형제, 표시가 다르면 그 아래 ("1. …" 밑의 "- …")
+            for n, (ind, k, _) in enumerate(items):
+                if ind == indent and k == kind:
+                    items = items[:n]
+                    break
+            node = _item_node(m.group("text"), who)
+            (items[-1][2] if items else heads[-1][1]).children.append(node)
+            items.append((indent, kind, node))
+        else:
+            s = line.strip()
+            if s.startswith("|"):
+                flush()
+                if not _TABLE_RULE.match(s):
+                    para = [" · ".join(c.strip() for c in s.strip("|").split("|") if c.strip())]
+                    flush()
+                blank = False
+                continue
+            # 글머리표 목록이 끝나고 새 문단이 시작되면 목록 밖의 글이다
+            if blank and items and items[-1][1] == "bullet" and not line.startswith((" ", "\t")):
+                items = []
+            # 줄마다 한 생각씩 적은 메모는 줄을 잇지 않는다 (긴 줄이 문장 중간에서 끊겼을 때만 잇는다)
+            if para and (len(para[-1]) < 35 or re.search(r"[.!?…다요음함죠]$", para[-1])):
+                flush()
+            para.append(s)
+        blank = False
+    flush()
+    return root
