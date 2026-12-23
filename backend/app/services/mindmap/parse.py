@@ -3,6 +3,12 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 
+from app.services.mindmap.words import NAME_MAX, shorten, split_spoken
+
+
+class Opening(str):
+    """빈 줄 다음에 새로 시작하는 문단의 첫 문장. 글쓴이가 직접 나눈 자리라 묶을 때 가장 믿는다."""
+
 
 @dataclass
 class Node:
@@ -81,7 +87,7 @@ def split_turns(text: str) -> tuple[str, list[Turn]]:
 
 # ---------------- 문장 다듬기 ----------------
 _AI_FILLER = re.compile(
-    r"^(좋은 질문|훌륭한 질문|물론(이|입|이에)|네[,!. ]|알겠습니다|좋습니다|좋아요|도움이 되(셨|었)|"
+    r"^(좋은 (질문|생각|아이디어|방향)|훌륭한 질문|맞습니다|맞아요|충분히 가능|가능성이 (있|높)은? ?는? ?아이디어|물론(이|입|이에)|네[,!. ]|알겠습니다|좋습니다|좋아요|도움이 되(셨|었)|"
     r"(더 )?궁금한 (점|것)|원하(시면|신다면)|필요하(시면|신다면)|추가로 (궁금|필요)|언제든|"
     r"Sure|Certainly|Of course|Great question|Let me know)",
     re.IGNORECASE,
@@ -130,6 +136,18 @@ def condense(text: str, limit: int = TITLE_MAX) -> str:
     return cut.rstrip(" ,.·") + "…"
 
 
+_SENTENCE_END = re.compile(r"(다|요|죠|까|어|아|고|지만|는데|은데|음|함|네|야|거든|지|더라|데|듯|해|돼)[.!?…]*$")
+
+
+def name_of(text: str) -> str:
+    """가지 제목. 이름처럼 짧은 말은 그대로, 문장이면 줄인다."""
+    title = condense(text)
+    if len(title) <= NAME_MAX and not _SENTENCE_END.search(title):
+        return title
+    first = (sentences(clean_inline(text)) or [text])[0]
+    return shorten(re.sub(r"^말씀하신 (것|대로|바와)\S* ", "", first)) or title
+
+
 # ---------------- 글의 뼈대 읽기 ----------------
 _HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.+?)\s*#*$")
 _CHAPTER = re.compile(r"^\s*(제\s*\d+\s*[장절]|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+[.)])\s*(.*)$")
@@ -149,12 +167,12 @@ def _item_node(raw: str, who: str) -> Node:
     m = _LEAD.match(raw.strip()) or None
     if m:
         head, rest = clean_inline(m.group("bold")), clean_inline(m.group("rest"))
-        return Node(condense(head), sentences(rest), who=who)
+        return Node(name_of(head), sentences(rest), who=who)
     text = clean_inline(raw)
     m = _COLON.match(text)
     if m:
-        return Node(condense(m.group("head")), sentences(m.group("rest")), who=who)
-    title = condense(text)
+        return Node(name_of(m.group("head")), sentences(m.group("rest")), who=who)
+    title = name_of(text)
     return Node(title, [] if title == text.strip(" .") else [text], who=who)
 
 
@@ -166,14 +184,17 @@ def parse_outline(text: str, who: str = "file") -> Node:
     para: list[str] = []
     fenced = False
     blank = True
+    opening = False  # 지금 문단이 빈 줄 다음에 시작했나
 
     def flush():
         nonlocal para
         if para:
             target = items[-1][2] if items else heads[-1][1]
-            for s in sentences(clean_inline(" ".join(para))):
+            first = opening
+            for s in (p for s in sentences(clean_inline(" ".join(para))) for p in split_spoken(s)):
                 if not (who == "ai" and _AI_FILLER.match(s)):
-                    target.units.append(s)
+                    target.units.append(Opening(s) if first else s)
+                    first = False
         para = []
 
     def open_heading(level: int, title: str):
@@ -238,6 +259,8 @@ def parse_outline(text: str, who: str = "file") -> Node:
             # 줄마다 한 생각씩 적은 메모는 줄을 잇지 않는다 (긴 줄이 문장 중간에서 끊겼을 때만 잇는다)
             if para and (len(para[-1]) < 35 or re.search(r"[.!?…다요음함죠]$", para[-1])):
                 flush()
+            if not para:
+                opening = blank
             para.append(s)
         blank = False
     flush()
