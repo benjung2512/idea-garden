@@ -1,0 +1,252 @@
+import { useEffect, useRef, useState } from "react";
+import { api, ApiError, IS_DEMO } from "../api";
+import { saveNow, useSaved } from "../resume";
+import type { ExtractJob, ExtractOptions } from "../types";
+
+const MAX_CHARS = 100_000; // backend MINDMAP_TEXT_MAX
+const PHOTO_SIDE = 2000; // 서버가 읽는 크기. 폰에서 미리 줄여 올리면 빠르고, 아이폰 heic도 jpg가 된다
+const TEXT_FILE = /\.(txt|md|markdown)$/i;
+const PHOTO = /\.(jpe?g|png|webp|bmp|heic|heif)$/i;
+const AUDIO = /\.(m4a|mp3|wav|aac|ogg|oga|opus|webm|flac|amr|3gp|mp4)$/i;
+const ACCEPT = {
+  text: ".txt,.md,.markdown,text/plain,text/markdown,.docx,.pdf,.hwpx",
+  photo: "image/*",
+  audio: "audio/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.webm,.flac,.amr,.3gp",
+};
+
+/** 확인을 기다리는 글. 다시 열어도 남도록 이 기기에만 둔다. */
+interface Draft {
+  text: string;
+  name?: string;
+  unsure: string[];
+  notes: string[];
+  hasAudio: boolean;
+}
+
+/** 텍스트 파일 읽기: UTF-8이 아니면 옛 윈도우 한글(CP949)로 다시 읽는다 */
+async function readText(file: File): Promise<string> {
+  const buf = await file.arrayBuffer();
+  const head = new Uint8Array(buf.slice(0, 2));
+  if (head[0] === 0xff && head[1] === 0xfe) return new TextDecoder("utf-16le").decode(buf);
+  if (head[0] === 0xfe && head[1] === 0xff) return new TextDecoder("utf-16be").decode(buf);
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(buf);
+  } catch {
+    return new TextDecoder("euc-kr").decode(buf);
+  }
+}
+
+async function shrinkPhoto(file: File): Promise<{ body: Blob; name: string }> {
+  try {
+    const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+    const scale = Math.min(1, PHOTO_SIDE / Math.max(bmp.width, bmp.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bmp.width * scale);
+    canvas.height = Math.round(bmp.height * scale);
+    canvas.getContext("2d")!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    bmp.close();
+    const body = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, "image/jpeg", 0.92));
+    if (body) return { body, name: file.name.replace(/\.[^.]+$/, "") + ".jpg" };
+  } catch {
+    /* 이 브라우저가 못 여는 사진은 그대로 보내고, 서버가 이유를 알려 준다 */
+  }
+  return { body: file, name: file.name };
+}
+
+const doing = (name: string) => (AUDIO.test(name) ? "녹음을 글로 옮기는 중" : PHOTO.test(name) ? "손글씨를 읽는 중" : "문서를 읽는 중");
+const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+
+/**
+ * 메모 글·녹음·AI 대화 문서·손글씨 사진을 글로 바꾸고, 확인하고 고친 글을 onText로 넘긴다.
+ * onText가 true를 돌려주면 끝난 것으로 보고 확인하던 글을 지운다.
+ */
+export default function ImportText({ onText }: { onText: (text: string, name?: string) => Promise<boolean> }) {
+  const [draft, setDraft] = useSaved<Draft | null>("import-draft", null);
+  const [options, setOptions] = useState<ExtractOptions | null>(null);
+  const [pasting, setPasting] = useState(false);
+  const [pasted, setPasted] = useState("");
+  const [status, setStatus] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const alive = useRef(true);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    alive.current = true;
+    if (!IS_DEMO) api.extractOptions().then(setOptions, () => setOptions({ audio: false, handwriting: false }));
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  async function send(text: string, name?: string) {
+    setError("");
+    if (!text.trim()) return setError("글이 비어 있어요.");
+    if (text.length > MAX_CHARS) return setError(`글이 너무 길어요. ${MAX_CHARS / 10000}만 자까지 넣을 수 있어요. 나눠서 넣어 주세요.`);
+    // 만드는 동안 이 화면이 내려가므로, 실패해도 글이 남게 먼저 적어 둔다
+    saveNow("import-draft", { unsure: [], notes: [], hasAudio: false, ...draft, text, name });
+    if (await onText(text, name)) saveNow("import-draft", null);
+  }
+
+  async function extract(file: File, label: string): Promise<ExtractJob> {
+    const photo = PHOTO.test(file.name) || file.type.startsWith("image/");
+    const { body, name } = photo ? await shrinkPhoto(file) : { body: file as Blob, name: file.name };
+    let job = await api.extract(body, name);
+    let misses = 0;
+    for (let n = 0; job.status === "waiting" || job.status === "running"; n++) {
+      if (!alive.current) return job;
+      const pct = job.progress > 0 ? ` ${Math.round(job.progress * 100)}%` : "";
+      setStatus(job.status === "waiting" ? "앞 파일이 끝나길 기다리는 중" : label + pct);
+      await sleep(n < 10 ? 700 : 2000);
+      try {
+        job = await api.extractStatus(job.id);
+        misses = 0;
+      } catch (e) {
+        // 폰이 잠깐 끊긴 것은 넘기고, 서버가 모른다고 하면 멈춘다
+        if (e instanceof ApiError || ++misses > 30) throw e;
+      }
+    }
+    if (job.status === "failed") throw new ApiError(400, job.error ?? "파일을 읽지 못했어요.");
+    api.extractForget(job.id).catch(() => {});
+    return job;
+  }
+
+  async function pick(files: File[]) {
+    setError("");
+    if (files.length === 1 && TEXT_FILE.test(files[0].name)) {
+      if (files[0].size > MAX_CHARS * 4) return setError("파일이 너무 커요. 10만 자까지 넣을 수 있어요. 나눠서 넣어 주세요.");
+      return send(await readText(files[0]), files[0].name);
+    }
+    const next: Draft = draft ?? { text: "", unsure: [], notes: [], hasAudio: false };
+    const texts = next.text.trim() ? [next.text.trim()] : [];
+    const unsure = [...next.unsure];
+    const notes = [...next.notes];
+    let { name, hasAudio } = next;
+    for (const [i, f] of files.entries()) {
+      const label = doing(f.name) + (files.length > 1 ? ` (${i + 1}/${files.length})` : "");
+      setStatus(label);
+      try {
+        if (TEXT_FILE.test(f.name)) texts.push((await readText(f)).trim());
+        else {
+          const job = await extract(f, label);
+          if (!alive.current) return;
+          texts.push(job.text ?? "");
+          unsure.push(...job.unsure);
+          if (job.note) notes.push(job.note);
+          hasAudio ||= job.kind === "audio";
+          // 문서 이름만 중심 주제 후보로 넘긴다. 녹음·사진 이름은 보통 자동으로 붙은 것이라 뜻이 없다
+          if (job.kind === "document") name ??= f.name;
+        }
+      } catch (e) {
+        const why = e instanceof ApiError ? e.message : "연결이 끊겼어요. 잠시 뒤 다시 해 주세요.";
+        setError(files.length > 1 ? `${f.name}: ${why}` : why);
+        break; // 앞서 읽은 글은 남긴다
+      }
+    }
+    setStatus(null);
+    if (texts.some(Boolean)) setDraft({ text: texts.filter(Boolean).join("\n\n"), name, unsure, notes, hasAudio });
+  }
+
+  const accept = [ACCEPT.text, options?.handwriting && ACCEPT.photo, options?.audio && ACCEPT.audio].filter(Boolean).join(",");
+  const picker = (
+    <input
+      ref={fileRef}
+      type="file"
+      multiple
+      hidden
+      accept={accept}
+      onChange={(e) => {
+        const files = [...(e.target.files ?? [])];
+        e.target.value = "";
+        if (files.length) pick(files);
+      }}
+    />
+  );
+  const problem = error && (
+    <p className="error" role="alert">
+      {error}
+    </p>
+  );
+
+  if (IS_DEMO) return <p className="small muted">체험판에서는 파일로 만들기를 쓸 수 없어요. 직접 펼치기만 돼요.</p>;
+
+  if (status)
+    return (
+      <p className="muted" role="status">
+        {status}…
+      </p>
+    );
+
+  if (draft)
+    return (
+      <div className="import-review">
+        <label htmlFor="import-text">
+          <strong>이렇게 읽었어요</strong>
+        </label>
+        <p className="small muted">틀린 곳이나 뺄 내용이 있으면 고친 뒤 이어 가세요. 빈 줄로 나누면 가지가 나뉘어요.</p>
+        <textarea id="import-text" rows={12} value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />
+        {draft.notes.map((n) => (
+          <p key={n} className="small muted">
+            {n}
+          </p>
+        ))}
+        {draft.unsure.length > 0 && (
+          <details>
+            <summary className="small">잘 안 보인 줄 {draft.unsure.length}개</summary>
+            <ul className="small muted">
+              {draft.unsure.map((u, i) => (
+                <li key={i}>{u}</li>
+              ))}
+            </ul>
+          </details>
+        )}
+        {problem}
+        <button className="primary wide" disabled={!draft.text.trim()} onClick={() => send(draft.text, draft.name)}>
+          마인드맵으로 만들기
+        </button>
+        <div className="row">
+          {picker}
+          <button className="link small" onClick={() => fileRef.current?.click()}>
+            파일 더하기
+          </button>
+          <button
+            className="link small"
+            onClick={() => {
+              setDraft(null);
+              setError("");
+            }}
+          >
+            지우고 다시
+          </button>
+        </div>
+        {draft.hasAudio && <p className="small muted">음성 인식: SenseVoice-Small (Alibaba FunASR)</p>}
+      </div>
+    );
+
+  const kinds = ["메모 글", "AI와 나눈 대화 문서", options?.audio && "녹음", options?.handwriting && "손글씨 사진"].filter(Boolean).join(", ");
+  return (
+    <>
+      <p className="small muted">
+        {kinds}. 넣으면 글로 바꿔 가지로 나눠 드려요. 외부 AI로 보내지 않고, 원본 파일은 저장하지 않아요.
+        {options && !options.audio && " 녹음은 이 서버에서 아직 읽을 수 없어요."}
+      </p>
+      {picker}
+      <div className="row">
+        <button className="ghost" onClick={() => fileRef.current?.click()}>
+          파일 고르기
+        </button>
+        <button className="link small" onClick={() => setPasting((p) => !p)}>
+          {pasting ? "붙여넣기 닫기" : "글 붙여넣기"}
+        </button>
+      </div>
+      {pasting && (
+        <>
+          <textarea rows={6} autoFocus value={pasted} aria-label="붙여 넣을 글" placeholder="메모나 대화를 복사해 여기에 붙여 넣으세요" onChange={(e) => setPasted(e.target.value)} />
+          <button className="primary wide" disabled={!pasted.trim()} onClick={() => send(pasted)}>
+            마인드맵으로 만들기
+          </button>
+        </>
+      )}
+      {problem}
+    </>
+  );
+}

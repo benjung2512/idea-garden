@@ -28,6 +28,13 @@ COPY backend/scripts/fetch_mindmap_model.py /tmp/fetch_mindmap_model.py
 RUN python /tmp/fetch_mindmap_model.py /opt/mindmap-model
 ENV MINDMAP_MODEL_DIR=/opt/mindmap-model
 
+# 음성·손글씨를 글로 바꾸는 모델 (약 260MB)
+COPY backend/requirements-ocr.txt backend/requirements-stt.txt ./
+RUN pip install -r requirements-ocr.txt -r requirements-stt.txt
+COPY backend/scripts/fetch_extract_models.py /tmp/fetch_extract_models.py
+RUN python /tmp/fetch_extract_models.py /opt/extract-models handwriting speech
+ENV EXTRACT_MODEL_DIR=/opt/extract-models
+
 COPY data/ /srv/data/
 COPY backend/ ./
 COPY --from=web /repo/frontend/dist ./static

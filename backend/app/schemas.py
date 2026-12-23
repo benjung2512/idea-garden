@@ -438,6 +438,25 @@ class MindmapIn(BaseModel):
     idea_id: int | None = None
 
 
+class ExtractOptions(BaseModel):
+    """이 서버에서 읽을 수 있는 종류 (글·문서는 늘 된다)."""
+
+    audio: bool
+    handwriting: bool
+
+
+class ExtractOut(BaseModel):
+    id: str
+    kind: Literal["text", "document", "audio", "handwriting"]
+    file_name: str
+    status: Literal["waiting", "running", "done", "failed"]
+    progress: float = 0.0
+    text: str | None = None
+    unsure: list[str] = []  # 손글씨에서 확실하지 않은 줄
+    note: str | None = None
+    error: str | None = None
+
+
 class MindmapFileIn(BaseModel):
     text: str = Field(min_length=1, max_length=MINDMAP_TEXT_MAX)
     file_name: str | None = Field(default=None, max_length=200)
