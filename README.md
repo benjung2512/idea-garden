@@ -85,7 +85,10 @@ python -m scripts.embed_benchmark     # 0단계: CPU에서 문장 하나당 속�
 cd backend && python scripts/fetch_mindmap_model.py   # 약 40MB, models/mindmap/ 에 받는다
 ```
 없어도 동작하지만 묶는 품질이 떨어집니다. 배포 이미지(Dockerfile, Dockerfile.render)에는 들어 있습니다.
-글을 읽는 규칙은 `app/services/mindmap/parse.py`, 층과 가지 수는 `build.py` 맨 위 값에서 고칩니다.
+소제목이 없는 글을 기본으로 봅니다. 문단(빈 줄) → 이야기가 바뀌는 말("또 하나는") → 문장의 뜻 순서로 가지를 나누고,
+가지 제목은 형태소 분석기(mecab-ko)로 원문의 문장을 24자 안으로 줄여 짓습니다. 생성 AI는 쓰지 않습니다.
+분석기 설치 파일은 파이썬 3.12까지만 있어, 3.13부터는 제목이 문장 앞부분으로 나옵니다.
+글을 읽는 규칙은 `app/services/mindmap/parse.py`, 제목 짓기는 `words.py`, 층과 가지 수는 `build.py` 맨 위 값에서 고칩니다.
 
 ### 테스트
 
