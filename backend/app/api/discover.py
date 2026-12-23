@@ -19,7 +19,7 @@ from app.core.security import current_user
 from app.deps import AppState
 from app.models import Cluster, ClusterMember, Idea, ProblemCard, ProblemDefinition, QuestionLog, User
 from app.services import new_area, rewards
-from app.schemas import CardOut, DiscoverAskIn, IdeaIn, IdeaOut, IdeaPatch, ProblemCardIn, QuestionOut, RevertIn
+from app.schemas import CardOut, DiscoverAskIn, IdeaIn, IdeaOut, IdeaPatch, MemoIn, ProblemCardIn, QuestionOut, RevertIn
 from app.services.questions import ask, classify_solution_form
 
 router = APIRouter(tags=["discover"])
@@ -148,6 +148,32 @@ def add_card(
     got = new_area.grant_for_card(db, state.settings, card)  # 평소와 다른 영역이면 리워드 (하루 상한)
     db.commit()
     return CardOut.model_validate(card).model_copy(update={"new_area_reward": got})
+
+
+@router.post("/ideas/{idea_id}/memos", response_model=CardOut)
+def add_memo(
+    idea_id: int,
+    body: MemoIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+    state: AppState = Depends(get_state),
+):
+    """생각 메모: 어느 단계에서든 질문과 상관없이 이 주제에 떠오른 생각을 남긴다.
+
+    발견 카드와 같은 곳에 쌓여(source=memo) 정의에서 다른 카드와 함께 묶을 수 있다.
+    """
+    idea = growing_idea(db, user, idea_id)
+    card = ProblemCard(
+        idea_id=idea.id,
+        user_id=user.id,
+        text=body.text,
+        stage=body.stage,
+        source="memo",
+        embedding=safe_embed(state, body.text),
+    )
+    db.add(card)
+    db.commit()
+    return card
 
 
 # ---------------- Discover 갈래 질문 (주제 단위) ----------------
