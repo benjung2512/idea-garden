@@ -12,7 +12,7 @@ from typing import Callable
 import numpy as np
 
 from app.services.mindmap.parse import (
-    TITLE_MAX, Node, Opening, clean_inline, condense, name_of, parse_outline, sentences, split_turns,
+    TITLE_MAX, Node, Opening, clean_inline, condense, mend_lines, name_of, parse_outline, sentences, split_turns,
 )
 from app.services.mindmap.words import group_name, link_after, opens_topic, split_spoken
 
@@ -209,7 +209,7 @@ def _dialogue(turns, embed: Embed) -> Node:
     many = sum(t.who == "me" for t in turns) > 2 * MAIN[1]
     for t in turns:
         if t.who == "me":
-            said = [s for line in t.text.split("\n") if line.strip() for p in sentences(clean_inline(line)) for s in split_spoken(p)]
+            said = [s for line in mend_lines(t.text).split("\n") if line.strip() for p in sentences(clean_inline(line)) for s in split_spoken(p)]
             if not said:
                 continue
             short = len(re.sub(r"\W", "", t.text)) <= 14 and _FOLLOW_UP.match(t.text.strip())

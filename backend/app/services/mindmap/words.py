@@ -77,9 +77,51 @@ def analyze(text: str) -> list[Word]:
 
 
 # ---------------- 문장 끊기 ----------------
+_QUOTED = re.compile(r"\"[^\"]{1,300}\"|“[^”]{1,300}”|‘[^’]{1,300}’|「[^」]{1,300}」|『[^』]{1,300}』")
+
+
+def inside_quotes(text: str) -> list[tuple[int, int]]:
+    """따옴표로 묶인 자리들 [시작, 끝)."""
+    return [m.span() for m in _QUOTED.finditer(text)]
+
+
+def breaks_off(line: str, following: str, strict: bool = False) -> bool:
+    """뒤에 말이 더 와야 하는 줄인가 ("응답자의", "앱을 쓰는", "그리고,"). strict면 아주 뚜렷할 때만.
+
+    following: 다음 줄. 뒷말이 있어야 분석기가 "응답자의"를 조사로 읽는다.
+    """
+    s = line.strip()
+    if s.endswith((",", "，", "(", "·")):
+        return True
+    if re.search(r"[다요죠까음함임.!?…]$", s):  # 말이 맺혔다
+        return False
+    tail = s.split()[-4:]
+    words = analyze(" ".join([*tail, *following.split()[:2]]))[: len(tail)]
+    if not words or not words[-1].morphs:
+        return False
+    last = words[-1].tags[-1]
+    if last in {"JKG", "JKO", "ETM", "MM", "JC"}:
+        return True
+    return not strict and last in {"JKS", "JKC"} or words[-1].text in {"및", "또는", "혹은", "그리고"}
+
+
 _JOINERS = "그리고|그래서|근데|그런데|하지만|그러면|그럼|그다음에|그 다음에|또|아|일단|그니까|그러니까|또한|다만|게다가"
 _AFTER = re.compile(rf"(?:{_JOINERS})(?:\s|$)")
 _LONG = 60  # 부호 없이 이보다 길면 말로 적은 글로 본다
+
+
+def join_lines(before: str, after: str) -> str:
+    """갈라진 두 줄을 잇는다. 한글 문서는 낱말 중간에서도 줄이 바뀌므로("인터|뷰로", "있다|는") 붙일지 띄울지 가린다."""
+    before, after = before.rstrip(), after.lstrip()
+    a, b = before.split()[-1:], after.split()[:1]
+    if a and b and re.search(r"[가-힣]$", a[0]) and re.match(r"[가-힣]", b[0]):
+        lead = " ".join(before.split()[-3:-1] + [""])
+        apart, glued = analyze(f"{lead}{a[0]} {b[0]}"), analyze(f"{lead}{a[0]}{b[0]}")
+        if apart and apart[-1].morphs:
+            stray = apart[-1].tags[0] in JOSA | ENDING | {"ETM", "ETN", "EP", "XSV", "XSA", "XSN", "VCP"}
+            if stray or sum(len(w.morphs) for w in glued) < sum(len(w.morphs) for w in apart):
+                return before + after
+    return f"{before} {after}"
 
 
 def split_spoken(sentence: str) -> list[str]:
@@ -88,8 +130,11 @@ def split_spoken(sentence: str) -> list[str]:
         return [sentence]
     long = len(sentence) >= _LONG
     words = analyze(sentence)
+    quoted = inside_quotes(sentence)
     out, start = [], 0
     for a, b in zip(words, words[1:]):
+        if any(s < a.end < e for s, e in quoted):
+            continue
         if a.end - start < 8 or not a.morphs or b.tags[:1] in (["VX"], ["VCP"]):
             continue
         last, stem = a.morphs[-1], next((m for m in reversed(a.morphs) if m.tag in VERB), None)
@@ -132,7 +177,7 @@ def opens_topic(sentence: str) -> bool:
 # ---------------- 긴 문장 → 짧은 제목 ----------------
 _OPENING = set(
     "어 음 아 자 뭐 막 그 근데 그런데 그리고 그래서 그러니까 그니까 그러면 그럼 일단 또 또한 다만 하지만 사실 진짜 무엇보다 우선 "
-    "특히 즉 한편 게다가 마지막으로 그다음에 이제 약간 아니 아무튼 하여튼 말씀하신 것처럼 결국 그럴 이런 저는 나는 내가 제가 저도 나도".split()
+    "특히 즉 한편 게다가 마지막으로 그다음에 이제 약간 아니 아무튼 하여튼 말씀하신 것처럼 결국 그럴 저는 나는 내가 제가 저도 나도".split()
 )
 _FILLERS = re.compile(r"^(?:(?:어|음|아|자|뭐|근데|그런데|그리고|일단|그니까|그러니까)[, ]+)+")
 _CUE_HEAD = re.compile(r"^(그럴 때(?:는)?|또 ?하나는|또 ?한 ?가지는|(?:그 ?)?다음(?:은|으로는|으로|에)|(?:첫|두|세|네) ?번째(?:로는|로|는)|(?:첫|둘|셋|넷)째(?:로는|로|는)?)[, ]+")
@@ -178,9 +223,15 @@ def _close(w: Word, asking: bool = False, wish: bool = False) -> str:
         joined = [m for m in ms[: verbs[-1]] if m.start == v.start]  # 한 덩이로 줄어든 앞말
         if joined:
             before += _verb_head(surface, v.form) or "".join(m.form for m in joined if m.tag in VERB | NOUN)
-        if v.tag == "VCP":
+        if v.tag == "VCP" and before:
             return before
+        if v.form == "이" and not before:  # "뒤를 이었다"
+            return "이음"
         stem = v.form
+        if v.form == "좋" and any(m.form == "겠" for m in ms):  # 바람을 "좋음"으로 단정하지 않는다
+            return before + "좋겠음"
+        if not wish and ms[-1].tag == "EC" and ms[-1].form.endswith(("면", "는지", "은지", "ㄴ지", "ᆫ지", "을지", "ㄹ지", "ᆯ지")):  # "이런 게 있었으면", "언제 했는지"
+            return w.text[: ms[-1].end - w.start]
         if wish:
             return before + stem + "기"
         jong = (ord(stem[-1]) - 0xAC00) % 28 if "가" <= stem[-1] <= "힣" else 0
@@ -212,7 +263,9 @@ def _drop_wish(words: list[Word]) -> tuple[list[Word], bool]:
                 rest = words[:i]
                 if len(rest) > 2 and rest[-2].text == "수":  # "들어볼 수 있으면" → "들어보기"
                     return rest[:-2], True
-                if rest[-1].morphs[0].form in {"있", "생기"} and len(rest) > 1:  # "…하는 기능이 있으면" → "…하는 기능"
+                if rest[-1].morphs[0].form in {"있", "생기"} and len(rest) <= 3:  # "이런 앱이 있으면 좋겠다"는 줄일 것이 없다
+                    break
+                if rest[-1].morphs[0].form in {"있", "생기"}:  # "…하는 기능이 있으면" → "…하는 기능"
                     return rest[:-1], False
                 return rest, True
             break
@@ -270,8 +323,29 @@ def _is_filler(w: Word) -> bool:
     return w.text.strip(",") in _OPENING or bool(w.tags) and set(w.tags) <= {"IC", "MAJ", "SP"}
 
 
+_SAYING = re.compile(r"\s*(?:이?라[고는며]|고|하고|하며|는|란)\s*(?:\S+\s*){0,4}$")
+
+
 def shorten(sentence: str, limit: int = NAME_MAX) -> str:
-    """문장 하나 → 짧은 제목. 길이에 들 때까지만 덜어 낸다: 꾸밈말 → 앞쪽 마디 → 왼쪽 낱말."""
+    """문장 하나 → 짧은 제목. 남의 말을 옮긴 문장이면 옮긴 말이 알맹이다."""
+    quoted = inside_quotes(sentence)
+    if quoted:
+        s, e = quoted[-1]
+        said = sentence[s + 1 : e - 1].strip()
+        if len(said.split()) >= 2 and _SAYING.match(re.sub(r"[.!?]+$", "", sentence[e:])):
+            # "아! 이런 앱이 있으면 좋겠다"의 "아!"는 뗀다
+            said = re.sub(r"^(?:\S{1,3}[.!?…,]+\s+)+(?=\S+\s)", "", said)
+            sentence = max(re.split(r"(?<=[.!?])\s+", said), key=len)  # 여러 문장을 옮겼으면 가장 긴 말
+    title = _shorten(sentence, limit)
+    # 짝을 잃은 따옴표는 지운다
+    for a, b in ('""', "“”", "‘’"):
+        if title.count(a) % 2 if a == b else title.count(a) != title.count(b):
+            title = title.replace(a, "").replace(b, "")
+    return title.strip()
+
+
+def _shorten(sentence: str, limit: int) -> str:
+    """길이에 들 때까지만 덜어 낸다: 꾸밈말 → 앞쪽 마디 → 왼쪽 낱말."""
     s = _FILLERS.sub("", re.sub(r"\([^)]*\)", "", sentence).strip())
     cued = bool(_CUE_HEAD.match(s))
     s = _CUE_HEAD.sub("", s)

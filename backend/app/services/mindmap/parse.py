@@ -3,7 +3,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 
-from app.services.mindmap.words import NAME_MAX, shorten, split_spoken
+from app.services.mindmap.words import NAME_MAX, breaks_off, inside_quotes, join_lines, shorten, split_spoken
 
 
 class Opening(str):
@@ -102,10 +102,28 @@ def clean_inline(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
+_STOP = re.compile(r"[.!?。…]+[\"'”’」』)]?\s+")
+_FINISHED = re.compile(r"[다요죠까음함임네오][.…]*[\"'”’」』)]?\s+$")
+_REPORTED = re.compile(r"(?:이?라[고는며]|고|하[고며는]|는|란)(?:\s|$)")  # 따옴표 뒤에서 말을 받는 "…"라고
+
+
 def sentences(paragraph: str) -> list[str]:
-    parts = [p.strip() for p in re.split(r"(?<=[.!?。…])[\"'”’)]?\s+", paragraph) if p.strip()]
+    """문장으로 끊는다. 따옴표 안의 "아!"나 말을 흐리는 "음... "은 문장의 끝이 아니다."""
+    quoted = inside_quotes(paragraph)
+    parts, start = [], 0
+    for m in _STOP.finditer(paragraph):
+        after = paragraph[m.end() :]
+        if any(s <= m.start() < e - 1 for s, e in quoted) and not any(e == len(m.group().rstrip()) + m.start() for _, e in quoted):
+            continue
+        if any(e == len(m.group().rstrip()) + m.start() for _, e in quoted) and _REPORTED.match(after):
+            continue
+        if m.group().startswith(("..", "…")) and not _FINISHED.search(paragraph[start : m.end()]):
+            continue
+        parts.append(paragraph[start : m.end()].strip())
+        start = m.end()
+    parts.append(paragraph[start:].strip())
     out: list[str] = []
-    for p in parts:
+    for p in filter(None, parts):
         if out and len(p) < 8:  # "네." 같은 토막은 앞 문장에 붙인다
             out[-1] += " " + p
         else:
@@ -162,6 +180,72 @@ _LEAD = re.compile(r"^(?:\*\*|__)(?P<bold>[^*]{2,40}?)[:：]?(?:\*\*|__)\s*[:：
 _COLON = re.compile(r"^(?P<head>[^:：.!?]{2,30})[:：]\s+(?P<rest>\S.*)$")
 
 
+def _starts_block(line: str) -> bool:
+    return bool(_HEADING.match(line) or _CHAPTER.match(line) or _BOLD_LINE.match(line) or _ITEM.match(line)
+                or _RULE.match(line) or _FENCE.match(line) or line.lstrip().startswith("|"))
+
+
+def mend_lines(text: str) -> str:
+    """문장 중간에서 바뀐 줄을 잇는다. 문서에서 옮긴 글은 종이 끝마다, 때로는 쪽마다 줄이 끊겨 있다.
+
+    따옴표가 열린 채 끝났거나 "응답자의", "앱을 쓰는"처럼 뒤에 말이 더 와야 하는 줄, 그리고 줄 길이가
+    고르게 꽉 찬 글만 잇는다. 한 줄에 한 생각씩 적은 메모는 그대로 둔다.
+    """
+    lines = text.split("\n")
+    wrapped = _wrapped_lines(lines)
+    out: list[str] = []
+    prev = -1  # 바로 앞의 글 줄 (lines 기준)
+    fenced = False
+    for i, line in enumerate(lines):
+        if _FENCE.match(line):
+            fenced = not fenced
+        if not line.strip():
+            out.append(line)
+            continue
+        if prev >= 0 and not fenced and not _starts_block(line):
+            far = i - prev > 1  # 사이에 빈 줄이 있다
+            last = next(n for n in range(len(out) - 1, -1, -1) if out[n].strip())
+            head = out[last]
+            block = _HEADING.match(head) or _CHAPTER.match(head) or _BOLD_LINE.match(head) or _FENCE.match(head) or head.lstrip().startswith("|")
+            if not block and (
+                _quote_goes_on(head, lines[i : i + 6]) or prev in wrapped and not far or breaks_off(head, line, strict=far)
+            ):
+                out[last] = join_lines(head, line)
+                del out[last + 1 :]
+                prev = i
+                continue
+        out.append(line)
+        prev = i
+    return "\n".join(out)
+
+
+def _quote_goes_on(head: str, following: list[str]) -> bool:
+    """따옴표가 열린 채 끝났고, 몇 줄 안에 닫히나."""
+    for a, b in ('""', "“”", "‘’", "「」", "『』"):
+        still_open = head.count(a) % 2 == 1 if a == b else head.count(a) > head.count(b)
+        if still_open and any(b in f for f in following):
+            return True
+    return False
+
+
+def _wrapped_lines(lines: list[str]) -> set[int]:
+    """폭이 정해진 글(PDF·메일 등)에서 다음 줄로 이어지는 줄 번호. 문장 끝과 상관없이 비슷한 길이로 꽉 찬 줄들이다."""
+    out: set[int] = set()
+    i = 0
+    while i < len(lines):
+        j = i
+        while j < len(lines) and lines[j].strip() and (j == i or not _starts_block(lines[j])):
+            j += 1
+        full = [len(x.strip()) for x in lines[i : j - 1]]  # 마지막 줄은 짧을 수 있다
+        if len(full) >= 2 and min(full) >= 18 and min(full) >= 0.8 * max(full) and len(lines[j - 1].strip()) <= 1.1 * max(full):
+            unfinished = [n for n in range(i, j - 1) if not re.search(r"[.!?…。][\"'”’)]?$", lines[n].strip())]
+            # 꽉 찬 줄이라도 줄마다 말이 맺혔으면 한 줄에 한 생각씩 적은 글이다
+            if len(unfinished) * 2 >= len(full) and any(breaks_off(lines[n], lines[n + 1]) for n in unfinished):
+                out.update(unfinished)
+        i = max(j, i + 1)
+    return out
+
+
 def _item_node(raw: str, who: str) -> Node:
     """목록 한 줄 → 가지. '제목: 설명' 꼴이면 앞만 제목으로."""
     m = _LEAD.match(raw.strip()) or None
@@ -207,7 +291,7 @@ def parse_outline(text: str, who: str = "file") -> Node:
         heads[-1][1].children.append(node)
         heads.append((level, node))
 
-    for line in text.split("\n"):
+    for line in mend_lines(text).split("\n"):
         if _FENCE.match(line):
             flush()
             fenced = not fenced

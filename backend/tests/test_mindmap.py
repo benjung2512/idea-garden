@@ -5,8 +5,8 @@ import pytest
 from app.ml.embedder import FakeEmbedder
 from app.services.mindmap import build_map
 from app.services.mindmap.build import segment
-from app.services.mindmap.parse import condense, name_of, split_turns
-from app.services.mindmap.words import split_spoken
+from app.services.mindmap.parse import condense, mend_lines, name_of, sentences, split_turns
+from app.services.mindmap.words import join_lines, split_spoken
 
 CHAT = """나의 말:
 자취하는데 옷 관리가 너무 어려워. 한 번 입은 옷을 어디 둬야 할지 모르겠어.
@@ -263,3 +263,57 @@ def test_other_users_cannot_touch(client, auth):
     assert client.patch(f"/api/mindmap-nodes/{root}", json={"text": "x"}, headers=h).status_code == 404
     assert client.post(f"/api/mindmaps/{m['id']}/start", json={"node_id": root}, headers=h).status_code == 404
     assert client.post("/api/mindmaps/from-text", json={"text": "  "}, headers=h).status_code == 400
+
+
+# ---------------- 문장이 중간에 끊기지 않게 ----------------
+@pytest.mark.parametrize(
+    "said",
+    [
+        '다수의 응답자들이 "아! 이런 앱이 있으면 좋겠다"라고 답했다.',
+        '다수의 응답자들이 "아... 이런 앱이 있으면 좋겠다"라고 답했다.',
+        "다수의 응답자들이 “아. 이런 앱이 있으면 좋겠다.”라고 답했다.",
+        '다수의 응답자들이 "아\n이런 앱이 있으면 좋겠다"라고 답했다.',
+        '다수의 응답자들이 "아\n\n이런 앱이 있으면 좋겠다"라고 답했다.',  # 쪽이 바뀐 PDF
+        '- 다수의 응답자들이 "아\n  이런 앱이 있으면 좋겠다"라고 답했다.',
+    ],
+)
+def test_quoted_words_stay_in_one_branch(said):
+    root = build_map(said + "\n- 가격은 무료를 원한다", None, embed)
+    assert titles(root) == ["이런 앱이 있으면 좋겠음", "가격은 무료를 원함"]
+    assert root.children[0].units == [" ".join(said.lstrip("- ").split())]  # 원문은 온전히 남는다
+
+
+def test_lines_broken_by_page_width_are_joined():
+    text = (
+        "본 조사는 2026년 11월에 서울 소재 대학생 82명을 대상으로 온라인\n설문과 대면 인터뷰로 진행하였다. 응답자의 연령은 20대가\n"
+        "가장 많았다. 다만 학교에서 단체로 제공한다면 쓰겠다는\n\n응답이 절반을 넘었다."
+    )
+    assert "\n" not in mend_lines(text)
+
+
+def test_one_thought_per_line_is_not_joined():
+    memo = "양파 세 개나 썩어서 버렸다\n돈 정산도 귀찮고\n글씨가 작아서 앱을 못 쓴다\n키오스크 앞에서 그냥 나오신 적도 있음\n창업 동아리에서 지원금 받은 팀\n팀원은 어떻게 구했는지\n\"그냥 해 봐라\" 같은 말 말고\n교수님"
+    assert mend_lines(memo) == memo
+    outline = "# 조사 결과의\n- 가격은\n- 기능을\n## 다음"
+    assert mend_lines(outline) == outline
+
+
+def test_two_quoted_sentences_and_stray_quote():
+    assert sentences('"좋아요." 그는 웃었다. "글쎄. 굳이?"라고 말한 사람도 있다.') == ['"좋아요." 그는 웃었다.', '"글쎄. 굳이?"라고 말한 사람도 있다.']
+    root = build_map('화면은 13" 크기다. 무게는 가볍다.\n값은 비싸다.', None, embed)
+    assert len(root.children) == 3  # 짝이 없는 따옴표가 뒤 문장을 삼키지 않는다
+
+
+@pytest.mark.parametrize(
+    "before, after, joined",
+    [
+        ("온라인 설문과 대면 인터", "뷰로 진행", "온라인 설문과 대면 인터뷰로 진행"),
+        ("관심이 높게 나", "타났다", "관심이 높게 나타났다"),
+        ("어디에 적었", "는지 모른다", "어디에 적었는지 모른다"),
+        ("온라인", "설문과", "온라인 설문과"),
+        ("할 수", "있다", "할 수 있다"),
+        ("쓰겠다는", "응답이", "쓰겠다는 응답이"),
+    ],
+)
+def test_join_lines_inside_or_between_words(before, after, joined):
+    assert join_lines(before, after) == joined
