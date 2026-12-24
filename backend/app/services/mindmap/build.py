@@ -102,6 +102,18 @@ def _leaf(unit: str, who: str) -> Node:
     return Node(title, [] if title == unit.strip(" .") else [unit], who=who)
 
 
+def _name_group(part: list[str], others: list[str], embed: Embed) -> str:
+    """묶음을 대표하는 말. 되풀이되는 낱말이 뚜렷하면 그 말, 아니면 묶음의 한가운데 있는 문장."""
+    openings = [u for u in part if isinstance(u, Opening)]
+    if len(openings) < 2:
+        if opens_topic(part[0]):
+            return name_of(part[0])
+        if name := group_name(part, others, share=0.6):
+            return name
+    candidates = openings if len(openings) >= 2 else part  # 문단을 여는 문장은 대개 그 문단을 대표한다
+    return name_of(candidates[nearest_center(embed(candidates))])
+
+
 def _blocks(units: list[str]) -> list[tuple[int, int]]:
     """글쓴이가 빈 줄로 나눈 문단들. 한 줄마다 띄어 쓴 글처럼 문단이 뜻이 없으면 빈 목록."""
     starts = sorted({0, *(i for i, u in enumerate(units) if isinstance(u, Opening))})
@@ -113,35 +125,30 @@ def _from_units(units: list[str], who: str, embed: Embed, lo: int, hi: int, one_
     blocks = _blocks(units)
     if len(blocks) < lo and len(units) <= one_each:
         return [_leaf(u, who) for u in units]
-    limit = MAX_UNITS if lo == MAIN[0] and hi == MAIN[1] else MAX_SUB_UNITS
-    if len(units) > limit:
-        step = -(-len(units) // limit)
-        parts = [units[i : i + step] for i in range(0, len(units), step)]
-        units = [Opening(" ".join(p)) if isinstance(p[0], Opening) else " ".join(p) for p in parts]
-        blocks = _blocks(units)
+    if len(blocks) > MAX_UNITS or len(blocks) < lo:
+        limit = MAX_UNITS if lo == MAIN[0] and hi == MAIN[1] else MAX_SUB_UNITS
+        if len(units) > limit:
+            step = -(-len(units) // limit)
+            parts = [units[i : i + step] for i in range(0, len(units), step)]
+            units = [Opening(" ".join(p)) if isinstance(p[0], Opening) else " ".join(p) for p in parts]
+            blocks = _blocks(units)
     links = [link_after(u) * (3.0 if isinstance(u, Opening) else 1.0) for u in units]
-    v = None
     if lo <= len(blocks) <= hi:
         spans, by_writer = blocks, True
     elif len(blocks) > hi:  # 문단이 많으면 문단끼리 묶는다
-        v = embed(units)
-        merged = segment(np.array([v[s:e].mean(0) for s, e in blocks]), lo, hi, [links[s] for s, _ in blocks])
+        v = embed([" ".join(units[s:e])[:200] for s, e in blocks])
+        merged = segment(v, lo, hi, [links[s] for s, _ in blocks])
         spans, by_writer = [(blocks[s][0], blocks[e - 1][1]) for s, e in merged], False
     else:
-        v = embed(units)
-        spans, by_writer = segment(v, lo, hi, links), False
+        spans, by_writer = segment(embed(units), lo, hi, links), False
     out = []
     for s, e in spans:
-        part, first = units[s:e], units[s]
+        part = units[s:e]
         if len(part) == 1:
-            out.append(_leaf(first, who))
-            continue
-        # 문단의 첫 문장이나 "또 하나는 …"은 대개 그 묶음을 여는 말이다. 아니면 되풀이되는 낱말로 이름을 짓는다
-        name = name_of(first) if by_writer or opens_topic(first) else group_name(part, units[:s] + units[e:])
-        if not name:
-            v = embed(units) if v is None else v
-            name = name_of(part[nearest_center(v[s:e])])
-        out.append(Node(name, part, who=who))
+            out.append(_leaf(part[0], who))
+        else:
+            name = name_of(part[0]) if by_writer or (s, e) in blocks else _name_group(part, units[:s] + units[e:], embed)
+            out.append(Node(name, part, who=who))
     return out
 
 
@@ -156,7 +163,7 @@ def _group(nodes: list[Node], embed: Embed, lo: int, hi: int) -> list[Node]:
             continue
         joined = " · ".join(p.title for p in part)
         if len(joined) > TITLE_MAX:
-            joined = f"{part[nearest_center(v[s:e])].title} 외 {len(part) - 1}"
+            joined = part[nearest_center(v[s:e])].title
         out.append(Node(joined, children=part, who=part[0].who))
     return out
 
@@ -169,23 +176,42 @@ def _lift(n: Node) -> Node:
     return n
 
 
+def _sub_nodes(m: Node, embed: Embed) -> list[Node]:
+    """문장만 있는 큰 가지를 작은 가지들로. 글쓴이가 나눈 문단은 되도록 그대로 살린다."""
+    n = len(_blocks(m.units))
+    lo, hi = (SUB_MAX - 2, SUB_MAX) if n > SUB_MAX else (SUB[0], max(SUB[1], n))
+    return _from_units(m.units, m.who, embed, lo, hi, one_each=ONE_EACH)
+
+
 def fit_levels(root: Node, embed: Embed) -> Node:
     root = _lift(root)
     mains = root.children
+    if len(mains) >= 2 and len(root.units) >= 3:  # 제목들 밖에 적은 글도 가지로 남긴다
+        mains = [Node(name_of(root.units[0]), root.units, who=root.who), *mains]
+        root.units = []
     if len(mains) < 2:
+        if len(mains) == 1 and not root.units and mains[0].units:  # 제목 하나에 딸린 글이면 그 제목이 중심 주제
+            root.title = root.title or mains[0].title
         units = root.units + [u for m in mains for u in ([m.title] if not m.units else m.units)]
         mains = _from_units(units, root.who, embed, *MAIN, one_each=MIN_UNITS - 1)
         root = Node(root.title, [], mains, root.who)
     if len(mains) > MAIN[1]:
         mains = _group(mains, embed, *MAIN)
     for m in mains:
+        # "<초안>", "<고친 글>"처럼 한두 덩이로만 나뉘고 글이 많으면 문단을 바로 작은 가지로 펼친다
+        if 1 <= len(m.children) < SUB[0] and not any(c.children for c in m.children) and sum(len(_blocks(c.units)) for c in m.children) > SUB[0]:
+            m.units = [*m.units, *(u for c in m.children for u in c.units)]
+            m.children = []
         if not m.children and len(m.units) >= 2:
-            subs = _from_units(m.units, m.who, embed, *SUB, one_each=ONE_EACH)
+            subs = _sub_nodes(m, embed)
             if len(subs) >= 2:
                 # 큰 가지 이름이 된 문장은 작은 가지로 또 내지 않는다
                 same = [c for c in subs if c.title == m.title and len(c.units) < 2]
                 m.children = [c for c in subs if c not in same]
                 m.units = [u for c in same for u in c.units or [c.title]]
+                for c in m.children:
+                    if c.title == m.title:
+                        c.title = name_of(c.units[1])
         if len(m.children) > SUB_MAX:
             m.children = _group(m.children, embed, *SUB)
         for sub in m.children:  # 3층 아래는 근거로 접는다
@@ -262,9 +288,7 @@ def _topic(root: Node, file_name: str | None, preamble: str) -> str:
         return condense(stem)
     if not root.children:
         return "새 마인드맵"
-    name = group_name(_said(root), [], opening=2.0) or root.children[0].title
-    # 큰 가지와 이름이 똑같으면 앞말만 남겨 구별한다 ("강아지 · 산책" → "강아지")
-    return name.split(" · ")[0] if any(c.title == name for c in root.children) else name
+    return group_name(_said(root), [], opening=2.0) or root.children[0].title
 
 
 def _note(n: Node) -> str | None:

@@ -3,11 +3,11 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 
-from app.services.mindmap.words import NAME_MAX, breaks_off, inside_quotes, join_lines, shorten, split_spoken
+from app.services.mindmap.words import NAME_MAX, breaks_off, ends_with_noun, inside_quotes, join_lines, shorten, split_spoken
 
 
 class Opening(str):
-    """빈 줄 다음에 새로 시작하는 문단의 첫 문장. 글쓴이가 직접 나눈 자리라 묶을 때 가장 믿는다."""
+    """새로 시작하는 문단(빈 줄 다음, 또는 긴 줄 하나)의 첫 문장. 글쓴이가 직접 나눈 자리라 묶을 때 가장 믿는다."""
 
 
 @dataclass
@@ -98,6 +98,7 @@ def clean_inline(s: str) -> str:
     s = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", s)  # 링크는 글자만
     s = re.sub(r"【[^】]*】|\[\^?\d+\]", "", s)  # 출처 표시
     s = re.sub(r"(\*\*|__|`|~~)", "", s)
+    s = re.sub(r"(?<=다)\.(?=[가-힣(])", ". ", s)  # "…가게다.(수정) 손님은"
     s = re.sub(r"(?<!\w)\*(\S.*?\S|\S)\*(?!\w)", r"\1", s)
     return re.sub(r"\s+", " ", s).strip()
 
@@ -105,6 +106,10 @@ def clean_inline(s: str) -> str:
 _STOP = re.compile(r"[.!?。…]+[\"'”’」』)]?\s+")
 _FINISHED = re.compile(r"[다요죠까음함임네오][.…]*[\"'”’」』)]?\s+$")
 _REPORTED = re.compile(r"(?:이?라[고는며]|고|하[고며는]|는|란)(?:\s|$)")  # 따옴표 뒤에서 말을 받는 "…"라고
+
+
+_SAID_ON = re.compile(r"이?라[고는며]\s")
+_GASP = re.compile(r"(?:때|면|서|다가|니까?)\s(?:아|어|오|와|음|흠|앗|헉)$")
 
 
 def sentences(paragraph: str) -> list[str]:
@@ -116,6 +121,9 @@ def sentences(paragraph: str) -> list[str]:
         if any(s <= m.start() < e - 1 for s, e in quoted) and not any(e == len(m.group().rstrip()) + m.start() for _, e in quoted):
             continue
         if any(e == len(m.group().rstrip()) + m.start() for _, e in quoted) and _REPORTED.match(after):
+            continue
+        # 따옴표 없이 옮긴 혼잣말: "비가 올 때 아! 우산이 있으면", "어떻게 하지? 라는 말"
+        if _SAID_ON.match(after) or _GASP.search(paragraph[start : m.start()]):
             continue
         if m.group().startswith(("..", "…")) and not _FINISHED.search(paragraph[start : m.end()]):
             continue
@@ -160,7 +168,7 @@ _SENTENCE_END = re.compile(r"(다|요|죠|까|어|아|고|지만|는데|은데|�
 def name_of(text: str) -> str:
     """가지 제목. 이름처럼 짧은 말은 그대로, 문장이면 줄인다."""
     title = condense(text)
-    if len(title) <= NAME_MAX and not _SENTENCE_END.search(title):
+    if not title.endswith("…") and len(title) <= NAME_MAX and not _SENTENCE_END.search(title):
         return title
     first = (sentences(clean_inline(text)) or [text])[0]
     return shorten(re.sub(r"^말씀하신 (것|대로|바와)\S* ", "", first)) or title
@@ -183,6 +191,59 @@ _COLON = re.compile(r"^(?P<head>[^:：.!?]{2,30})[:：]\s+(?P<rest>\S.*)$")
 def _starts_block(line: str) -> bool:
     return bool(_HEADING.match(line) or _CHAPTER.match(line) or _BOLD_LINE.match(line) or _ITEM.match(line)
                 or _RULE.match(line) or _FENCE.match(line) or line.lstrip().startswith("|"))
+
+
+_TAG_LINE = re.compile(r"^\s*[<\[【]\s*([^<>\[\]【】]{1,20}?)\s*[>\]】]\s*$")
+_NUMBER = re.compile(r"^\s*(?:[-*+•·▪◦○●■□▶]|\d{1,2}[.)]|\(\d{1,2}\)|[①-⑳])\s*")
+PROSE = 80  # 이만큼 길면 메모 한 줄이 아니라 줄글 한 문단이다
+
+
+def mark_headings(text: str) -> str:
+    """'#' 없이 적은 절 제목("2. 시장 조사 결과", "<초안>")을 찾아 제목 표시를 붙인다.
+
+    홀로 선 짧은 줄이 이름말로 끝나고 바로 뒤에 줄글이 오면 제목이다. 한 줄에 한 생각씩 적은 메모는 걸리지 않는다.
+    """
+    lines = text.split("\n")
+    out = list(lines)
+    filled = [i for i, line in enumerate(lines) if line.strip()]
+    tags: list[int] = []
+    titled = any(_HEADING.match(line) or _BOLD_LINE.match(line) for line in lines)
+    fenced = False
+    for k, i in enumerate(filled[:-1]):
+        line = lines[i]
+        if _FENCE.match(line):
+            fenced = not fenced
+        if fenced or line.startswith(("  ", "\t")) or _HEADING.match(line) or _BOLD_LINE.match(line):
+            continue
+        if _TAG_LINE.match(line):
+            tags.append(i)
+            continue
+        numbered = _NUMBER.match(line)
+        body = line[numbered.end() :].strip() if numbered else line.strip()
+        alone = k == 0 or filled[k - 1] < i - 1 or numbered and len(lines[i - 1].strip()) >= PROSE
+        if not alone or not 2 <= len(body) <= NAME_MAX or re.search(r"[.,:;!?…\"'”’]$", body) or not ends_with_noun(body):
+            continue
+        following = [lines[n].strip() for n in filled[k + 1 : k + 7]]
+        if _TAG_LINE.match(following[0]):
+            following = following[1:]
+        prose: list[str] = []
+        for n, f in enumerate(following):
+            if _starts_block(f) or n and len(f) < 18:
+                break
+            prose.append(f)
+            if len(f) >= PROSE:
+                break
+        # 바로 뒤가 문장이 아니면 목록이나 메모의 한 줄이고, 말이 이어지면 종이 끝에서 끊긴 문장의 앞부분이다
+        if len(" ".join(prose)) < PROSE or len(prose[0]) < 18 or not re.search(r"[다요죠까음함임네][.!?…\s]", " ".join(prose) + " "):
+            continue
+        if not breaks_off(line, prose[0], strict=True):
+            out[i] = f"## {body}"
+            titled = True
+    # "<초안>" 같은 딱지: 제목이 따로 있으면 그 아래 칸, 딱지로만 나눈 글이면 딱지가 제목, 아니면 문단을 나누는 자리로만 쓴다
+    mark = "###" if titled else "##" if len(tags) >= 3 or len(tags) == 2 and tags[0] == filled[0] else ""
+    for i in tags:
+        out[i] = f"{mark} {_TAG_LINE.match(lines[i]).group(1)}" if mark else ""
+    return "\n".join(out)
 
 
 def mend_lines(text: str) -> str:
@@ -291,7 +352,7 @@ def parse_outline(text: str, who: str = "file") -> Node:
         heads[-1][1].children.append(node)
         heads.append((level, node))
 
-    for line in mend_lines(text).split("\n"):
+    for line in mend_lines(mark_headings(text)).split("\n"):
         if _FENCE.match(line):
             flush()
             fenced = not fenced
@@ -344,7 +405,7 @@ def parse_outline(text: str, who: str = "file") -> Node:
             if para and (len(para[-1]) < 35 or re.search(r"[.!?…다요음함죠]$", para[-1])):
                 flush()
             if not para:
-                opening = blank
+                opening = blank or len(s) >= PROSE
             para.append(s)
         blank = False
     flush()
