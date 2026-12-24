@@ -117,7 +117,9 @@ def join_lines(before: str, after: str) -> str:
     if a and b and re.search(r"[가-힣]$", a[0]) and re.match(r"[가-힣]", b[0]):
         lead = " ".join(before.split()[-3:-1] + [""])
         apart, glued = analyze(f"{lead}{a[0]} {b[0]}"), analyze(f"{lead}{a[0]}{b[0]}")
-        if apart and apart[-1].morphs:
+        # "아 | 이런 앱이": 감탄사나 "이런·나에게·다시"는 그 자체로 한 낱말이다
+        alone = len(apart) > 1 and (apart[-2].tags[-1:] == ["IC"] or apart[-1].tags[:1] in (["MM"], ["NP"], ["MAG"], ["MAJ"]))
+        if apart and apart[-1].morphs and not alone:
             stray = apart[-1].tags[0] in JOSA | ENDING | {"ETM", "ETN", "EP", "XSV", "XSA", "XSN", "VCP"}
             if stray or sum(len(w.morphs) for w in glued) < sum(len(w.morphs) for w in apart):
                 return before + after
