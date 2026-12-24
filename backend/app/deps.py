@@ -15,6 +15,7 @@ from app.ml.embedder import E5Embedder, Embedder, FakeEmbedder, GeminiEmbedder
 from app.models import QuestionLog
 from app.prompts import PromptLibrary
 from app.router import Router
+from app.services.mindmap.embed import MapEmbedder
 
 
 @dataclass
@@ -24,6 +25,7 @@ class AppState:
     router: Router
     prompts: PromptLibrary
     llm: LLMClient
+    map_embedder: MapEmbedder
 
 
 def spent_this_month(providers: set[str]) -> float:
@@ -75,4 +77,5 @@ def build_state(settings: Settings) -> AppState:
         router=Router(settings.config_dir / "routing.yaml"),
         prompts=PromptLibrary(settings.prompts_dir),
         llm=llm,
+        map_embedder=MapEmbedder(settings.mindmap_model_dir),
     )

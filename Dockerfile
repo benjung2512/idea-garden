@@ -23,6 +23,11 @@ RUN pip install -r requirements.txt -r requirements-ml.txt
 # 임베딩 모델을 이미지에 미리 받아 둔다 (서버 시작마다 받지 않게)
 RUN python -c "from sentence_transformers import SentenceTransformer as S; S('intfloat/multilingual-e5-small', device='cpu')"
 
+# 마인드맵 자동 생성용 작은 모델도 이미지에 미리 받아 둔다
+COPY backend/scripts/fetch_mindmap_model.py /tmp/fetch_mindmap_model.py
+RUN python /tmp/fetch_mindmap_model.py /opt/mindmap-model
+ENV MINDMAP_MODEL_DIR=/opt/mindmap-model
+
 COPY data/ /srv/data/
 COPY backend/ ./
 COPY --from=web /repo/frontend/dist ./static

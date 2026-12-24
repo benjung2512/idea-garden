@@ -18,6 +18,11 @@ WORKDIR /srv/backend
 COPY backend/requirements.txt ./
 RUN pip install -r requirements.txt
 
+# 마인드맵 자동 생성용 작은 모델도 이미지에 미리 받아 둔다
+COPY backend/scripts/fetch_mindmap_model.py /tmp/fetch_mindmap_model.py
+RUN python /tmp/fetch_mindmap_model.py /opt/mindmap-model
+ENV MINDMAP_MODEL_DIR=/opt/mindmap-model
+
 COPY data/ /srv/data/
 COPY backend/ ./
 COPY --from=web /repo/frontend/dist ./static

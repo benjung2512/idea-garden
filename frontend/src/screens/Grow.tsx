@@ -59,7 +59,7 @@ export default function Grow({ ideaId, nav }: { ideaId: number; nav: GrowNav }) 
       {defs.map((d) => (
         <button key={d.id} className="def-item" onClick={() => setOpen(d)}>
           <span className="small muted">
-            {d.who}는 {d.need}이 필요하다
+            {d.source === "mindmap" ? `마인드맵에서 바로 온 문제 · ${d.need}` : `${d.who}는 ${d.need}이 필요하다`}
           </span>
           <strong>{d.hmw_text}</strong>
         </button>

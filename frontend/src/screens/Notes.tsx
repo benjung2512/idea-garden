@@ -5,7 +5,7 @@ import { STAGE_KO } from "../types";
 import { Focus } from "../components/Focus";
 
 /** 메인: 앱을 열면 바로 빈 입력창. 불편함·아이디어를 자유롭게 쌓아 두고, 키우고 싶은 하나를 고른다. */
-export default function Notes({ onGrow }: { onGrow: (idea: Idea) => void }) {
+export default function Notes({ onGrow, onMap }: { onGrow: (idea: Idea) => void; onMap: (mapId: number) => void }) {
   const [ideas, setIdeas] = useState<Idea[]>([]);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
@@ -46,6 +46,16 @@ export default function Notes({ onGrow }: { onGrow: (idea: Idea) => void }) {
     setStarting(idea.id);
     try {
       onGrow(idea.growing_since ? idea : await api.grow(idea.id));
+    } finally {
+      setStarting(null);
+    }
+  }
+
+  /** 더블 다이아몬드에 들어가기 전에, 이 기록을 가운데 두고 마인드맵으로 먼저 펼치기 */
+  async function openMap(idea: Idea) {
+    setStarting(idea.id);
+    try {
+      onMap((await api.createMindmap({ idea_id: idea.id })).id);
     } finally {
       setStarting(null);
     }
@@ -121,7 +131,7 @@ export default function Notes({ onGrow }: { onGrow: (idea: Idea) => void }) {
           심기
         </button>
       </div>
-      <p className="muted small">Enter로 바로 심어요. 여러 개 쌓아 두고, 키우고 싶은 걸 골라 더블 다이아몬드로 발전시켜요.</p>
+      <p className="muted small">Enter로 바로 심어요. 여러 개 쌓아 두고, 하나를 골라 마인드맵으로 넓게 펼쳐 봐요.</p>
 
       {due.length + missions.length > 0 && (
         <button className="todo-line" onClick={() => setTodoAt(0)}>
@@ -153,9 +163,20 @@ export default function Notes({ onGrow }: { onGrow: (idea: Idea) => void }) {
                   지우기
                 </button>
               )}
-              <button className="ghost" disabled={starting === i.id} onClick={() => grow(i)}>
-                {i.growing_since ? "이어서 키우기" : "이걸 키우기"}
-              </button>
+              {i.growing_since ? (
+                <button className="ghost" disabled={starting === i.id} onClick={() => grow(i)}>
+                  이어서 키우기
+                </button>
+              ) : (
+                <span className="note-go">
+                  <button className="link small" disabled={starting === i.id} onClick={() => grow(i)}>
+                    바로 키우기
+                  </button>
+                  <button className="ghost" disabled={starting === i.id} onClick={() => openMap(i)}>
+                    마인드맵으로 펼치기
+                  </button>
+                </span>
+              )}
             </div>
           </li>
         ))}

@@ -35,12 +35,13 @@ interface DB {
   missions: Json[];
   tests: Json[];
   rewards: Json[];
+  maps: Json[];
   /** 체험판: "30개 더 쓰기"로 늘린 오늘 한도 { 날짜: 늘린 개수 } */
   extraLimit?: Record<string, number>;
 }
 
 function fresh(): DB {
-  return { seq: 1, users: [], ideas: [], cards: [], clusters: [], questions: [], evals: [], defs: [], solutions: [], scores: {}, oneLine: [], feed: [], reactions: [], missions: [], tests: [], rewards: [] };
+  return { seq: 1, users: [], ideas: [], cards: [], clusters: [], questions: [], evals: [], defs: [], solutions: [], scores: {}, oneLine: [], feed: [], reactions: [], missions: [], tests: [], rewards: [], maps: [] };
 }
 
 let mem: DB | null = null;
@@ -55,6 +56,7 @@ function load(): DB {
   mem.missions ??= []; // 이전 버전에서 저장한 기록에도 새 칸을 붙인다
   mem.tests ??= [];
   mem.rewards ??= [];
+  mem.maps ??= [];
   if (!mem.feed.length) seedFeed(mem);
   return mem;
 }
@@ -370,6 +372,88 @@ on("POST", "/ideas/:id/grow", (m, _b, db, uid) => {
     newCard(db, uid, i.id, i.raw_text); // 기록 문장이 발견 단계의 첫 카드
   }
   return ideaOut(db, i);
+});
+
+// ---------------- 마인드맵 (backend/app/api/mindmaps.py 와 같은 규칙, 글에서 만들기는 서버에서만) ----------------
+const mapRoot = (m: Json) => m.nodes.find((n: Json) => n.parent_id === null);
+const mapSummary = (m: Json) => ({ id: m.id, title: mapRoot(m).text, origin: "user", node_count: m.nodes.length, created_at: m.created_at });
+const mapOut = (m: Json) => ({ ...mapSummary(m), file_name: null, nodes: m.nodes });
+const mapNode = (db: DB, parent_id: number | null, text: string, idea_id: number | null = null) => ({ id: id(db), parent_id, text: text.trim(), note: null, source: "user", idea_id, card_id: null });
+const mapSubtree = (m: Json, nid: number): number[] => [nid, ...m.nodes.filter((n: Json) => n.parent_id === nid).flatMap((n: Json) => mapSubtree(m, n.id))];
+function mapOfNode(db: DB, uid: number, nid: number): [Json, Json] {
+  const m = db.maps.find((x) => x.user_id === uid && x.nodes.some((n: Json) => n.id === nid));
+  if (!m) throw notFound("가지");
+  return [m, m.nodes.find((n: Json) => n.id === nid)];
+}
+on("GET", "/mindmaps", (_m, _b, db, uid) => db.maps.filter((m) => m.user_id === uid).sort((a, b) => b.id - a.id).map(mapSummary));
+on("POST", "/mindmaps/from-text", () => {
+  throw new DemoError(400, "체험판에서는 대화로 만들기를 쓸 수 없어요. 직접 펼치기를 써 보세요.");
+});
+on("POST", "/mindmaps", (_m, b, db, uid) => {
+  const idea = b.idea_id ? own(db.ideas, uid, b.idea_id, "기록") : null;
+  const had = idea && db.maps.find((m) => m.user_id === uid && mapRoot(m).idea_id === idea.id);
+  if (had) return mapOut(had);
+  const m = { id: id(db), user_id: uid, nodes: [mapNode(db, null, idea?.raw_text ?? b.text, idea?.id ?? null)], created_at: now() };
+  db.maps.push(m);
+  return mapOut(m);
+});
+on("GET", "/mindmaps/:id", (m, _b, db, uid) => mapOut(own(db.maps, uid, +m[1], "마인드맵")));
+on("DELETE", "/mindmaps/:id", (m, _b, db, uid) => {
+  const x = own(db.maps, uid, +m[1], "마인드맵");
+  db.maps = db.maps.filter((y) => y !== x);
+});
+on("POST", "/mindmaps/:id/nodes", (m, b, db, uid) => {
+  const x = own(db.maps, uid, +m[1], "마인드맵");
+  x.nodes.push(mapNode(db, b.parent_id, b.text));
+  return mapOut(x);
+});
+on("PATCH", "/mindmap-nodes/:id", (m, b, db, uid) => {
+  const [x, n] = mapOfNode(db, uid, +m[1]);
+  if (b.text) n.text = b.text.trim();
+  if (b.parent_id && b.parent_id !== n.parent_id) {
+    if (n.parent_id === null) throw new DemoError(400, "중심 주제는 옮길 수 없어요");
+    if (mapSubtree(x, n.id).includes(b.parent_id)) throw new DemoError(400, "그 자리로는 옮길 수 없어요");
+    n.parent_id = b.parent_id;
+    x.nodes = [...x.nodes.filter((y: Json) => y !== n), n]; // 새 자리의 맨 끝으로
+  }
+  return mapOut(x);
+});
+on("DELETE", "/mindmap-nodes/:id", (m, _b, db, uid) => {
+  const [x, n] = mapOfNode(db, uid, +m[1]);
+  if (n.parent_id === null) throw new DemoError(400, "중심 주제는 지울 수 없어요");
+  const gone = mapSubtree(x, n.id);
+  x.nodes = x.nodes.filter((y: Json) => !gone.includes(y.id));
+  return mapOut(x);
+});
+on("POST", "/mindmaps/:id/start", (m, b, db, uid) => {
+  const x = own(db.maps, uid, +m[1], "마인드맵");
+  const topic = x.nodes.find((n: Json) => n.id === b.node_id);
+  if (b.to === "develop" && !b.hmw_text?.trim()) throw new DemoError(400, "어떤 문제를 풀지 한 문장으로 적어 주세요");
+  let idea = db.ideas.find((i) => i.id === topic.idea_id);
+  if (!idea) {
+    idea = { id: id(db), user_id: uid, raw_text: topic.text, growing_since: null, origin_idea_id: null, origin_stage: null, created_at: now() };
+    db.ideas.push(idea);
+    topic.idea_id = idea.id;
+  }
+  idea.growing_since ??= now();
+  const wanted = [topic, ...x.nodes.filter((n: Json) => b.keep_ids.includes(n.id))];
+  const ids = wanted.map((n: Json) => {
+    const c = db.cards.find((y) => y.idea_id === idea.id && (y.id === n.card_id || (n === topic && y.text === n.text))) ?? newCard(db, uid, idea.id, n.text);
+    return (n.card_id = c.id);
+  });
+  let definition_id = null;
+  if (b.to === "develop") {
+    const c = { id: id(db), user_id: uid, idea_id: idea.id, name: topic.text.slice(0, 80), statement: topic.text, card_ids: ids, created_at: now() };
+    db.clusters.push(c);
+    const kept = wanted.slice(1, 9).map((n: Json) => n.text).join(", ") || topic.text;
+    const d = {
+      id: id(db), cluster_id: c.id, user_id: uid, who: b.who?.trim() || "이 불편을 겪는 사람", need: topic.text,
+      insight: `마인드맵에서 펼친 생각: ${kept}`, hmw_text: b.hmw_text.trim(), version: 1, source: "mindmap", created_at: now(),
+    };
+    db.defs.push(d);
+    definition_id = d.id;
+  }
+  return { idea: ideaOut(db, idea), definition_id };
 });
 
 // Discover (키우는 주제 안에서 발산)

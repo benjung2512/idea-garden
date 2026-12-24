@@ -436,3 +436,71 @@ class MissionOut(BaseModel):
 class OpenMissionOut(BaseModel):
     mission: MissionOut
     idea_text: str
+
+
+# ---------------- 마인드맵 ----------------
+
+MINDMAP_TEXT_MAX = 100_000  # 자동 생성에 넣을 수 있는 글자 수
+NODE_TEXT_MAX = 200
+
+
+class MindmapIn(BaseModel):
+    """직접 만들기. 메인 기록에서 시작하면 idea_id만, 새로 시작하면 중심 주제(text)."""
+
+    text: str | None = Field(default=None, min_length=1, max_length=NODE_TEXT_MAX)
+    idea_id: int | None = None
+
+
+class MindmapFileIn(BaseModel):
+    text: str = Field(min_length=1, max_length=MINDMAP_TEXT_MAX)
+    file_name: str | None = Field(default=None, max_length=200)
+
+
+class NodeIn(BaseModel):
+    parent_id: int
+    text: str = Field(min_length=1, max_length=NODE_TEXT_MAX)
+
+
+class NodePatch(BaseModel):
+    text: str | None = Field(default=None, min_length=1, max_length=NODE_TEXT_MAX)
+    parent_id: int | None = None  # 다른 가지 아래로 옮기기
+
+
+class NodeOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    parent_id: int | None
+    text: str
+    note: str | None
+    source: str
+    idea_id: int | None
+    card_id: int | None
+
+
+class MindmapSummary(BaseModel):
+    id: int
+    title: str
+    origin: str
+    node_count: int
+    created_at: datetime
+
+
+class MindmapOut(MindmapSummary):
+    file_name: str | None
+    nodes: list[NodeOut]
+
+
+class MindmapStartIn(BaseModel):
+    """마인드맵에서 더블 다이아몬드로. to=develop이면 첫 번째 다이아(발견·정의)를 건너뛴다."""
+
+    node_id: int  # 주제가 될 가지
+    keep_ids: list[int] = Field(default_factory=list, max_length=100)  # 카드로 가져갈 가지
+    to: Literal["discover", "develop"] = "discover"
+    hmw_text: str | None = Field(default=None, max_length=500)  # develop일 때 필수: 어떤 문제를 풀지
+    who: str | None = Field(default=None, max_length=200)
+
+
+class MindmapStartOut(BaseModel):
+    idea: IdeaOut
+    definition_id: int | None = None

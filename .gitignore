@@ -10,3 +10,4 @@ dist-demo/
 *.db
 backend/prompts/eval/results/
 .DS_Store
+backend/models/

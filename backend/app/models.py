@@ -236,7 +236,8 @@ class ProblemDefinition(Base):
     insight: Mapped[str] = mapped_column(Text)
     hmw_text: Mapped[str] = mapped_column(Text)
     version: Mapped[int] = mapped_column(Integer, default=1)
-    source: Mapped[str] = mapped_column(String(10), default="user")  # user | ai(초안 그대로) | edited
+    # user | ai(초안 그대로) | edited | mindmap(첫 번째 다이아를 건너뛰고 마인드맵에서 바로 옴)
+    source: Mapped[str] = mapped_column(String(10), default="user")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -364,3 +365,47 @@ class RewardLog(Base):
     reason: Mapped[str] = mapped_column(String(20))  # idea | new_area | story
     ref_id: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# ---------------- 마인드맵 (더블 다이아몬드 앞의 1차 발산) ----------------
+
+
+class Mindmap(Base):
+    """생각을 펼치는 지도. 사용자가 직접 만들거나, 글(다른 AI와의 대화 등)에서 자동으로 만든다. 중심 주제 = 뿌리 가지."""
+
+    __tablename__ = "mindmaps"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    origin: Mapped[str] = mapped_column(String(10), default="user")  # user | file
+    file_name: Mapped[str | None] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    nodes: Mapped[list["MindmapNode"]] = relationship(
+        back_populates="mindmap", cascade="all, delete-orphan", order_by="MindmapNode.position, MindmapNode.id"
+    )
+
+
+class MindmapNode(Base):
+    """가지 하나. 원본 파일은 저장하지 않고, 가지마다 근거가 된 원문만 note에 남긴다."""
+
+    __tablename__ = "mindmap_nodes"
+    # 위 가지를 지우면 DB가 아래 가지를 먼저 지우므로 지운 줄 수를 세지 않는다
+    __mapper_args__ = {"confirm_deleted_rows": False}
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    mindmap_id: Mapped[int] = mapped_column(ForeignKey("mindmaps.id", ondelete="CASCADE"), index=True)
+    parent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("mindmap_nodes.id", ondelete="CASCADE"), index=True, nullable=True
+    )
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    text: Mapped[str] = mapped_column(Text)
+    note: Mapped[str | None] = mapped_column(Text)
+    # user(앱에서 직접 씀) | me(대화에서 내가 한 말) | ai(대화에서 AI가 한 말) | file(그 밖의 글)
+    source: Mapped[str] = mapped_column(String(10), default="user")
+    # 이 가지에서 시작한 주제, 이 가지에서 가져간 발견 카드
+    idea_id: Mapped[int | None] = mapped_column(ForeignKey("ideas.id", ondelete="SET NULL"), index=True, nullable=True)
+    card_id: Mapped[int | None] = mapped_column(ForeignKey("problem_cards.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    mindmap: Mapped[Mindmap] = relationship(back_populates="nodes")

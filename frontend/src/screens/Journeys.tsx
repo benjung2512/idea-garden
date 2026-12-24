@@ -42,7 +42,7 @@ export default function Journeys({
   return (
     <section>
       <h3>키우는 아이디어</h3>
-      {ideas.length === 0 && <p className="empty">기록하기 탭에서 키우고 싶은 기록의 “이걸 키우기”를 눌러 주세요.</p>}
+      {ideas.length === 0 && <p className="empty">마인드맵에서 가지 하나를 골라 시작하거나, 기록하기 탭에서 “바로 키우기”를 눌러 주세요.</p>}
       {ideas.map((i) => (
         <button key={i.id} className="def-item journey-item" onClick={() => onOpen(i)}>
           <strong>{i.raw_text}</strong>
