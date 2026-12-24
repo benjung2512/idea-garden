@@ -1,0 +1,167 @@
+"""파일 → 글: 문서 읽기, 줄 잇기, 손글씨 줄 배치, 올리기 API. 음성·손글씨 모델은 CI에 없어 여기서 돌리지 않는다."""
+import time
+import zipfile
+
+import pytest
+
+from app.services.extract import ExtractError, kind_of
+from app.services.extract.documents import decode, read_docx, read_hwpx, read_pdf, reflow
+
+W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+
+
+def docx(path, body, styles=""):
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("word/document.xml", f"<w:document {W}><w:body>{body}</w:body></w:document>")
+        z.writestr("word/styles.xml", f"<w:styles {W}>{styles}</w:styles>")
+    return path
+
+
+def p(text, ppr=""):
+    return f"<w:p><w:pPr>{ppr}</w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"
+
+
+CHAT_BODY = (
+    p("나의 말:") + p("자취방 빨래가 고민이야")
+    + p("ChatGPT의 말:") + p("보관 공간", '<w:pStyle w:val="3"/>')
+    + p("중간 지대 만들기", '<w:numPr><w:ilvl w:val="0"/></w:numPr>') + p("의자 대신 걸이", '<w:numPr><w:ilvl w:val="1"/></w:numPr>')
+)
+KO_STYLE = '<w:style w:styleId="3"><w:name w:val="heading 3"/></w:style>'
+
+
+def test_docx_keeps_speakers_headings_lists(tmp_path):
+    text = read_docx(docx(tmp_path / "a.docx", CHAT_BODY, KO_STYLE))
+    assert text == (
+        "나의 말:\n\n자취방 빨래가 고민이야\n\nChatGPT의 말:\n\n### 보관 공간\n\n- 중간 지대 만들기\n  - 의자 대신 걸이"
+    )
+
+
+def test_docx_text_feeds_mindmap_speakers(tmp_path):
+    from app.services.mindmap.parse import split_turns
+
+    _, turns = split_turns(read_docx(docx(tmp_path / "a.docx", CHAT_BODY, KO_STYLE)))
+    assert [t.who for t in turns] == ["me", "ai"]
+
+
+def test_docx_skips_deleted_text(tmp_path):
+    body = "<w:p><w:r><w:t>남은 글</w:t></w:r><w:del><w:r><w:t>지운 글</w:t></w:r></w:del></w:p>"
+    assert read_docx(docx(tmp_path / "a.docx", body)) == "남은 글"
+
+
+def test_broken_zip_has_friendly_error(tmp_path):
+    f = tmp_path / "a.docx"
+    f.write_bytes(b"not a zip")
+    with pytest.raises(ExtractError):
+        read_docx(f)
+
+
+def test_hwpx_paragraphs_and_table(tmp_path):
+    ns = 'xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph"'
+    f = tmp_path / "a.hwpx"
+    with zipfile.ZipFile(f, "w") as z:
+        z.writestr(
+            "Contents/section0.xml",
+            f"<sec {ns}><hp:p><hp:run><hp:t>첫 문단</hp:t></hp:run></hp:p>"
+            f"<hp:p><hp:run><hp:t>표 앞</hp:t><hp:tbl><hp:p><hp:run><hp:t>칸 하나</hp:t></hp:run></hp:p></hp:tbl></hp:run></hp:p></sec>",
+        )
+    assert read_hwpx(f) == "첫 문단\n\n표 앞\n\n칸 하나"
+
+
+def pdf_bytes(lines):
+    """(글, x, y)를 Helvetica로 찍은 가장 작은 PDF."""
+    stream = "BT /F1 12 Tf " + " ".join(f"1 0 0 1 {x} {y} Tm ({t}) Tj" for t, x, y in lines) + " ET"
+    objs = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out, offsets = "%PDF-1.4\n", []
+    for i, o in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += f"{i} 0 obj\n{o}\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n" + "".join(f"{o:010d} 00000 n \n" for o in offsets)
+    return (out + f"trailer << /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF").encode()
+
+
+def test_pdf_joins_wrapped_lines_and_splits_paragraphs(tmp_path):
+    f = tmp_path / "a.pdf"
+    f.write_bytes(pdf_bytes([("User: where do I put clothes worn", 20, 260), ("only once at home", 20, 245), ("ChatGPT: Try a middle zone.", 20, 200)]))
+    assert read_pdf(f) == "User: where do I put clothes worn only once at home\n\nChatGPT: Try a middle zone."
+
+
+def test_reflow_keeps_short_lines_and_list_items():
+    assert reflow([("우유", 50, 0), ("계란", 52, 0.3), ("종이 끝까지 꽉 차게 쓴 줄이", 300, 0.3), ("이어진 말", 80, 0.3), ("- 목록", 290, 0.3)]) == (
+        "우유\n계란\n종이 끝까지 꽉 차게 쓴 줄이 이어진 말\n- 목록"
+    )
+
+
+def test_decode_old_korean_file():
+    assert decode("빨래 고민".encode("cp949")) == "빨래 고민"
+    assert decode("빨래 고민".encode("utf-16")) == "빨래 고민"
+
+
+def test_kind_of():
+    assert [kind_of(n) for n in ("a.TXT", "b.docx", "c.m4a", "d.JPG")] == ["text", "document", "audio", "handwriting"]
+    for n in ("a.hwp", "a.heic", "a.exe", "noext"):
+        with pytest.raises(ExtractError):
+            kind_of(n)
+
+
+# ---------------- API ----------------
+def wait(client, auth, job_id):
+    for _ in range(100):
+        r = client.get(f"/api/extract/{job_id}", headers=auth).json()
+        if r["status"] in ("done", "failed"):
+            return r
+        time.sleep(0.1)
+    raise AssertionError("끝나지 않음")
+
+
+def test_upload_docx_end_to_end(client, auth, tmp_path):
+    raw = docx(tmp_path / "a.docx", CHAT_BODY, KO_STYLE).read_bytes()
+    r = client.post("/api/extract", params={"name": "../빨래 대화.docx"}, content=raw, headers=auth)
+    assert r.status_code == 202, r.text
+    out = wait(client, auth, r.json()["id"])
+    assert out["status"] == "done" and out["file_name"] == "빨래 대화.docx" and "보관 공간" in out["text"]
+    m = client.post("/api/mindmaps/from-text", json={"text": out["text"], "file_name": out["file_name"]}, headers=auth)
+    assert m.status_code == 200, m.text
+    assert client.delete(f"/api/extract/{out['id']}", headers=auth).status_code == 204
+    assert client.get(f"/api/extract/{out['id']}", headers=auth).status_code == 404
+
+
+def test_other_user_cannot_read(client, auth):
+    r = client.post("/api/extract", params={"name": "a.txt"}, content="비밀 메모".encode(), headers=auth).json()
+    wait(client, auth, r["id"])
+    other = client.post("/api/auth/login", json={"invite_code": "TEST", "nickname": "남", "consent_ai_transfer": True}).json()
+    h = {"Authorization": f"Bearer {other['token']}"}
+    assert client.get(f"/api/extract/{r['id']}", headers=h).status_code == 404
+
+
+def test_broken_file_reports_reason_and_leaves_nothing(client, auth, tmp_path, monkeypatch):
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    r = client.post("/api/extract", params={"name": "a.pdf"}, content=b"broken", headers=auth).json()
+    out = wait(client, auth, r["id"])
+    assert out["status"] == "failed" and "PDF" in out["error"]
+    assert not list(tmp_path.glob("extract-*"))
+
+
+def test_upload_limits(client, auth, monkeypatch, tmp_path):
+    from app.services import extract
+
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    monkeypatch.setitem(extract.MAX_BYTES, "text", 10)
+    post = lambda name, data: client.post("/api/extract", params={"name": name}, content=data, headers=auth)  # noqa: E731
+    assert post("a.txt", b"x" * 11).status_code == 413
+    assert post("a.txt", b"").status_code == 400
+    assert post("a.exe", b"x").status_code == 415
+    assert client.post("/api/extract", params={"name": "a.txt"}, content=b"x").status_code == 401
+    assert not list(tmp_path.glob("extract-*"))
+
+
+def test_kinds_without_model_are_off(client, auth, settings):
+    client.app.state.app_state.extract.model_dir = settings.extract_model_dir / "none"
+    assert client.get("/api/extract/options", headers=auth).json() == {"audio": False, "handwriting": False}
+    assert client.post("/api/extract", params={"name": "a.m4a"}, content=b"x", headers=auth).status_code == 503

@@ -246,3 +246,22 @@ export interface Mindmap extends MindmapSummary {
   file_name: string | null;
   nodes: MapNode[];
 }
+
+/** 이 서버가 읽을 수 있는 파일 종류 (글·문서는 늘 된다) */
+export interface ExtractOptions {
+  audio: boolean;
+  handwriting: boolean;
+}
+
+/** 파일 → 글 작업 */
+export interface ExtractJob {
+  id: string;
+  kind: "text" | "document" | "audio" | "handwriting";
+  file_name: string;
+  status: "waiting" | "running" | "done" | "failed";
+  progress: number;
+  text: string | null;
+  unsure: string[];
+  note: string | null;
+  error: string | null;
+}

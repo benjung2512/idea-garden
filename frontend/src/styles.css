@@ -1515,6 +1515,14 @@ main {
   border-radius: var(--r-md);
   padding: var(--s-4);
 }
+.import-review textarea {
+  width: 100%;
+  margin: var(--s-2) 0;
+}
+.import-review summary {
+  cursor: pointer;
+  padding: var(--s-2) 0;
+}
 .mm-screen {
   padding-bottom: 260px; /* 아래 고정된 칸에 가지가 가리지 않게 */
 }

@@ -90,6 +90,26 @@ cd backend && python scripts/fetch_mindmap_model.py   # 약 40MB, models/mindmap
 분석기 설치 파일은 파이썬 3.12까지만 있어, 3.13부터는 제목이 문장 앞부분으로 나옵니다.
 글을 읽는 규칙은 `app/services/mindmap/parse.py`, 제목 짓기는 `words.py`, 층과 가지 수는 `build.py` 맨 위 값에서 고칩니다.
 
+### 음성·손글씨 읽기 켜기
+
+마인드맵 탭에 메모 글(txt, md), AI와 나눈 대화 문서(docx, pdf, hwpx), 녹음(m4a, mp3, wav 등), 손글씨 사진을 넣으면
+글로 바꾸고, 사용자가 확인·수정한 글로 마인드맵을 만듭니다. 모두 서버 안의 작은 모델로 하고 외부 AI로 보내지 않습니다.
+글과 문서는 바로 되고, 음성·손글씨는 모델을 받아야 켜집니다(없으면 화면에서 그 종류가 꺼집니다).
+
+```bash
+cd backend && pip install -r requirements-ocr.txt -r requirements-stt.txt
+python scripts/fetch_extract_models.py                # 손글씨 15MB + 음성 240MB, models/extract/ 에 받는다
+```
+
+| | 모델 | 실측 (2026-12-23) | 최대 메모리 |
+|---|---|---|---|
+| 손글씨 | PP-OCR 줄 찾기 + [korean-handwriting-rec](https://github.com/VerifiedIdiot/korean-handwriting-rec) (Apache-2.0) | 또박또박 쓴 5장: 글자 오류 약 2%. 흘려 쓴 메모는 더 많이 틀림 | 약 400MB, `OCR_LOW_MEMORY=1`이면 약 250MB |
+| 음성 | [SenseVoice-Small](https://github.com/FunAudioLLM/SenseVoice) (Alibaba FunASR, FunASR Model License 1.1) + Silero VAD (MIT) | 낭독 100문장: 글자 오류 8%. 작은 목소리가 섞인 3분 녹음: 12% | 약 500MB |
+
+- 파일은 처리 직후 지우고, 읽은 글은 앱이 받아 간 뒤 서버 메모리에서 지웁니다(DB에 남기지 않음).
+- 한 번에 하나씩 별도 프로세스로 처리합니다(`app/services/extract/`). 작업 목록이 서버 메모리에 있으니 uvicorn worker는 하나로 둡니다.
+- Render 임시 서버(512MB)에는 음성 모델이 들어가지 않아 음성만 꺼 두었습니다. Oracle용 `Dockerfile`에는 둘 다 있습니다.
+
 ### 테스트
 
 ```bash
@@ -193,6 +213,9 @@ idea-garden/
 |---|---|---|
 | POST | `/api/auth/login` | 초대 코드 + 닉네임 + 동의 → 토큰 |
 | GET/POST | `/api/ideas[?growing=true\|false]` | 메인 기록 목록 / 저장 (원문만, AI 없음) |
+| POST | `/api/extract?name=파일이름` | 파일 → 글 작업 시작 (본문은 파일 그대로) |
+| GET/DELETE | `/api/extract/{id}` | 작업 상태와 읽은 글 / 받아 간 뒤 지우기 |
+| GET | `/api/extract/options` | 이 서버에서 음성·손글씨를 읽을 수 있는지 |
 | GET/PATCH/DELETE | `/api/ideas/{id}` | 기록 하나 (키우는 중인 기록은 못 지움) |
 | POST | `/api/ideas/{id}/grow` | 이 기록으로 더블 다이아몬드 시작, 기록 문장이 첫 발견 카드가 됨 |
 | GET/POST | `/api/ideas/{id}/cards` | 발견 단계 카드 목록 / 추가 (임베딩, 질문에 답한 카드면 `question_log_id`·`lens`) |

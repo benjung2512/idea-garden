@@ -62,6 +62,9 @@ class Settings(BaseSettings):
     # 마인드맵 자동 생성용 작은 로컬 모델 폴더 (scripts/fetch_mindmap_model.py로 받는다). 없으면 글자 겹침으로 대신
     mindmap_model_dir: Path = BACKEND_DIR / "models" / "mindmap"
 
+    # 음성·손글씨를 글로 바꾸는 로컬 모델 폴더 (scripts/fetch_extract_models.py로 받는다). 없는 종류는 화면에서 꺼진다
+    extract_model_dir: Path = BACKEND_DIR / "models" / "extract"
+
     # 경로
     config_dir: Path = BACKEND_DIR / "config"
     prompts_dir: Path = BACKEND_DIR / "prompts"

@@ -11,6 +11,8 @@ import type {
   SolutionTest,
   Stage,
   EvalRow,
+  ExtractJob,
+  ExtractOptions,
   FeedItem,
   FiveWhys,
   WhysSignal,
@@ -81,12 +83,13 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
       throw err;
     }
   }
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const file = body instanceof Blob; // 파일은 감싸지 않고 그대로 올린다
+  const headers: Record<string, string> = { "Content-Type": file ? "application/octet-stream" : "application/json" };
   if (auth.token) headers.Authorization = `Bearer ${auth.token}`;
   const res = await fetch(`${BASE}${path}`, {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: file ? body : body === undefined ? undefined : JSON.stringify(body),
   });
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => ({}));
@@ -122,6 +125,12 @@ export const api = {
   editIdea: (id: number, raw_text: string) => req<Idea>("PATCH", `/ideas/${id}`, { raw_text }),
   deleteIdea: (id: number) => req<void>("DELETE", `/ideas/${id}`),
   grow: (id: number) => req<Idea>("POST", `/ideas/${id}/grow`),
+
+  // 파일 → 글 (녹음·손글씨·문서). 올리면 작업이 돌고, 끝날 때까지 상태를 묻는다
+  extractOptions: () => req<ExtractOptions>("GET", "/extract/options"),
+  extract: (file: Blob, name: string) => req<ExtractJob>("POST", `/extract?name=${encodeURIComponent(name)}`, file),
+  extractStatus: (id: string) => req<ExtractJob>("GET", `/extract/${id}`),
+  extractForget: (id: string) => req<void>("DELETE", `/extract/${id}`),
 
   // 마인드맵 (더블 다이아몬드 앞의 1차 발산)
   mindmaps: () => req<MindmapSummary[]>("GET", "/mindmaps"),
