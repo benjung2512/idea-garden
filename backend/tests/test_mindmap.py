@@ -406,7 +406,7 @@ def test_keywords_replace_sentences_and_keep_them_as_notes():
     assert "신입 부원이 금방 나간다는" in root.children[0].units[0]
 
 
-@pytest.mark.parametrize("bad", ["블록체인 투자", "신입 부원이 금방 나간다", "가" * 30, "", None, 3])
+@pytest.mark.parametrize("bad", ["블록체인 투자", "항목 내용", "신입 부원이 금방 나간다", "가" * 30, "", None, 3])
 def test_unusable_keyword_is_ignored(bad):  # 원문에 없는 말, 문장, 너무 긴 말
     assert titles(ai_map(("1", bad, True)))[0] == ESSAY_MAINS[0]
 
@@ -477,3 +477,47 @@ def test_map_is_made_even_if_ai_is_slow(client, auth, monkeypatch):
     monkeypatch.setattr(state.llm, "generate", slow)
     monkeypatch.setattr(state.settings, "mindmap_ai_wait_sec", 0.05)
     assert from_text(client, auth, use_ai=True)["notice"]
+
+
+# ---------------- 표와 뜻 없는 이름 ----------------
+TABLES = """빵집 계획서
+
+가게 요약
+
+| 항목 | 내용 |
+|---|---|
+| 가게 이름 | 새벽에 문을 여는 골목 빵집 |
+| 수익 모델 | 동네 카페에 매일 아침 식빵을 납품하고 받는 월 이용료 |
+
+가게의 위치
+
+큰길 대신 버스 정류장 옆 골목에 자리를 잡는다.
+
+준비 순서
+
+| 단계 | 상태 | 빵집이 할 일 |
+| 1단계 | 자리 찾기 | 골목마다 아침에 지나가는 사람 수를 세어 본다 |
+| 2단계 | 시험 판매 | 주말 장터에서 세 가지 빵을 팔아 본다 |
+"""
+
+
+def test_table_rows_become_branches_without_header_words():
+    root = build_map(TABLES, "빵집 계획서.pdf", embed)
+    assert root.title == "빵집 계획서"
+    assert titles(root) == ["가게 요약", "가게의 위치", "준비 순서"]
+    assert titles(root.children[0]) == ["가게 이름", "수익 모델"]
+    assert "식빵을 납품하고" in root.children[0].children[1].units[0]
+    assert titles(root.children[2]) == ["1단계 자리 찾기", "2단계 시험 판매"]
+    everything = str(root)
+    assert "항목" not in everything and "골목에 자리를 잡는다" in everything
+
+
+def test_names_without_meaning_or_repeating_the_top_are_dropped():
+    text = "# 빵집 계획서\n## 가게 요약\n- 빵집 계획서\n- 가게 요약\n- 항목 내용\n- 새벽에 문을 연다\n- 단골이 많다\n## 준비\n- 자리 찾기\n- 시험 판매"
+    root = build_map(text, None, embed)
+    assert titles(root.children[0]) == ["새벽에 문을 연다", "단골이 많다"]
+
+
+def test_numbers_table_without_header_keeps_every_row():
+    root = build_map("| 봄 | 120 |\n| 여름 | 80 |\n| 가을 | 95 |", None, embed)
+    assert titles(root) == ["봄", "여름", "가을"]

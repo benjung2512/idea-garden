@@ -5,7 +5,7 @@ AI에는 원문 전체가 아니라 가지마다 줄인 문장 몇 개만 보낸
 """
 import re
 
-from app.services.mindmap.parse import Node, name_of
+from app.services.mindmap.parse import Node, is_empty_name, name_of
 from app.services.mindmap.words import ends_like_sentence
 
 KEYWORD_MAX = 20
@@ -65,7 +65,7 @@ def _usable(keyword: object, n: Node) -> str | None:
     if not isinstance(keyword, str):
         return None
     k = re.sub(r"\s+", " ", keyword).strip(" .,!\"'“”‘’[]")
-    if not 2 <= len(k) <= KEYWORD_MAX or ends_like_sentence(k):
+    if not 2 <= len(k) <= KEYWORD_MAX or ends_like_sentence(k) or is_empty_name(k):
         return None
     source = _bigrams(" ".join([n.title, *_lines(n), *(t for c in n.children for t in (c.title, *_lines(c)))]))
     words = _bigrams(k)

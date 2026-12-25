@@ -207,6 +207,7 @@ def mark_headings(text: str) -> str:
     out = list(lines)
     filled = [i for i, line in enumerate(lines) if line.strip()]
     tags: list[int] = []
+    maybe: list[tuple[int, int, str]] = []  # 제목 같지만 뒤가 짧은 줄: (filled 순서, 줄, 글)
     titled = any(_HEADING.match(line) or _BOLD_LINE.match(line) for line in lines)
     fenced = False
     for k, i in enumerate(filled[:-1]):
@@ -224,6 +225,8 @@ def mark_headings(text: str) -> str:
         if not alone or not 2 <= len(body) <= NAME_MAX or re.search(r"[.,:;!?…\"'”’]$", body) or not ends_with_noun(body):
             continue
         following = [lines[n].strip() for n in filled[k + 1 : k + 7]]
+        if not numbered and filled[k + 1] > i + 1:
+            maybe.append((k, i, body))
         if _TAG_LINE.match(following[0]):
             following = following[1:]
         prose: list[str] = []
@@ -239,6 +242,16 @@ def mark_headings(text: str) -> str:
         if not breaks_off(line, prose[0], strict=True):
             out[i] = f"## {body}"
             titled = True
+    # 다른 제목이 있는 문서라면 뒤에 한 문장만 오는 짧은 줄도 제목이다. 표 바로 위의 줄은 늘 제목이다
+    for k, i, body in reversed(maybe):
+        after = out[filled[k + 1]]
+        if out[i] != lines[i]:
+            continue
+        if after.lstrip().startswith("|") or titled and len(after) >= 18 and re.search(r"[다요죠음함임]\.$", after):
+            out[i] = f"## {body}"
+            titled = True
+        elif k == 0 and after.startswith("## "):  # 맨 위의 문서 이름
+            out[i] = f"# {body}"
     # "<초안>" 같은 딱지: 제목이 따로 있으면 그 아래 칸, 딱지로만 나눈 글이면 딱지가 제목, 아니면 문단을 나누는 자리로만 쓴다
     mark = "###" if titled else "##" if len(tags) >= 3 or len(tags) == 2 and tags[0] == filled[0] else ""
     for i in tags:
@@ -321,12 +334,50 @@ def _item_node(raw: str, who: str) -> Node:
     return Node(title, [] if title == text.strip(" .") else [text], who=who)
 
 
+_ORDER = re.compile(r"^(?:제?\s*\d+\s*(?:단계|번|차|주차?|월|일|년차?|분기|순위|위)?|[①-⑳]|[가나다라마바사아자차카타파하A-Za-z]|Phase\s*\d+|Step\s*\d+)[.)]?$", re.IGNORECASE)
+
+
+def _table_nodes(lines: list[str], who: str) -> list[Node]:
+    """표 → 줄마다 가지 하나. 첫 칸이 이름, 나머지 칸이 근거다. 머리글 줄("항목 | 내용")은 가지가 되지 않는다."""
+    ruled = any(_TABLE_RULE.match(line) for line in lines[1:2])
+    rows = [[clean_inline(c) for c in line.strip().strip("|").split("|")] for line in lines if not _TABLE_RULE.match(line)]
+    head: list[str] = []
+    if len(rows) >= 2:
+        rest = [c for row in rows[1:] for c in row if c]
+        short = all(len(c) <= 20 and not _SENTENCE_END.search(c) and not re.search(r"\d{2}", c) for c in rows[0])
+        if ruled or short and max(map(len, rest), default=0) > 1.5 * max(map(len, rows[0])):
+            head, rows = rows[0], rows[1:]
+    out = []
+    for row in rows:
+        cells = [(head[i] if i < len(head) else "", c) for i, c in enumerate(row) if c]
+        if not cells:
+            continue
+        name = cells.pop(0)[1]
+        if _ORDER.match(name) and cells:  # "1단계"만으로는 무슨 말인지 모른다
+            name += " " + cells.pop(0)[1]
+        # 칸이 여럿 남으면 무슨 칸인지 머리글을 붙인다. "내용" 같은 말은 붙여도 뜻이 없다
+        told = [f"{h}: {c}" if len(cells) > 1 and h and not is_empty_name(h) else c for h, c in cells]
+        title = name_of(name)
+        out.append(Node(title, ([] if title == name.strip(" .") else [name]) + told, who=who))
+    return out
+
+
+_EMPTY_WORDS = set("항목 내용 구분 비고 분류 번호 순번 단계 상태 제목 설명 세부 상세 주요 기타 개요 목차 차례 표 그림 참고 및 no".split())
+
+
+def is_empty_name(text: str) -> bool:
+    """무엇에나 붙는 말뿐이라 무슨 이야기인지 알 수 없는 이름인가 ("항목 내용")."""
+    words = re.findall(r"[^\W\d_]+", text.lower())
+    return all(w in _EMPTY_WORDS for w in words)
+
+
 def parse_outline(text: str, who: str = "file") -> Node:
     """제목·목록 구조를 나무로. 구조가 없으면 units만 채워진 뿌리 하나."""
     root = Node("", who=who)
     heads: list[tuple[int, Node]] = [(0, root)]  # 열려 있는 제목들 (깊이, 가지)
     items: list[tuple[int, str, Node]] = []  # 열려 있는 목록들 (들여쓰기, 표시 종류, 가지)
     para: list[str] = []
+    table: list[str] = []
     fenced = False
     blank = True
     opening = False  # 지금 문단이 빈 줄 다음에 시작했나
@@ -352,7 +403,16 @@ def parse_outline(text: str, who: str = "file") -> Node:
         heads[-1][1].children.append(node)
         heads.append((level, node))
 
-    for line in mend_lines(mark_headings(text)).split("\n"):
+    def close_table():
+        nonlocal table, items
+        if table:
+            items = []
+            heads[-1][1].children += _table_nodes(table, who)
+        table = []
+
+    for line in [*mend_lines(mark_headings(text)).split("\n"), ""]:
+        if table and not line.lstrip().startswith("|"):
+            close_table()
         if _FENCE.match(line):
             flush()
             fenced = not fenced
@@ -392,10 +452,9 @@ def parse_outline(text: str, who: str = "file") -> Node:
         else:
             s = line.strip()
             if s.startswith("|"):
-                flush()
-                if not _TABLE_RULE.match(s):
-                    para = [" · ".join(c.strip() for c in s.strip("|").split("|") if c.strip())]
+                if not table:
                     flush()
+                table.append(s)
                 blank = False
                 continue
             # 글머리표 목록이 끝나고 새 문단이 시작되면 목록 밖의 글이다

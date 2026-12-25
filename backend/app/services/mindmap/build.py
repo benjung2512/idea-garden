@@ -12,7 +12,7 @@ from typing import Callable
 import numpy as np
 
 from app.services.mindmap.parse import (
-    TITLE_MAX, Node, Opening, clean_inline, condense, mend_lines, name_of, parse_outline, sentences, split_turns,
+    TITLE_MAX, Node, Opening, clean_inline, condense, is_empty_name, mend_lines, name_of, parse_outline, sentences, split_turns,
 )
 from app.services.mindmap.words import group_name, link_after, opens_topic, split_spoken
 
@@ -107,7 +107,8 @@ def _name_group(part: list[str], others: list[str], embed: Embed) -> str:
     if len(openings) < 2:
         if opens_topic(part[0]):
             return name_of(part[0])
-        if name := group_name(part, others, share=0.6):
+        name = group_name(part, others, share=0.6)
+        if " " in name:  # "재료" 한 낱말로는 무슨 이야기인지 모른다
             return name
     candidates = openings if len(openings) >= 2 else part  # 문단을 여는 문장은 대개 그 문단을 대표한다
     return name_of(candidates[nearest_center(embed(candidates))])
@@ -175,7 +176,21 @@ def _lift(n: Node) -> Node:
     return n
 
 
+def _prune(n: Node, above: tuple[str, ...] = ()) -> None:
+    """내용 없이 이름만 있는 가지 가운데 뜻이 없거나("항목 내용") 위 가지 이름을 되풀이하는 것을 뺀다."""
+
+    def key(t: str) -> str:
+        return re.sub(r"\W", "", t).lower()
+
+    above = (*above, key(n.title))
+    for c in n.children:
+        _prune(c, above)
+    n.children = [c for c in n.children if c.children or c.units or not (is_empty_name(c.title) or key(c.title) in above)]
+    n.units = [u for u in n.units if not is_empty_name(u) and key(u) not in above]
+
+
 def fit_levels(root: Node, embed: Embed) -> Node:
+    _prune(root)
     root = _lift(root)
     mains = root.children
     if len(mains) >= 2 and len(root.units) >= 3:  # 제목들 밖에 적은 글도 가지로 남긴다
@@ -310,6 +325,8 @@ def build_map(text: str, file_name: str | None, embed: Embed) -> Node:
     root = _dialogue(turns, embed) if turns else parse_outline(text)
     root = fit_levels(root, embed)
     root.title = _topic(root, file_name, preamble if turns else "")
+    if file_name and root.title == condense(PurePath(file_name).stem):
+        _prune(root)  # 파일 이름을 되풀이하는 가지
 
     def finish(n: Node):
         n.children = _dedupe(n.children)
