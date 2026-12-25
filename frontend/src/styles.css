@@ -1523,6 +1523,14 @@ main {
   cursor: pointer;
   padding: var(--s-2) 0;
 }
+.import-focus {
+  display: block;
+  margin: var(--s-2) 0 var(--s-3);
+  font-size: var(--t-small);
+}
+.import-focus input {
+  margin-top: var(--s-1);
+}
 .mm-screen {
   padding-bottom: 260px; /* 아래 고정된 칸에 가지가 가리지 않게 */
 }

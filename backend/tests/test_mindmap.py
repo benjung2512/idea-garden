@@ -11,7 +11,7 @@ from app.ml.embedder import FakeEmbedder
 from app.models import QuestionLog
 from app.services.mindmap import build_map, keywords
 from app.services.mindmap.build import segment
-from app.services.mindmap.parse import condense, mark_headings, mend_lines, name_of, sentences, split_turns
+from app.services.mindmap.parse import Node, condense, mark_headings, mend_lines, name_of, sentences, split_turns
 from app.services.mindmap.words import join_lines, split_spoken
 
 CHAT = """나의 말:
@@ -227,6 +227,55 @@ def test_manual_map_edit_move_delete(client, auth):
     assert client.get("/api/mindmaps", headers=auth).json() == []
 
 
+def undo(client, auth, m):
+    r = client.post(f"/api/mindmaps/{m['id']}/undo", headers=auth)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_undo_goes_back_step_by_step(client, auth):
+    m = client.post("/api/mindmaps/from-text", json={"text": CHAT}, headers=auth).json()
+    assert m["undo"] is None
+    root = m["nodes"][0]["id"]
+    a, b = [n for n in m["nodes"] if n["parent_id"] == root][:2]
+    seen = [m]
+    add(client, auth, m, a["id"], "새 생각")
+    seen.append(client.get(f"/api/mindmaps/{m['id']}", headers=auth).json())
+    for call, url, body in [
+        ("PATCH", a["id"], {"text": "고친 말"}),
+        ("PATCH", b["id"], {"parent_id": a["id"]}),
+        ("DELETE", a["id"], None),  # 옮겨 온 가지와 새 가지까지 함께
+    ]:
+        seen.append(client.request(call, f"/api/mindmap-nodes/{url}", json=body, headers=auth).json())
+    assert [s["undo"] for s in seen] == [None, "add", "edit", "move", "delete"]
+    for before in reversed(seen[:-1]):
+        assert undo(client, auth, m) == before  # 말·근거·출처·자리·번호까지 그대로
+    assert client.post(f"/api/mindmaps/{m['id']}/undo", headers=auth).status_code == 400
+
+
+def test_undo_keeps_topics_and_survives_deleted_cards(client, auth):
+    m = make(client, auth)
+    n = add(client, auth, m, m["nodes"][0]["id"], "보관")
+    client.patch(f"/api/mindmap-nodes/{n}", json={"text": "보관할 곳"}, headers=auth)
+    idea = client.post(f"/api/mindmaps/{m['id']}/start", json={"node_id": n}, headers=auth).json()["idea"]
+    back = undo(client, auth, m)["nodes"][1]
+    assert back["text"] == "보관" and back["idea_id"] == idea["id"]  # 고치기만 되돌아간다
+    client.delete(f"/api/mindmap-nodes/{n}", headers=auth)
+    assert client.delete(f"/api/cards/{back['card_id']}", headers=auth).status_code == 204
+    back = undo(client, auth, m)["nodes"][1]
+    assert back["text"] == "보관" and back["idea_id"] == idea["id"] and back["card_id"] is None
+
+
+def test_undo_keeps_only_recent_changes(client, auth):
+    m = make(client, auth)
+    for i in range(22):
+        add(client, auth, m, m["nodes"][0]["id"], f"생각 {i}")
+    for _ in range(20):
+        left = undo(client, auth, m)
+    assert left["undo"] is None and [n["text"] for n in left["nodes"][1:]] == ["생각 0", "생각 1"]
+    assert client.delete(f"/api/mindmaps/{m['id']}", headers=auth).status_code == 204
+
+
 def test_map_from_idea_is_reused_and_starts_that_idea(client, auth):
     idea = client.post("/api/ideas", json={"raw_text": "옷을 둘 곳이 없다"}, headers=auth).json()
     m = client.post("/api/mindmaps", json={"idea_id": idea["id"]}, headers=auth).json()
@@ -274,6 +323,7 @@ def test_other_users_cannot_touch(client, auth):
     t = client.post("/api/auth/login", json={"invite_code": "TEST", "nickname": "남", "consent_ai_transfer": True}).json()["token"]
     h = {"Authorization": f"Bearer {t}"}
     assert client.get(f"/api/mindmaps/{m['id']}", headers=h).status_code == 404
+    assert client.post(f"/api/mindmaps/{m['id']}/undo", headers=h).status_code == 404
     assert client.patch(f"/api/mindmap-nodes/{root}", json={"text": "x"}, headers=h).status_code == 404
     assert client.post(f"/api/mindmaps/{m['id']}/start", json={"node_id": root}, headers=h).status_code == 404
     assert client.post("/api/mindmaps/from-text", json={"text": "  "}, headers=h).status_code == 400
@@ -448,6 +498,49 @@ def test_ai_is_called_only_when_chosen(client, auth, monkeypatch):
     assert len(sent) == 1 and named["notice"] is None  # 가지가 몇 개든 한 번만 부른다
     mains = [n for n in named["nodes"] if n["parent_id"] == named["nodes"][0]["id"]]
     assert all(len(n["text"]) <= 20 and n["note"] for n in mains)
+
+
+def test_focus_goes_to_ai_only_when_chosen(client, auth, monkeypatch):
+    sent = []
+    llm = client.app.state.app_state.llm
+    real = llm.generate
+
+    async def spy(prompt, *a):
+        sent.append(prompt.user)
+        return await real(prompt, *a)
+
+    monkeypatch.setattr(llm, "generate", spy)
+    from_text(client, auth, focus="신입 부원의 불편 위주로")
+    assert not sent
+    from_text(client, auth, use_ai=True, focus=" 신입 부원의\n불편 위주로 010-1234-5678")
+    from_text(client, auth, use_ai=True)
+    assert "보고 싶은 중심: 신입 부원의 불편 위주로 (전화번호)\n" in sent[0] and "보고 싶은 중심: (없음)" in sent[1]
+    r = client.post("/api/mindmaps/from-text", json={"text": ESSAY, "focus": "가" * 101}, headers=auth)
+    assert r.status_code == 422
+
+
+def test_gist_shows_lines_near_the_focus():
+    n = Node("동아리 운영", units=["\n".join([f"회비를 {i}월에 걷는다" for i in range(1, 12)] + ["신입 부원이 불편을 겪는다"])])
+    root = Node("동아리", children=[n])
+    assert "불편" not in keywords.outline(root)
+    assert "불편" in keywords.outline(root, keywords.closeness(root, "신입 부원 불편", embed))
+
+
+def test_branches_far_from_focus_fold_into_one():
+    def tree():
+        return Node("동아리", children=[Node(m, children=[Node(f"{m} 하나"), Node(f"{m} 둘")]) for m in ("신입 부원", "회비 관리")])
+
+    def said(*minor):
+        return {"branches": [{"id": k, "keyword": "", "important": k not in minor} for k in ("1", "1-1", "1-2", "2", "2-1", "2-2")]}
+
+    root = tree()
+    keywords.apply(root, said("1-2", "2", "2-1", "2-2"), focused=True)
+    assert [titles(c) for c in root.children] == [["신입 부원 하나"], []]
+    assert "회비 관리 둘" in root.children[1].units[0]  # 지우지 않고 근거로 남는다
+    for minor, focused in [(("1", "1-1", "1-2", "2", "2-1", "2-2"), True), (("2", "2-1", "2-2"), False)]:
+        root = tree()
+        keywords.apply(root, said(*minor), focused)
+        assert [len(c.children) for c in root.children] == [2, 2]
 
 
 def test_ai_log_does_not_keep_the_text(client, auth):

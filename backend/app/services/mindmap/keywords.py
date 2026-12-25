@@ -4,6 +4,9 @@ build.py가 임베딩으로 묶어 놓은 가지마다, 범용 AI가 짧은 키�
 AI에는 원문 전체가 아니라 가지마다 줄인 문장 몇 개만 보낸다. AI가 이름을 못 붙인 가지는 원문에서 줄인 이름을 그대로 쓴다.
 """
 import re
+from collections.abc import Callable
+
+import numpy as np
 
 from app.services.mindmap.parse import Node, is_empty_name, name_of
 from app.services.mindmap.words import ends_like_sentence
@@ -30,9 +33,21 @@ def _lines(n: Node) -> list[str]:
     return [u.strip(" -\t") for unit in n.units for u in unit.split("\n") if u.strip(" -\t")]
 
 
-def gist(n: Node) -> list[str]:
-    """가지 하나를 알 만한 짧은 문장들: 지금 이름 + 근거에서 고르게 뽑은 몇 줄."""
+def closeness(root: Node, focus: str, embed: Callable[[list[str]], np.ndarray]) -> dict[str, float]:
+    """근거 문장마다 사용자가 보고 싶은 중심과 얼마나 가까운지. 서버 안의 임베딩으로만 잰다."""
+    lines = list(dict.fromkeys(u for n in branches(root).values() for u in _lines(n)))
+    if not lines:
+        return {}
+    v = embed([focus, *lines])
+    return dict(zip(lines, (v[1:] @ v[0]).tolist()))
+
+
+def gist(n: Node, close: dict[str, float] | None = None) -> list[str]:
+    """가지 하나를 알 만한 짧은 문장들: 지금 이름 + 근거에서 고르게 뽑은 몇 줄. 중심이 있으면 거기에 가까운 줄."""
     lines = _lines(n)
+    if close:
+        near = set(sorted(lines, key=lambda u: -close.get(u, 0.0))[: GIST_LINES - 1])
+        lines = [u for u in lines if u in near]
     step = max(1, -(-len(lines) // (GIST_LINES - 1)))
     picked = [n.title, *(name_of(u) for u in lines[::step])]
     return list(dict.fromkeys(hide_private(p) for p in picked if p))[:GIST_LINES]
@@ -48,9 +63,9 @@ def branches(root: Node) -> dict[str, Node]:
     return out
 
 
-def outline(root: Node) -> str:
+def outline(root: Node, close: dict[str, float] | None = None) -> str:
     return "\n".join(
-        f"{'  ' if '-' in key else ''}[{key}] " + " / ".join(gist(n) if "-" in key or not n.children else [hide_private(n.title)])
+        f"{'  ' if '-' in key else ''}[{key}] " + " / ".join(gist(n, close) if "-" in key or not n.children else [hide_private(n.title)])
         for key, n in branches(root).items()
     )
 
@@ -77,8 +92,11 @@ def check(data: dict) -> str | None:
     return None if isinstance(data.get("branches"), list) and data["branches"] else "branches 없음"
 
 
-def apply(root: Node, data: dict) -> int:
-    """AI가 붙인 키워드를 가지에 옮긴다. 원래 문장은 근거로 남긴다. 이름을 바꾼 가지 수를 돌려준다."""
+def apply(root: Node, data: dict, focused: bool = False) -> int:
+    """AI가 붙인 키워드를 가지에 옮긴다. 원래 문장은 근거로 남긴다. 이름을 바꾼 가지 수를 돌려준다.
+
+    focused(사용자가 중심을 적음)면 중심과 먼 큰 가지는 작은 가지를 접어 하나로 남긴다. 모두 멀다고 하면 접지 않는다.
+    """
     by_key = branches(root)
     used = {n.title for n in by_key.values()}
     minor: set[int] = set()
@@ -96,11 +114,13 @@ def apply(root: Node, data: dict) -> int:
                 n.units = ["\n".join([n.title, *n.units])]
             n.title = keyword
             renamed += 1
+    focused = focused and any(id(main) not in minor for main in root.children)
     for main in root.children:
-        kept = [c for c in main.children if id(c) not in minor]
-        if len(kept) < KEEP_MIN:
+        far = focused and id(main) in minor
+        kept = [] if far else [c for c in main.children if id(c) not in minor]
+        if not far and len(kept) < (1 if focused else KEEP_MIN):
             continue
-        gone = [c for c in main.children if id(c) in minor]  # 지우지 않고 큰 가지의 근거로 옮긴다
+        gone = [c for c in main.children if far or id(c) in minor]  # 지우지 않고 큰 가지의 근거로 옮긴다
         if gone:
             main.units = ["\n".join([*main.units, *(line for c in gone for line in [c.title, *c.units])])]
             main.children = kept

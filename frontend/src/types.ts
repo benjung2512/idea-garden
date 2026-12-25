@@ -245,6 +245,8 @@ export interface MindmapSummary {
 export interface Mindmap extends MindmapSummary {
   file_name: string | null;
   nodes: MapNode[];
+  /** 되돌리기를 누르면 취소될 일 */
+  undo: "add" | "edit" | "move" | "delete" | null;
   /** 글로 만들 때 한 번: AI가 키워드를 못 붙였을 때의 안내 */
   notice?: string | null;
 }

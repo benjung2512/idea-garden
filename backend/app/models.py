@@ -384,6 +384,7 @@ class Mindmap(Base):
     nodes: Mapped[list["MindmapNode"]] = relationship(
         back_populates="mindmap", cascade="all, delete-orphan", order_by="MindmapNode.position, MindmapNode.id"
     )
+    edits: Mapped[list["MindmapEdit"]] = relationship(cascade="all, delete-orphan", order_by="MindmapEdit.id")
 
 
 class MindmapNode(Base):
@@ -409,3 +410,16 @@ class MindmapNode(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     mindmap: Mapped[Mindmap] = relationship(back_populates="nodes")
+
+
+class MindmapEdit(Base):
+    """되돌리기 한 번에 필요한 것: 바꾸기 전 가지들의 모습. 맵마다 최근 몇 번만 둔다."""
+
+    __tablename__ = "mindmap_edits"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    mindmap_id: Mapped[int] = mapped_column(ForeignKey("mindmaps.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(10))  # add | edit | move | delete
+    # add면 [{"id"}], edit·move면 바꾸기 전 가지 하나, delete면 지운 가지 전부(위 가지가 먼저)
+    nodes: Mapped[list] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
