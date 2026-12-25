@@ -3,6 +3,8 @@ import { api, ApiError } from "../api";
 import type { Idea, MapFocus, MindmapSummary } from "../types";
 import ImportText from "../components/ImportText";
 import MindmapView from "./MindmapView";
+import { foldDeep, foldedKey } from "../mapfold";
+import { saveNow } from "../resume";
 
 /** 마인드맵 탭: 더블 다이아몬드에 들어가기 전에 생각을 넓게 펼치는 곳. 직접 만들거나 메모·녹음·대화 문서·손글씨로 만든다. */
 export default function Mindmaps({
@@ -52,8 +54,12 @@ export default function Mindmaps({
     }
   }
 
-  const fromText = (text: string, name: string | undefined, useAi: boolean, focus: MapFocus | undefined) =>
-    run("글을 읽고 가지를 나누는 중이에요. 길면 1분쯤 걸려요.", () => api.mindmapFromText(text, name, useAi, focus));
+  const fromText = (text: string, name: string | undefined, useAi: boolean, focuses: MapFocus[], focus: MapFocus | undefined) =>
+    run("글을 읽고 가지를 나누는 중이에요. 길면 1분쯤 걸려요.", async () => {
+      const made = await api.mindmapFromText(text, name, useAi, focuses, focus);
+      saveNow(foldedKey(made.id), foldDeep(made.nodes, focus?.label));
+      return made;
+    });
 
   if (busy)
     return (

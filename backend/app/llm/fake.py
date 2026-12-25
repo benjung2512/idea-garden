@@ -43,7 +43,7 @@ class FakeProvider(Provider):
             out = {"focuses": [{"label": f"가짜 중점 {n}", "ids": part} for n, part in enumerate((ids[::2], ids[1::2]), start=1)]}
         elif pid == "map_keywords":
             found = re.findall(r"^\s*\[([\d-]+)\] (.+)$", prompt.user, re.MULTILINE)
-            out = {"branches": [{"id": k, "keyword": t.split()[0][:20], "important": True} for k, t in found]}
+            out = {"branches": [{"id": k, "claim": "", "keyword": t.split()[0][:20], "important": True} for k, t in found]}
         elif pid == "assumptions":
             out = {"assumptions": ["(가짜) 사람들이 이 문제를 자주 겪는다", "(가짜) 사람들이 기꺼이 써 본다", "(가짜) 적은 비용으로 만들 수 있다"]}
         elif pid == "one_line_card":

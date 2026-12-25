@@ -137,7 +137,7 @@ def create_map(body: MindmapIn, db: Session = Depends(get_db), user: User = Depe
     return map_out(db, m)
 
 
-async def name_with_ai(db: Session, state: AppState, user: User, tree: Node, focus: str) -> tuple[bool, QuestionLog | None]:
+async def name_with_ai(db: Session, state: AppState, user: User, tree: Node, focus: str, themed: bool) -> tuple[bool, QuestionLog | None]:
     """묶어 둔 가지에 핵심 키워드를 붙인다. 실패해도 마인드맵은 원문에서 줄인 이름으로 만든다."""
     try:
         data, qlog = await asyncio.wait_for(
@@ -153,7 +153,7 @@ async def name_with_ai(db: Session, state: AppState, user: User, tree: Node, foc
             ),
             timeout=state.settings.mindmap_ai_wait_sec,
         )
-        return bool(data) and keywords.apply(tree, data, bool(focus)) > 0, qlog
+        return bool(data) and keywords.apply(tree, data, themed) > 0, qlog
     except Exception as e:  # noqa: BLE001  시간 초과 등
         log.warning("마인드맵 키워드 실패: %s", type(e).__name__)
         db.rollback()
@@ -178,7 +178,7 @@ async def find_focuses(
     user: User = Depends(current_user),
     state: AppState = Depends(get_state),
 ):
-    """만들기 전에: 글을 크게 서너 덩어리로 묶은 중점. 사용자가 고른 것이 from-text의 focus가 된다."""
+    """만들기 전에: 글을 크게 서너 덩어리로 묶은 중점. from-text에 그대로 주면 맵의 큰 가지가 된다."""
     tree = await read_text(body, user, state)
     data = None
     if body.use_ai:
@@ -205,14 +205,16 @@ async def create_from_text(
     user: User = Depends(current_user),
     state: AppState = Depends(get_state),
 ):
-    """글(다른 AI와의 대화 등) → 3단계 마인드맵. 원본 글은 저장하지 않는다.
+    """글(다른 AI와의 대화 등) → 마인드맵. 원본 글은 저장하지 않는다.
+
+    중심 주제 / 큰 가지 / 작은 가지. 장이 많은 문서는 중심 주제 / 큰 중점 / 장 / 장의 내용.
 
     먼저 서버 안의 작은 임베딩 모델로 묶고, use_ai면 묶음마다 범용 AI가 핵심 키워드를 붙인다.
     """
     tree = await read_text(body, user, state)
-    # 고른 쪽만 펼쳐 둔다. AI 없이도 된다
-    focus = " ".join((body.focus or "").split()) if keywords.look_at(tree, body.focus_ids) else ""
-    named, qlog = await name_with_ai(db, state, user, tree, focus) if body.use_ai else (True, None)
+    themed = keywords.gather(tree, [(" ".join(f.label.split()), f.ids) for f in body.focuses if f.label.strip()])
+    focus = " ".join((body.focus or "").split())
+    named, qlog = await name_with_ai(db, state, user, tree, focus, themed) if body.use_ai else (True, None)
     m = Mindmap(user_id=user.id, origin="file", file_name=body.file_name)
     db.add(m)
     db.flush()

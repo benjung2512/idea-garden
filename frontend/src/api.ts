@@ -141,8 +141,8 @@ export const api = {
   /** 만들기 전에 고를 중점 몇 개 */
   mindmapFocuses: (text: string, file_name: string | undefined, use_ai: boolean) =>
     req<{ focuses: MapFocus[] }>("POST", "/mindmaps/focuses", { text, file_name, use_ai }),
-  mindmapFromText: (text: string, file_name: string | undefined, use_ai: boolean, focus?: MapFocus) =>
-    req<Mindmap>("POST", "/mindmaps/from-text", { text, file_name, use_ai, focus: focus?.label, focus_ids: focus?.ids ?? [] }),
+  mindmapFromText: (text: string, file_name: string | undefined, use_ai: boolean, focuses: MapFocus[], focus?: MapFocus) =>
+    req<Mindmap>("POST", "/mindmaps/from-text", { text, file_name, use_ai, focus: focus?.label, focuses }),
   deleteMindmap: (id: number) => req<void>("DELETE", `/mindmaps/${id}`),
   addNode: (id: number, parent_id: number, text: string) => req<Mindmap>("POST", `/mindmaps/${id}/nodes`, { parent_id, text }),
   editNode: (nodeId: number, b: { text?: string; parent_id?: number }) => req<Mindmap>("PATCH", `/mindmap-nodes/${nodeId}`, b),

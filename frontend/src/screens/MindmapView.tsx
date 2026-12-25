@@ -2,9 +2,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../api";
 import type { Idea, MapNode, Mindmap } from "../types";
 import { Choice, Focus, Loading } from "../components/Focus";
-import { saveNow } from "../resume";
+import { foldDeep, foldedKey } from "../mapfold";
+import { hasSaved, saveNow, useSaved } from "../resume";
 
 const UNDO = { add: "더하기 되돌리기", edit: "고치기 되돌리기", move: "옮기기 되돌리기", delete: "지우기 되돌리기" };
+
+const MANY = 30; // 가지가 이보다 많으면 깊은 곳은 접어서 연다
 
 type Kids = Map<number | null, MapNode[]>;
 
@@ -16,7 +19,10 @@ function below(kids: Kids, id: number): MapNode[] {
 export default function MindmapView({ id, onBack, onStart }: { id: number; onBack: () => void; onStart: (idea: Idea) => void }) {
   const [map, setMap] = useState<Mindmap | null>(null);
   const [picked, setPicked] = useState<number | null>(null);
-  const [folded, setFolded] = useState<Set<number>>(new Set());
+  const [first] = useState(() => !hasSaved(foldedKey(id))); // 이 기기에서 처음 여는 맵
+  const [foldedIds, setFoldedIds] = useSaved<number[]>(foldedKey(id), []);
+  const folded = useMemo(() => new Set(foldedIds), [foldedIds]);
+  const setFolded = (next: (f: Set<number>) => Set<number>) => setFoldedIds((f) => [...next(new Set(f))]);
   const [mode, setMode] = useState<"add" | "edit" | "move">("add");
   const [text, setText] = useState("");
   const [starting, setStarting] = useState(false);
@@ -28,6 +34,7 @@ export default function MindmapView({ id, onBack, onStart }: { id: number; onBac
     api.mindmap(id).then(
       (m) => {
         setMap(m);
+        if (first && m.nodes.length > MANY) setFoldedIds(foldDeep(m.nodes));
         setPicked(m.nodes.find((n) => n.parent_id === null)!.id);
       },
       () => onBack(), // 지워진 마인드맵이면 목록으로
@@ -154,6 +161,7 @@ export default function MindmapView({ id, onBack, onStart }: { id: number; onBac
             onClick={async () => {
               if (!window.confirm("이 마인드맵을 지울까요? 여기서 시작한 주제는 남아요.")) return;
               await api.deleteMindmap(map.id);
+              saveNow(foldedKey(map.id), undefined);
               onBack();
             }}
           >

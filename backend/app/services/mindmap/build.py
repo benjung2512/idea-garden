@@ -23,7 +23,6 @@ MAIN = (3, 7)  # 큰 가지 수
 SUB = (3, 4)  # 큰 가지 하나의 작은 가지 수. 한눈에 들어오도록 적게 두고, 나머지는 뜻이 가까운 것끼리 묶어 근거로 남긴다
 ONE_EACH = 4  # 큰 가지 안의 문장이 이만큼까지면 문장 하나가 작은 가지 하나
 CHAPTERS = 12  # 글쓴이가 나눈 장은 이만큼까지 묶지 않고 큰 가지로 둔다
-SUB_CHAPTERS = (2, 3)  # 장이 MAIN보다 많을 때의 작은 가지 수
 FOCUS = (3, 4)  # 고를 중점 수
 MIN_UNITS = 8  # 문장이 이보다 적으면 묶지 않고 그대로 가지로
 MAX_UNITS = 160  # 임베딩할 조각 상한. 넘으면 이웃 문장을 합친다
@@ -174,7 +173,7 @@ def _group(nodes: list[Node], embed: Embed, lo: int, hi: int) -> list[Node]:
 def near_mains(root: Node, embed: Embed) -> list[list[int]]:
     """이웃한 큰 가지끼리 묶은 서너 덩어리 (1부터 센 순서). 사용자가 고를 중점이 된다."""
     n = len(root.children)
-    if n <= FOCUS[1]:
+    if n <= FOCUS[1] + 1:  # 이만하면 그대로 고를 만하다
         return [[i] for i in range(1, n + 1)]
     v = embed([_all_text(m)[:200] for m in root.children])
     return [list(range(s + 1, e + 1)) for s, e in segment(v, *FOCUS)]
@@ -219,12 +218,10 @@ def fit_levels(root: Node, embed: Embed) -> Node:
         units = root.units + [u for m in mains for u in ([m.title] if not m.units else m.units)]
         mains = _from_units(units, root.who, embed, *MAIN, one_each=MIN_UNITS - 1)
         root = Node(root.title, [], mains, root.who)
-    sub_range = SUB
     if len(mains) > MAIN[1]:
         # 장마다 내용이 있으면 "시장 · 경쟁 분석"처럼 이어 붙이지 않고 글쓴이가 나눈 대로 둔다
-        if root.who == "file" and len(mains) <= CHAPTERS and all(m.children or len(m.units) >= 2 for m in mains):
-            sub_range = SUB_CHAPTERS
-        else:
+        # (중점마다 한데 모으는 일은 keywords.gather가 한다)
+        if not (root.who == "file" and len(mains) <= CHAPTERS and all(m.children or len(m.units) >= 2 for m in mains)):
             mains = _group(mains, embed, *MAIN)
     for m in mains:
         # "<초안>", "<고친 글>"처럼 한두 덩이로만 나뉘고 글이 많으면 문단을 바로 작은 가지로 펼친다
@@ -232,7 +229,7 @@ def fit_levels(root: Node, embed: Embed) -> Node:
             m.units = [*m.units, *(u for c in m.children for u in c.units)]
             m.children = []
         if not m.children and len(m.units) >= 2:
-            subs = _from_units(m.units, m.who, embed, *sub_range, one_each=ONE_EACH)
+            subs = _from_units(m.units, m.who, embed, *SUB, one_each=ONE_EACH)
             if len(subs) >= 2:
                 # 큰 가지 이름이 된 문장은 작은 가지로 또 내지 않는다
                 same = [c for c in subs if c.title == m.title and len(c.units) < 2]
@@ -241,8 +238,8 @@ def fit_levels(root: Node, embed: Embed) -> Node:
                 for c in m.children:
                     if c.title == m.title:
                         c.title = name_of(c.units[1])
-        if len(m.children) > sub_range[1]:
-            m.children = _group(m.children, embed, *sub_range)
+        if len(m.children) > SUB[1]:
+            m.children = _group(m.children, embed, *SUB)
         for sub in m.children:  # 3층 아래는 근거로 접는다
             if sub.children:
                 sub.units += [line for c in sub.children for line in _outline_text(c)]

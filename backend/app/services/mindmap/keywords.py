@@ -11,9 +11,8 @@ from app.services.mindmap.words import ends_like_sentence
 KEYWORD_MAX = 20
 GIST_LINES = 6  # 가지 하나에서 AI에게 보여 줄 문장 수
 MAIN_LINES = 4  # 작은 가지가 있는 큰 가지는 바로 딸린 글(장 머리말 등)만 조금 보여 준다
-MANY_MAINS = 7  # 큰 가지가 이보다 많으면 덜 중요한 큰 가지는 하나로 접는다
 FOCUS_MOST = 5  # 고를 중점 수
-KEEP_MIN = 2  # 덜 중요하다고 해도 큰 가지마다 이만큼은 남긴다
+KEEP_MIN = 2  # 덜 중요하다고 해도 위 가지마다 이만큼은 남긴다
 
 _PRIVATE = [
     (re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"), "(이메일)"),
@@ -77,18 +76,21 @@ def gist(n: Node, most: int = GIST_LINES) -> list[str]:
 
 
 def branches(root: Node) -> dict[str, Node]:
-    """AI와 주고받을 번호 → 가지. 큰 가지는 "1", 작은 가지는 "1-2"."""
+    """AI와 주고받을 번호 → 가지. 큰 가지는 "1", 그 아래는 "1-2", 또 그 아래는 "1-2-1"."""
     out: dict[str, Node] = {}
-    for i, main in enumerate(root.children, start=1):
-        out[str(i)] = main
-        for j, sub in enumerate(main.children, start=1):
-            out[f"{i}-{j}"] = sub
+
+    def add(n: Node, above: str):
+        for i, c in enumerate(n.children, start=1):
+            out[f"{above}{i}"] = c
+            add(c, f"{above}{i}-")
+
+    add(root, "")
     return out
 
 
 def outline(root: Node) -> str:
     return "\n".join(
-        f"{'  ' if '-' in key else ''}[{key}] " + " / ".join(gist(n, MAIN_LINES if n.children else GIST_LINES))
+        f"{'  ' * key.count('-')}[{key}] " + " / ".join(gist(n, MAIN_LINES if n.children else GIST_LINES))
         for key, n in branches(root).items()
     )
 
@@ -137,9 +139,23 @@ def check_focuses(data: dict) -> str | None:
     return None if isinstance(data.get("focuses"), list) and data["focuses"] else "focuses 없음"
 
 
+_SUMMARY = re.compile(r"(?:요약|개요|초록|머리말|들어가며|summary|abstract|overview)$", re.IGNORECASE)
+
+
+def _chapters(root: Node) -> dict[str, Node]:
+    """중점으로 묶을 큰 가지들. 장이 많은 문서의 맨 앞 요약은 뒤 장들과 겹치므로 뺀다."""
+    out = {str(i): n for i, n in enumerate(root.children, start=1)}
+    if len(out) > FOCUS_MOST and _SUMMARY.search(root.children[0].title):
+        del out["1"]
+    return out
+
+
 def focuses(root: Node, data: dict | None, near: list[list[int]]) -> list[dict]:
-    """사용자가 고를 큰 중점들: 이름과 거기에 드는 큰 가지 번호. near는 AI가 못 했을 때 쓸, 이웃끼리 묶은 큰 가지 순서들."""
-    names = {str(i): n.title for i, n in enumerate(root.children, start=1)}
+    """글을 이루는 큰 중점들: 이름과 거기에 드는 큰 가지 번호. 모든 큰 가지가 한 곳에 든다.
+
+    near는 AI가 못 했을 때 쓸, 이웃끼리 묶은 큰 가지 순서들.
+    """
+    names = {i: n.title for i, n in _chapters(root).items()}
     out: list[tuple[str, list[str]]] = []
     left = set(names)
     for item in (data or {}).get("focuses", []):
@@ -150,13 +166,19 @@ def focuses(root: Node, data: dict | None, near: list[list[int]]) -> list[dict]:
         if ids and 2 <= len(label) <= KEYWORD_MAX and not is_empty_name(label) and label not in dict(out):
             out.append((label, ids))
             left -= set(ids)
-    if not 2 <= len(out) <= FOCUS_MOST:
-        out = [(" · ".join(names[str(i)] for i in part), [str(i) for i in part]) for part in near]
+    if 2 <= len(out) <= FOCUS_MOST:
+        for i in sorted(left, key=int):  # 빠뜨린 장은 바로 앞 장이 있는 곳으로
+            _, ids = min(out, key=lambda o: min((int(i) - int(x)) % 1000 for x in o[1]))
+            ids.append(i)
+    else:
+        parts = [[str(i) for i in part if str(i) in names] for part in near]
+        out = [(" · ".join(names[i] for i in part), part) for part in parts if part]
     if len(out) < 2:
         return []  # 고를 것이 없다
+    out = [(label, sorted(ids, key=int)) for label, ids in out]
     return [
         {"label": label, "about": about if (about := " · ".join(names[i] for i in ids)) != label else None, "ids": ids}
-        for label, ids in out
+        for label, ids in sorted(out, key=lambda o: int(o[1][0]))
     ]
 
 
@@ -167,22 +189,34 @@ def _fold(main: Node, gone: list[Node]) -> None:
         main.children = [c for c in main.children if not any(c is g for g in gone)]
 
 
-def look_at(root: Node, ids: list[str]) -> bool:
-    """고른 중점에 드는 큰 가지만 펼쳐 두고 나머지는 하나로 접는다. 접은 것이 있으면 True."""
-    picked = [main for i, main in enumerate(root.children, start=1) if str(i) in ids]
-    if not picked or len(picked) == len(root.children):
+def gather(root: Node, themes: list[tuple[str, list[str]]]) -> bool:
+    """중점들을 큰 가지로 세우고, 거기에 드는 장을 그 아래에 넣는다. 장의 작은 가지는 한 층 더 아래에 남는다.
+
+    요약처럼 어느 중점에도 안 든 것은 중심 주제의 근거로 옮긴다. 묶을 것이 없으면 그대로 두고 False.
+    """
+    left = {str(i): n for i, n in enumerate(root.children, start=1)}
+    mains = []
+    for label, ids in themes:
+        part = [left.pop(i) for i in dict.fromkeys(ids) if i in left]
+        if len(part) == 1:  # 장 하나뿐이면 층을 더하지 않는다
+            only = part[0]
+            if only.title != label and not any(only.title in line for line in _lines(only)):
+                only.units = ["\n".join([only.title, *only.units])]
+            only.title = label
+            mains.append(only)
+        elif part:
+            mains.append(Node(label, children=part, who=part[0].who))
+    if len(mains) < 2:
         return False
-    for main in root.children:
-        if not any(main is p for p in picked):
-            _fold(main, main.children)
+    root.units = ["\n".join([*root.units, *(line for n in left.values() for line in _everything(n))])] if left else root.units
+    root.children = mains
     return True
 
 
-def apply(root: Node, data: dict, focused: bool = False) -> int:
+def apply(root: Node, data: dict, themed: bool = False) -> int:
     """AI가 붙인 키워드를 가지에 옮긴다. 원래 문장은 근거로 남긴다. 이름을 바꾼 가지 수를 돌려준다.
 
-    큰 가지가 많으면 덜 중요한 큰 가지는 작은 가지를 접어 하나로 남긴다. 거의 다 덜 중요하다고 하거나,
-    사용자가 중점을 골라 이미 접었으면(focused) 접지 않는다.
+    themed면 큰 가지는 사용자가 이미 본 중점 이름이라 바꾸지 않는다.
     """
     by_key = branches(root)
     used = {n.title for n in by_key.values()}
@@ -190,7 +224,7 @@ def apply(root: Node, data: dict, focused: bool = False) -> int:
     renamed = 0
     for item in data["branches"]:
         n = by_key.get(str(item.get("id", ""))) if isinstance(item, dict) else None
-        if n is None:
+        if n is None or themed and "-" not in str(item["id"]):
             continue
         if item.get("important") is False:
             minor.add(id(n))
@@ -201,12 +235,8 @@ def apply(root: Node, data: dict, focused: bool = False) -> int:
                 n.units = ["\n".join([n.title, *n.units])]
             n.title = keyword
             renamed += 1
-    matter = sum(id(main) not in minor for main in root.children)
-    fold = not focused and len(root.children) > MANY_MAINS and matter >= 3
-    for main in root.children:
-        gone = [c for c in main.children if id(c) in minor]
-        if fold and id(main) in minor:
-            _fold(main, main.children)
-        elif len(main.children) - len(gone) >= KEEP_MIN:
-            _fold(main, gone)
+    for n in by_key.values():
+        gone = [c for c in n.children if id(c) in minor and not c.children]
+        if len(n.children) - len(gone) >= KEEP_MIN:
+            _fold(n, gone)
     return renamed
