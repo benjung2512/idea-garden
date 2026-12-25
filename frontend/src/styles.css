@@ -1614,18 +1614,6 @@ main {
   color: var(--muted);
   font-size: var(--t-small);
 }
-@media (max-width: 560px) {
-  .mm-tree .mm-node {
-    max-width: 132px;
-    padding: var(--s-2);
-  }
-  .mm-tree .d0 > .mm-cell > .mm-node {
-    max-width: 96px;
-  }
-  .mm-tree .d1 > .mm-cell > .mm-node {
-    max-width: 112px;
-  }
-}
 /* 잇는 선: 위 가지에서 나온 가로선 → 세로 줄기 → 아래 가지마다 가로선 */
 .mm-kids {
   position: relative;
@@ -1667,6 +1655,43 @@ main {
 }
 .mm-kids > .mm-branch:only-child::after {
   display: none;
+}
+/* 폰: 아래 가지를 오른쪽이 아니라 밑에 들여서 놓는다. 화면 밖으로 나간 가지 때문에 빈 자리가 길게 생기지 않는다 */
+@media (max-width: 560px) {
+  .mm-tree {
+    width: auto;
+  }
+  .mm-branch {
+    flex-direction: column;
+  }
+  .mm-cell {
+    max-width: 100%;
+  }
+  .mm-tree .mm-node {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .mm-kids {
+    align-self: stretch;
+    margin-left: var(--s-4);
+  }
+  .mm-kids::before {
+    /* 위 가지에서 아래로 내려오는 선 */
+    left: 0;
+    top: 0;
+    width: 0;
+    height: var(--s-1);
+    border-top: 0;
+    border-left: 1.5px solid var(--line-strong);
+  }
+  .mm-kids > .mm-branch:first-child::after {
+    top: 0;
+  }
+  .mm-kids > .mm-branch:only-child::after {
+    display: block;
+  }
 }
 .mm-panel {
   position: fixed;

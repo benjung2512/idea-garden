@@ -479,6 +479,7 @@ class MapFocus(BaseModel):
 class MindmapFileIn(BaseModel):
     text: str = Field(min_length=1, max_length=MINDMAP_TEXT_MAX)
     file_name: str | None = Field(default=None, max_length=200)
+    spoken: bool = False  # 녹음을 옮긴 글인가. 잘못 들은 낱말을 AI가 고쳐 이름 지을 수 있게 한다
     use_ai: bool = False  # 가지마다 줄인 문장 몇 개를 범용 AI에 보내 핵심 키워드를 받는다
     focuses: list[MapFocus] = Field(default=[], max_length=10)  # /mindmaps/focuses가 준 중점들. 맵의 큰 가지가 된다
     focus: str | None = Field(default=None, max_length=NODE_TEXT_MAX)  # 그 가운데 사용자가 고른 것의 이름

@@ -90,6 +90,7 @@ cd backend && python scripts/fetch_mindmap_model.py   # 약 40MB, models/mindmap
 글을 읽으면 먼저 장들을 3~5개 중점으로 묶어 보여 줍니다(`/mindmaps/focuses`). 중점은 모두 큰 가지가 되고, 장과 장의 내용이 그 아래로 들어갑니다. 사용자가 고른 중점은 속까지 펼치고, 나머지는 장까지만 펼쳐 둡니다.
 "AI로 핵심 키워드만 뽑기"를 켜면 줄인 문장 일부를 범용 AI에 두 번(중점, 키워드) 보냅니다. 끄면 밖으로 나가는 글이 없습니다(`keywords.py`).
 가지를 더하고·고치고·옮기고·지운 것은 최근 20번까지 되돌릴 수 있습니다(`mindmap_edits`).
+녹음을 옮긴 글은 띄어쓰기와 문장 끝을 규칙으로 다듬고(`extract/spoken.py`), 인사·진행 말은 가지에서 뺍니다(`words.is_chatter`). 잘못 들은 낱말은 AI를 켰을 때 이름에서만 바로잡습니다.
 분석기 설치 파일은 파이썬 3.12까지만 있어, 3.13부터는 제목이 문장 앞부분으로 나옵니다.
 글을 읽는 규칙은 `app/services/mindmap/parse.py`, 제목 짓기는 `words.py`, 층과 가지 수는 `build.py` 맨 위 값에서 고칩니다.
 

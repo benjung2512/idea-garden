@@ -137,7 +137,7 @@ def create_map(body: MindmapIn, db: Session = Depends(get_db), user: User = Depe
     return map_out(db, m)
 
 
-async def name_with_ai(db: Session, state: AppState, user: User, tree: Node, focus: str, themed: bool) -> tuple[bool, QuestionLog | None]:
+async def name_with_ai(db: Session, state: AppState, user: User, tree: Node, focus: str, themed: bool, spoken: bool) -> tuple[bool, QuestionLog | None]:
     """묶어 둔 가지에 핵심 키워드를 붙인다. 실패해도 마인드맵은 원문에서 줄인 이름으로 만든다."""
     try:
         data, qlog = await asyncio.wait_for(
@@ -145,6 +145,7 @@ async def name_with_ai(db: Session, state: AppState, user: User, tree: Node, foc
                 db, state, user, "map_keywords", "mindmap", 0,
                 {
                     "topic": keywords.hide_private(tree.title),
+                    "origin": "녹음을 받아 적은 글" if spoken else "적은 글",
                     "focus": keywords.hide_private(focus) or "(없음)",
                     "outline": keywords.outline(tree),
                 },
@@ -153,7 +154,7 @@ async def name_with_ai(db: Session, state: AppState, user: User, tree: Node, foc
             ),
             timeout=state.settings.mindmap_ai_wait_sec,
         )
-        return bool(data) and keywords.apply(tree, data, themed) > 0, qlog
+        return bool(data) and keywords.apply(tree, data, themed, spoken) > 0, qlog
     except Exception as e:  # noqa: BLE001  시간 초과 등
         log.warning("마인드맵 키워드 실패: %s", type(e).__name__)
         db.rollback()
@@ -186,7 +187,11 @@ async def find_focuses(
             data, _ = await asyncio.wait_for(
                 generate_structured(
                     db, state, user, "map_focus", "mindmap", 0,
-                    {"topic": keywords.hide_private(tree.title), "outline": keywords.outline(tree)},
+                    {
+                        "topic": keywords.hide_private(tree.title),
+                        "origin": "녹음을 받아 적은 글" if body.spoken else "적은 글",
+                        "outline": keywords.outline(tree),
+                    },
                     f"가지 {len(keywords.branches(tree))}개", keywords.check_focuses,
                 ),
                 timeout=state.settings.mindmap_focus_wait_sec,
@@ -214,7 +219,7 @@ async def create_from_text(
     tree = await read_text(body, user, state)
     themed = keywords.gather(tree, [(" ".join(f.label.split()), f.ids) for f in body.focuses if f.label.strip()])
     focus = " ".join((body.focus or "").split())
-    named, qlog = await name_with_ai(db, state, user, tree, focus, themed) if body.use_ai else (True, None)
+    named, qlog = await name_with_ai(db, state, user, tree, focus, themed, body.spoken) if body.use_ai else (True, None)
     m = Mindmap(user_id=user.id, origin="file", file_name=body.file_name)
     db.add(m)
     db.flush()

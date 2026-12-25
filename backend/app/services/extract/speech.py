@@ -10,6 +10,7 @@ import numpy as np
 
 from app.services.extract import MAX_AUDIO_MIN, ExtractError
 from app.services.extract.documents import tidy
+from app.services.extract.spoken import closed, mend
 
 RATE = 16_000
 LINE_PAUSE = 0.8  # 초. 이만큼 쉬면 줄을 바꾼다
@@ -93,10 +94,11 @@ def transcribe(path: Path, model_dir: Path, progress: Callable[[float], None] = 
         s = asr.create_stream()
         s.accept_waveform(RATE, floats(max(a - PAD, lo), min(b + PAD, hi)))  # 첫소리·끝소리가 잘리지 않게
         asr.decode_stream(s)
-        text = s.result.text.strip()
+        text = mend(s.result.text)
         if text.strip(" .,?!"):
             gap = 0 if last_end is None else (a - last_end) / RATE
-            out += ("" if last_end is None else "\n\n" if gap >= PARA_PAUSE else "\n" if gap >= LINE_PAUSE else " ") + text
+            pause = "\n\n" if gap >= PARA_PAUSE else "\n" if gap >= LINE_PAUSE and closed(out) else " "  # 말하다 만 자리에서는 줄을 바꾸지 않는다
+            out += ("" if last_end is None else pause) + text
             last_end = b
         progress((n + 1) / len(spans))
     return tidy(out)

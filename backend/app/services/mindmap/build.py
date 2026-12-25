@@ -14,7 +14,7 @@ import numpy as np
 from app.services.mindmap.parse import (
     TITLE_MAX, Node, Opening, clean_inline, condense, is_empty_name, mend_lines, name_of, parse_outline, sentences, split_turns,
 )
-from app.services.mindmap.words import group_name, link_after, opens_topic, split_spoken
+from app.services.mindmap.words import announced, group_name, link_after, opens_topic, split_spoken
 
 Embed = Callable[[list[str]], np.ndarray]
 
@@ -304,7 +304,7 @@ def _said(n: Node) -> list[str]:
 
 
 def _topic(root: Node, file_name: str | None, preamble: str) -> str:
-    """중심 주제: 글 맨 앞의 큰 제목 → 파일 이름 → 글 전체에서 되풀이되는 낱말 → 첫 큰 가지."""
+    """중심 주제: 글 맨 앞의 큰 제목 → 파일 이름 → "오늘은 …을 알아보겠습니다" → 글 전체에서 되풀이되는 낱말 → 첫 큰 가지."""
     if m := re.search(r"^\s*#{1,2}\s+(.+)$", preamble, re.MULTILINE):
         return condense(m.group(1))
     if root.title:
@@ -314,7 +314,10 @@ def _topic(root: Node, file_name: str | None, preamble: str) -> str:
         return condense(stem)
     if not root.children:
         return "새 마인드맵"
-    return group_name(_said(root), [], opening=2.0) or root.children[0].title
+    root.guessed = True
+    said = _said(root)
+    told = next((what for u in said[:12] if (what := announced(u))), "")
+    return condense(told) if told else group_name(said, [], opening=2.0) or root.children[0].title
 
 
 def _note(n: Node) -> str | None:
