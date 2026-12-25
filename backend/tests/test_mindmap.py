@@ -500,47 +500,52 @@ def test_ai_is_called_only_when_chosen(client, auth, monkeypatch):
     assert all(len(n["text"]) <= 20 and n["note"] for n in mains)
 
 
-def test_focus_goes_to_ai_only_when_chosen(client, auth, monkeypatch):
-    sent = []
-    llm = client.app.state.app_state.llm
-    real = llm.generate
-
-    async def spy(prompt, *a):
-        sent.append(prompt.user)
-        return await real(prompt, *a)
-
-    monkeypatch.setattr(llm, "generate", spy)
-    from_text(client, auth, focus="신입 부원의 불편 위주로")
-    assert not sent
-    from_text(client, auth, use_ai=True, focus=" 신입 부원의\n불편 위주로 010-1234-5678")
-    from_text(client, auth, use_ai=True)
-    assert "보고 싶은 중심: 신입 부원의 불편 위주로 (전화번호)\n" in sent[0] and "보고 싶은 중심: (없음)" in sent[1]
-    r = client.post("/api/mindmaps/from-text", json={"text": ESSAY, "focus": "가" * 101}, headers=auth)
-    assert r.status_code == 422
+def ask_focuses(client, auth, **body):
+    r = client.post("/api/mindmaps/focuses", json={"text": ESSAY, **body}, headers=auth)
+    assert r.status_code == 200, r.text
+    return r.json()["focuses"]
 
 
-def test_gist_shows_lines_near_the_focus():
-    n = Node("동아리 운영", units=["\n".join([f"회비를 {i}월에 걷는다" for i in range(1, 12)] + ["신입 부원이 불편을 겪는다"])])
-    root = Node("동아리", children=[n])
-    assert "불편" not in keywords.outline(root)
-    assert "불편" in keywords.outline(root, keywords.closeness(root, "신입 부원 불편", embed))
+def kids_of_mains(m):
+    root = m["nodes"][0]["id"]
+    return [[n["text"] for n in m["nodes"] if n["parent_id"] == main["id"]] for main in m["nodes"] if main["parent_id"] == root]
 
 
-def test_branches_far_from_focus_fold_into_one():
-    def tree():
-        return Node("동아리", children=[Node(m, children=[Node(f"{m} 하나"), Node(f"{m} 둘")]) for m in ("신입 부원", "회비 관리")])
+@pytest.mark.parametrize("use_ai", [True, False])
+def test_picked_focus_stays_open_and_the_rest_folds(client, auth, monkeypatch, use_ai):
+    from app.api import mindmaps
 
-    def said(*minor):
-        return {"branches": [{"id": k, "keyword": "", "important": k not in minor} for k in ("1", "1-1", "1-2", "2", "2-1", "2-2")]}
+    reads = []
+    monkeypatch.setattr(mindmaps, "build_map", lambda *a: reads.append(1) or build_map(*a))
+    monkeypatch.setattr(mindmaps, "recent", mindmaps.RecentTrees())
+    found = ask_focuses(client, auth, use_ai=use_ai)
+    assert 2 <= len(found) <= 4 and sorted(i for f in found for i in f["ids"]) == [str(i + 1) for i in range(len(ESSAY_MAINS))]
+    whole = kids_of_mains(from_text(client, auth, use_ai=use_ai))
+    pick = found[0]
+    m = from_text(client, auth, use_ai=use_ai, focus=pick["label"], focus_ids=pick["ids"])
+    assert len(reads) == 1  # 고른 뒤 같은 글을 다시 읽지 않는다
+    for i, (kids, before) in enumerate(zip(kids_of_mains(m), whole), start=1):
+        assert len(kids) == (len(before) if str(i) in pick["ids"] else 0)
+    assert client.post("/api/mindmaps/focuses", json={"text": " "}, headers=auth).status_code == 400
 
-    root = tree()
-    keywords.apply(root, said("1-2", "2", "2-1", "2-2"), focused=True)
-    assert [titles(c) for c in root.children] == [["신입 부원 하나"], []]
-    assert "회비 관리 둘" in root.children[1].units[0]  # 지우지 않고 근거로 남는다
-    for minor, focused in [(("1", "1-1", "1-2", "2", "2-1", "2-2"), True), (("2", "2-1", "2-2"), False)]:
-        root = tree()
-        keywords.apply(root, said(*minor), focused)
-        assert [len(c.children) for c in root.children] == [2, 2]
+
+def test_focuses_fall_back_when_ai_fails(client, auth, monkeypatch):
+    async def fail(*a, **k):
+        raise AllProvidersFailed(["429"])
+
+    monkeypatch.setattr(client.app.state.app_state.llm, "generate", fail)
+    found = ask_focuses(client, auth, use_ai=True)
+    assert found == ask_focuses(client, auth) and found[0]["label"].startswith(ESSAY_MAINS[0])
+
+
+def test_bad_focuses_are_dropped():
+    root = Node("가게", children=[Node("손님"), Node("이용료"), Node("경쟁")])
+    data = {"focuses": [{"label": "누가 오나", "ids": ["1"]}, {"label": "돈 이야기", "ids": ["1", "2", "9"]}, {"label": "항목", "ids": ["3"]}, "x"]}
+    assert keywords.focuses(root, data, []) == [
+        {"label": "누가 오나", "about": "손님", "ids": ["1"]}, {"label": "돈 이야기", "about": "이용료", "ids": ["2"]},
+    ]
+    assert [f["label"] for f in keywords.focuses(root, None, [[1, 2], [3]])] == ["손님 · 이용료", "경쟁"]
+    assert keywords.focuses(root, None, [[1, 2, 3]]) == []
 
 
 def test_ai_log_does_not_keep_the_text(client, auth):
@@ -614,3 +619,47 @@ def test_names_without_meaning_or_repeating_the_top_are_dropped():
 def test_numbers_table_without_header_keeps_every_row():
     root = build_map("| 봄 | 120 |\n| 여름 | 80 |\n| 가을 | 95 |", None, embed)
     assert titles(root) == ["봄", "여름", "가을"]
+
+
+# ---------------- 장이 많은 문서 ----------------
+CHAPTERS = "# 빵집 계획서\n\n" + "\n\n".join(
+    f"## {t}\n\n{t}에 대한 머리말이다. 둘째 문장도 적어 둔다.\n\n### {t} 가\n\n가의 이야기다.\n\n### {t} 나\n\n나의 이야기다."
+    for t in ("문제", "해결", "시제품", "기술", "시장", "경쟁", "강점", "전략", "계획")
+) + "\n\n## 출처\n\n1. 제빵 통계, 2025\n2. 상권 조사, 2024"
+
+
+def test_written_chapters_are_not_joined():
+    root = build_map(CHAPTERS, "a.pdf", embed)
+    assert root.title == "빵집 계획서"
+    assert titles(root) == ["문제", "해결", "시제품", "기술", "시장", "경쟁", "강점", "전략", "계획"]  # 출처는 생각이 아니다
+
+
+def test_minor_chapters_fold_when_there_are_many():
+    root = build_map(CHAPTERS, "a.pdf", embed)
+    keywords.apply(root, {"branches": [{"id": str(i), "keyword": "", "important": i > 2} for i in range(1, 10)]})
+    assert [len(c.children) for c in root.children[:3]] == [0, 0, 2]
+
+
+@pytest.mark.parametrize("keyword,ok", [("숙성 4단계 분류", True), ("4단계 굽기 순환", False), ("5단계 분류", False), ("분류와 굽기", True)])
+def test_numbers_must_count_the_same_thing(keyword, ok):
+    n = Node("해결", units=["숙성을 4단계 분류로 나누고 굽는다.\n분류와 굽기 순환을 다섯 번 잇는다."])
+    root = Node("빵", children=[n])
+    keywords.apply(root, {"branches": [{"id": "1", "keyword": keyword, "important": True}]})
+    assert (n.title == keyword) is ok
+
+
+def test_joined_branches_show_what_is_inside():
+    sub = Node("고객 · 수익", units=["- 고객\n  학교와 회사\n- 수익\n  학교 단위 연간 이용권\n- 경로\n  - 시범\n    작은 학교부터 연다"])
+    line = keywords.outline(Node("가게", children=[Node("전략", children=[sub])])).split("\n")[1]
+    assert "고객: 학교와 회사 / 수익: 학교 단위 연간 이용권 / 경로: 작은 학교부터 연다" in line
+
+
+def test_both_sides_of_a_comparison_are_shown():
+    sub = Node("비교", units=["- 가격\n  옆집: 삼천 원\n  우리 집: 이천 원\n- 시간\n  옆집: 아침\n  우리 집: 새벽"])
+    line = keywords.outline(Node("가게", children=[Node("경쟁", children=[sub])])).split("\n")[1]
+    assert "가격: 옆집: 삼천 원 ↔ 우리 집: 이천 원 / 시간: 옆집: 아침 ↔ 우리 집: 새벽" in line
+
+
+def test_main_branch_shows_its_opening_lines():
+    root = Node("가게", children=[Node("시장", units=["대학가부터 시작한다."], children=[Node("고객"), Node("규모")])])
+    assert "[1] 시장 / 대학가부터 시작한다" in keywords.outline(root)

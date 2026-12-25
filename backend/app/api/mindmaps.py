@@ -1,6 +1,7 @@
 """마인드맵: 더블 다이아몬드에 들어오기 전, 생각을 먼저 펼치는 곳.
 
 1. 직접 만들기 (POST /mindmaps) 또는 글에서 자동으로 만들기 (POST /mindmaps/from-text)
+   - 그 전에 글의 중점 몇 개를 보여 주고 어느 쪽에 집중할지 고르게 한다 (POST /mindmaps/focuses)
 2. 가지를 더하고·고치고·옮기고·지우기, 최근 것부터 되돌리기 (POST /mindmaps/{id}/undo)
 3. 가지 하나를 주제로 골라 더블 다이아몬드로 (POST /mindmaps/{id}/start)
    - to=discover: 첫 번째 다이아부터
@@ -24,6 +25,7 @@ from app.deps import AppState
 from app.models import Cluster, ClusterMember, Idea, Mindmap, MindmapEdit, MindmapNode, ProblemCard, ProblemDefinition, QuestionLog, User
 from app.schemas import (
     NODE_TEXT_MAX,
+    MapFocusesOut,
     MindmapFileIn,
     MindmapIn,
     MindmapOut,
@@ -35,17 +37,19 @@ from app.schemas import (
     NodePatch,
 )
 from app.services import rewards
-from app.services.mindmap import Node, build_map, keywords
+from app.services.mindmap import Node, build_map, keywords, near_mains
+from app.services.mindmap.recent import RecentTrees
 from app.services.questions import generate_structured
 
 router = APIRouter(tags=["mindmap"])
 
 log = logging.getLogger("mindmap")
 
+recent = RecentTrees()
+
 MAX_NODES = 300
 MAX_UNDO = 20  # 맵마다 되돌릴 수 있는 횟수
 NO_AI_NOTICE = "지금은 AI가 바빠서 핵심 키워드 대신 원문에서 줄인 문장으로 만들었어요. 잠시 뒤 다시 넣으면 키워드로 만들 수 있어요."
-NO_FOCUS_NOTICE = "지금은 AI가 바빠서 적어 준 중심을 반영하지 못하고, 원문에서 줄인 문장으로 만들었어요. 잠시 뒤 다시 넣어 주세요."
 DEFAULT_WHO = "이 불편을 겪는 사람"
 
 
@@ -136,14 +140,13 @@ def create_map(body: MindmapIn, db: Session = Depends(get_db), user: User = Depe
 async def name_with_ai(db: Session, state: AppState, user: User, tree: Node, focus: str) -> tuple[bool, QuestionLog | None]:
     """묶어 둔 가지에 핵심 키워드를 붙인다. 실패해도 마인드맵은 원문에서 줄인 이름으로 만든다."""
     try:
-        close = await run_in_threadpool(keywords.closeness, tree, focus, state.map_embedder.embed) if focus else None
         data, qlog = await asyncio.wait_for(
             generate_structured(
                 db, state, user, "map_keywords", "mindmap", 0,
                 {
                     "topic": keywords.hide_private(tree.title),
                     "focus": keywords.hide_private(focus) or "(없음)",
-                    "outline": keywords.outline(tree, close),
+                    "outline": keywords.outline(tree),
                 },
                 f"가지 {len(keywords.branches(tree))}개",  # 넣은 글은 기록에 남기지 않는다
                 keywords.check,
@@ -157,6 +160,44 @@ async def name_with_ai(db: Session, state: AppState, user: User, tree: Node, foc
         return False, None
 
 
+async def read_text(body: MindmapFileIn, user: User, state: AppState) -> Node:
+    if not body.text.strip():
+        raise HTTPException(400, "글이 비어 있어요")
+    tree = await run_in_threadpool(
+        recent.get, user.id, body.text, body.file_name, lambda: build_map(body.text, body.file_name, state.map_embedder.embed)
+    )
+    if not tree.children:
+        raise HTTPException(400, "마인드맵으로 만들 내용을 찾지 못했어요")
+    return tree
+
+
+@router.post("/mindmaps/focuses", response_model=MapFocusesOut)
+async def find_focuses(
+    body: MindmapFileIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+    state: AppState = Depends(get_state),
+):
+    """만들기 전에: 글을 크게 서너 덩어리로 묶은 중점. 사용자가 고른 것이 from-text의 focus가 된다."""
+    tree = await read_text(body, user, state)
+    data = None
+    if body.use_ai:
+        try:
+            data, _ = await asyncio.wait_for(
+                generate_structured(
+                    db, state, user, "map_focus", "mindmap", 0,
+                    {"topic": keywords.hide_private(tree.title), "outline": keywords.outline(tree)},
+                    f"가지 {len(keywords.branches(tree))}개", keywords.check_focuses,
+                ),
+                timeout=state.settings.mindmap_focus_wait_sec,
+            )
+        except Exception as e:  # noqa: BLE001  시간 초과 등
+            log.warning("마인드맵 중점 실패: %s", type(e).__name__)
+            db.rollback()
+    near = await run_in_threadpool(near_mains, tree, state.map_embedder.embed)
+    return {"focuses": keywords.focuses(tree, data, near)}
+
+
 @router.post("/mindmaps/from-text", response_model=MindmapOut)
 async def create_from_text(
     body: MindmapFileIn,
@@ -168,12 +209,9 @@ async def create_from_text(
 
     먼저 서버 안의 작은 임베딩 모델로 묶고, use_ai면 묶음마다 범용 AI가 핵심 키워드를 붙인다.
     """
-    if not body.text.strip():
-        raise HTTPException(400, "글이 비어 있어요")
-    tree = await run_in_threadpool(build_map, body.text, body.file_name, state.map_embedder.embed)
-    if not tree.children:
-        raise HTTPException(400, "마인드맵으로 만들 내용을 찾지 못했어요")
-    focus = " ".join((body.focus or "").split())
+    tree = await read_text(body, user, state)
+    # 고른 쪽만 펼쳐 둔다. AI 없이도 된다
+    focus = " ".join((body.focus or "").split()) if keywords.look_at(tree, body.focus_ids) else ""
     named, qlog = await name_with_ai(db, state, user, tree, focus) if body.use_ai else (True, None)
     m = Mindmap(user_id=user.id, origin="file", file_name=body.file_name)
     db.add(m)
@@ -194,7 +232,7 @@ async def create_from_text(
     add(tree, None, 0)
     db.commit()
     out = map_out(db, m)
-    out.notice = None if named else NO_FOCUS_NOTICE if focus else NO_AI_NOTICE
+    out.notice = None if named else NO_AI_NOTICE
     return out
 
 

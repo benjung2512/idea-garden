@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../api";
-import type { Idea, MindmapSummary } from "../types";
+import type { Idea, MapFocus, MindmapSummary } from "../types";
 import ImportText from "../components/ImportText";
 import MindmapView from "./MindmapView";
 
@@ -52,7 +52,7 @@ export default function Mindmaps({
     }
   }
 
-  const fromText = (text: string, name: string | undefined, useAi: boolean, focus: string | undefined) =>
+  const fromText = (text: string, name: string | undefined, useAi: boolean, focus: MapFocus | undefined) =>
     run("글을 읽고 가지를 나누는 중이에요. 길면 1분쯤 걸려요.", () => api.mindmapFromText(text, name, useAi, focus));
 
   if (busy)

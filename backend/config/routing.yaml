@@ -8,6 +8,10 @@ routes:
     stage: mindmap
     tier: cheap
     prompt: map_keywords
+  map_focus:         # 만들기 전에 고를 중점 몇 개. 글 하나에 한 번 부른다
+    stage: mindmap
+    tier: cheap
+    prompt: map_focus
 
   # ---- Discover ----
   solution_detect:   # 해결책형 입력 감지. 라벨 200~300개를 모은 뒤 light 분류기로 교체

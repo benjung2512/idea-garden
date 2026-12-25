@@ -235,6 +235,12 @@ export interface MapNode {
   idea_id: number | null;
   card_id: number | null;
 }
+/** 만들기 전에 고르는 중점. ids는 거기에 드는 큰 가지들 */
+export interface MapFocus {
+  label: string;
+  about: string | null;
+  ids: string[];
+}
 export interface MindmapSummary {
   id: number;
   title: string;

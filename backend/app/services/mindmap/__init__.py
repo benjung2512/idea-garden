@@ -6,7 +6,7 @@ embed.py  작은 로컬 임베딩 모델 (ONNX, CPU)
 build.py  나무를 '중심 주제 / 큰 가지 / 작은 가지'에 맞춘다. 층이 부족하거나 가지가 너무 많을 때만 임베딩으로 묶는다
 keywords.py  (사용자가 고르면) 묶인 가지마다 범용 AI가 핵심 키워드를 붙인다. 부르는 일은 api/mindmaps.py가 한다
 """
-from app.services.mindmap.build import build_map
+from app.services.mindmap.build import build_map, near_mains
 from app.services.mindmap.parse import Node
 
-__all__ = ["Node", "build_map"]
+__all__ = ["Node", "build_map", "near_mains"]

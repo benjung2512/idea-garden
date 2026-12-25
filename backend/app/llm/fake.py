@@ -38,6 +38,9 @@ class FakeProvider(Provider):
         elif pid == "widen":
             keys = [line.split(":", 1)[0].lstrip("- ").strip() for line in prompt.user.split("기본 질문:", 1)[-1].strip().splitlines()]
             out = {"cards": [{"type": k, "question": f"(가짜 {k}) 이 상황이라면 어떻게 풀 수 있을까요?"} for k in keys]}
+        elif pid == "map_focus":
+            ids = re.findall(r"^\[(\d+)\] ", prompt.user, re.MULTILINE)
+            out = {"focuses": [{"label": f"가짜 중점 {n}", "ids": part} for n, part in enumerate((ids[::2], ids[1::2]), start=1)]}
         elif pid == "map_keywords":
             found = re.findall(r"^\s*\[([\d-]+)\] (.+)$", prompt.user, re.MULTILINE)
             out = {"branches": [{"id": k, "keyword": t.split()[0][:20], "important": True} for k, t in found]}

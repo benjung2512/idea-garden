@@ -11,6 +11,7 @@ export default defineConfig(({ mode }) => ({
     mode !== "demo" &&
     VitePWA({
       registerType: "autoUpdate",
+      injectRegister: false, // src/update.ts에서 등록한다 (새 버전이 나오면 바로 바꾸려고)
       includeAssets: ["icon.svg"],
       manifest: {
         name: "아이디어 정원",
@@ -28,6 +29,8 @@ export default defineConfig(({ mode }) => ({
         ],
       },
       workbox: {
+        skipWaiting: true,
+        clientsClaim: true,
         // API 응답은 캐시하지 않는다 (항상 서버 최신 상태)
         navigateFallbackDenylist: [/^\/api\//],
       },

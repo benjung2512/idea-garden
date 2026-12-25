@@ -1524,12 +1524,12 @@ main {
   padding: var(--s-2) 0;
 }
 .import-focus {
-  display: block;
-  margin: var(--s-2) 0 var(--s-3);
-  font-size: var(--t-small);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
 }
-.import-focus input {
-  margin-top: var(--s-1);
+.import-focus > .link {
+  align-self: flex-start;
 }
 .mm-screen {
   padding-bottom: 260px; /* 아래 고정된 칸에 가지가 가리지 않게 */
@@ -1713,4 +1713,21 @@ main {
 .mm-picks {
   max-height: 46vh;
   overflow-y: auto;
+}
+
+/* 쓰는 중에 새 버전이 나왔을 때 */
+.update-notice {
+  position: fixed;
+  left: 50%;
+  top: calc(env(safe-area-inset-top) + var(--s-2));
+  transform: translateX(-50%);
+  z-index: 20;
+  min-height: 44px;
+  padding: 0 var(--s-4);
+  border: 0;
+  border-radius: var(--r-md);
+  background: var(--ink);
+  color: var(--bg);
+  font-size: var(--t-small);
+  white-space: nowrap;
 }

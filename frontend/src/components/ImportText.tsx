@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, IS_DEMO } from "../api";
 import { saveNow, useSaved } from "../resume";
-import type { ExtractJob, ExtractOptions } from "../types";
+import { Choice } from "./Focus";
+import type { ExtractJob, ExtractOptions, MapFocus } from "../types";
 
 const MAX_CHARS = 100_000; // backend MINDMAP_TEXT_MAX
 const PHOTO_SIDE = 2000; // 서버가 읽는 크기. 폰에서 미리 줄여 올리면 빠르고, 아이폰 heic도 jpg가 된다
@@ -63,10 +64,10 @@ const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
  * 메모 글·녹음·AI 대화 문서·손글씨 사진을 글로 바꾸고, 확인하고 고친 글을 onText로 넘긴다.
  * onText가 true를 돌려주면 끝난 것으로 보고 확인하던 글을 지운다.
  */
-export default function ImportText({ onText }: { onText: (text: string, name: string | undefined, useAi: boolean, focus: string | undefined) => Promise<boolean> }) {
+export default function ImportText({ onText }: { onText: (text: string, name: string | undefined, useAi: boolean, focus: MapFocus | undefined) => Promise<boolean> }) {
   const [draft, setDraft] = useSaved<Draft | null>("import-draft", null);
   const [useAi, setUseAi] = useSaved("import-ai", true);
-  const [focus, setFocus] = useSaved("import-focus", "");
+  const [choosing, setChoosing] = useState<{ text: string; name?: string; focuses: MapFocus[] } | null>(null);
   const [options, setOptions] = useState<ExtractOptions | null>(null);
   const [pasting, setPasting] = useState(false);
   const [pasted, setPasted] = useState("");
@@ -89,10 +90,22 @@ export default function ImportText({ onText }: { onText: (text: string, name: st
     if (text.length > MAX_CHARS) return setError(`글이 너무 길어요. ${MAX_CHARS / 10000}만 자까지 넣을 수 있어요. 나눠서 넣어 주세요.`);
     // 만드는 동안 이 화면이 내려가므로, 실패해도 글이 남게 먼저 적어 둔다
     saveNow("import-draft", { unsure: [], notes: [], hasAudio: false, ...draft, text, name });
-    if (await onText(text, name, useAi, (useAi && focus.trim()) || undefined)) {
-      saveNow("import-draft", null);
-      saveNow("import-focus", ""); // 중심은 글마다 다르다
+    setStatus("글에서 중점을 찾는 중이에요. 길면 1분쯤 걸려요");
+    try {
+      const { focuses } = await api.mindmapFocuses(text, name, useAi);
+      if (!alive.current) return;
+      if (focuses.length) setChoosing({ text, name, focuses });
+      else await make(text, name); // 짧은 글이라 고를 것이 없다
+    } catch (e) {
+      setDraft({ unsure: [], notes: [], hasAudio: false, ...draft, text, name });
+      setError(e instanceof ApiError ? e.message : "연결이 끊겼어요. 잠시 뒤 다시 해 주세요.");
+    } finally {
+      setStatus(null);
     }
+  }
+
+  async function make(text: string, name?: string, focus?: MapFocus) {
+    if (await onText(text, name, useAi, focus)) saveNow("import-draft", null);
   }
 
   async function extract(file: File, label: string): Promise<ExtractJob> {
@@ -176,26 +189,18 @@ export default function ImportText({ onText }: { onText: (text: string, name: st
   );
 
   const aiChoice = (
-    <>
-      <label className="check">
-        <input type="checkbox" checked={useAi} onChange={(e) => setUseAi(e.target.checked)} />
-        <span>
-          AI로 핵심 키워드만 뽑기
-          <br />
-          <span className="muted">
-            {useAi
-              ? "글에서 뽑은 문장 일부가 외부 AI(Google, OpenAI)로 가고, 서비스 개선에 쓰일 수 있어요. 공개 전 글이면 꺼 주세요."
-              : "외부 AI로 보내지 않아요. 가지는 원문에서 줄인 문장으로 나와요."}
-          </span>
+    <label className="check">
+      <input type="checkbox" checked={useAi} onChange={(e) => setUseAi(e.target.checked)} />
+      <span>
+        AI로 핵심 키워드만 뽑기
+        <br />
+        <span className="muted">
+          {useAi
+            ? "글에서 뽑은 문장 일부가 외부 AI(Google, OpenAI)로 가고, 서비스 개선에 쓰일 수 있어요. 공개 전 글이면 꺼 주세요."
+            : "외부 AI로 보내지 않아요. 가지는 원문에서 줄인 문장으로 나와요."}
         </span>
-      </label>
-      {useAi && (
-        <label className="import-focus">
-          무엇을 중심으로 볼까요? <span className="muted">(비워도 돼요)</span>
-          <input value={focus} maxLength={100} placeholder="예: 고객 불편 위주로" onChange={(e) => setFocus(e.target.value)} />
-        </label>
-      )}
-    </>
+      </span>
+    </label>
   );
 
   if (IS_DEMO) return <p className="small muted">체험판에서는 파일로 만들기를 쓸 수 없어요. 직접 펼치기만 돼요.</p>;
@@ -206,6 +211,30 @@ export default function ImportText({ onText }: { onText: (text: string, name: st
         {status}…
       </p>
     );
+
+  if (choosing) {
+    const { text, name, focuses } = choosing;
+    return (
+      <div className="import-focus">
+        <strong>무엇을 중심으로 볼까요?</strong>
+        <p className="small muted">글에서 찾은 중점이에요. 고른 쪽을 펼쳐서 만들고, 나머지는 큰 가지로만 남겨요.</p>
+        {focuses.map((f) => (
+          <Choice key={f.label} hint={f.about} onClick={() => make(text, name, f)}>
+            {f.label}
+          </Choice>
+        ))}
+        <button
+          className="link small"
+          onClick={() => {
+            setDraft({ unsure: [], notes: [], hasAudio: false, ...draft, text, name });
+            setChoosing(null);
+          }}
+        >
+          글 다시 보기
+        </button>
+      </div>
+    );
+  }
 
   if (draft)
     return (

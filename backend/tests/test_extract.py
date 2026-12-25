@@ -5,7 +5,7 @@ import zipfile
 import pytest
 
 from app.services.extract import ExtractError, kind_of
-from app.services.extract.documents import decode, read_docx, open_pdf, read_hwpx, read_pdf, reflow
+from app.services.extract.documents import decode, read_docx, open_pdf, read_hwpx, read_pdf, reflow, join_pages
 
 W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
 
@@ -258,3 +258,39 @@ def test_pdf_rules_between_paragraphs_are_not_a_table(tmp_path):
     f = tmp_path / "a.pdf"
     drawn_pdf(f, [*(f"40 {y} m 360 {y} l S" for y in (340, 300, 260)), put(40, 315, "First part of the note."), put(40, 275, "Second part of the note.")])
     assert "|" not in read_pdf(open_pdf(f), 0)
+
+
+def test_pdf_head_above_rules_and_two_tables_of_same_width(tmp_path):
+    """머리글이 선 위에 있고, 폭이 같은 표 둘 사이에 소제목이 있는 쪽."""
+    f = tmp_path / "a.pdf"
+    ops = [put(40, 222, "Things that can go wrong here", 14)]
+    for top, a, b, c in ((330, "Item", "Content", ""), (190, "Risk", "Effect", "Answer")):
+        ops += [f"40 {y} m 360 {y} l S" for y in (top, top - 25, top - 50, top - 75)]
+        rows = [(a, b, c), *((f"{a} {n}", f"{b} number {n}", c and f"{c} {n}") for n in "xyz")]
+        ops += [put(x, top + 6 - 25 * i, t) for i, row in enumerate(rows) for x, t in zip((50, 150, 270), row) if t]
+    ops.insert(12, ops.pop(0))  # 첫 표 다음에 그린다
+    ops += [put(40, 60, "A closing line that is plain text on this page.")]
+    drawn_pdf(f, ops)
+    text = read_pdf(open_pdf(f), 0)
+    assert "| Item | Content |\n| Item x | Content number x |" in text
+    assert "Things that can go wrong here\n\n| Risk | Effect | Answer |\n| Risk x | Effect number x | Answer x |" in text
+
+
+def test_pdf_lead_lines_figures_and_footnotes(tmp_path):
+    f = tmp_path / "a.pdf"
+    drawn_pdf(f, [
+        put(40, 360, "Bakery plan", 20), put(40, 330, "We bake at dawn and sell to", 12), put(40, 314, "people on the first bus.", 12),
+        put(40, 280, "7.25%", 20), put(40, 260, "of all visitors come before seven"), put(188, 264, "1", 6),
+        put(40, 230, "The shop opens early and closes at noon every single day."),
+    ])
+    text = read_pdf(open_pdf(f), 0)
+    assert text.startswith("# Bakery plan\n\nWe bake at dawn") and text.count("#") == 1
+    assert "\n7.25%\n" in text and "before seven\n" in text
+
+
+def test_pages_lose_running_lines_and_cover_becomes_title():
+    pages = ["빵집 계획서\n\n새벽에 여는 가게\n\n2026년 12월"]
+    pages += [f"# {i}. 장\n\n본문 {i}\n\n빵집 계획서 | {i}. 장 {i + 1}" for i in range(1, 5)]
+    text = join_pages(pages)
+    assert text.startswith("# 빵집 계획서\n\n새벽에 여는 가게 · 2026년 12월\n\n## 1. 장\n\n본문 1\n\n## 2. 장") and "|" not in text
+    assert join_pages(["첫 쪽 2024", "둘째 쪽 7"]) == "첫 쪽 2024\n\n둘째 쪽 7"

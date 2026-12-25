@@ -116,15 +116,68 @@ def find_tables(page, boxes: list[tuple[float, float, float, float]]) -> list[Ta
         for end in range(len(cols) + 1):
             if end < len(cols) and cols[end]:
                 continue
-            if end - start >= 2:
-                part = cols[start:end]
-                if not ruled:
-                    shared = _gutters([b for b in inside if rows[end] <= (b[1] + b[3]) / 2 <= rows[start]])
-                    part = [shared] * (end - start)
-                if part[0]:
-                    out.append(Table(left, right, rows[start : end + 1], part))
+            if ruled and end - start >= 2:
+                out.append(Table(left, right, rows[start : end + 1], cols[start:end]))
+            elif not ruled:
+                for a, b, shared in _split(rows, start, end, inside):
+                    out.append(Table(left, right, rows[a : b + 1], [shared] * (b - a)))
             start = end + 1
+    for t in out:
+        _add_head(t, boxes)
     return out
+
+
+def _within(boxes, top: float, bottom: float):
+    return [b for b in boxes if bottom <= (b[1] + b[3]) / 2 <= top]
+
+
+def _clearer(counts: list[int], whole: int) -> bool:
+    return min(counts) >= whole and max(counts) > whole
+
+
+def _split(rows: list[float], start: int, end: int, boxes) -> list[tuple[int, int, list[float]]]:
+    """[시작, 끝, 칸 자리] 목록. 폭이 같은 두 표가 이어져 있으면 그 사이의 글(소제목 등)에서 칸이 흐트러지므로 거기서 나눈다."""
+    if end - start < 2:
+        return []
+
+    def shared(a: int, b: int) -> list[float]:
+        found = _within(boxes, rows[a], rows[b])
+        return _gutters(found) if b - a >= 2 and found else []
+
+    whole = shared(start, end)
+    best, at = (0, 0), None
+    for k in range(start, end):
+        sides = [(b - a, len(shared(a, b))) for a, b in ((start, k), (k + 1, end))]
+        # 이미 칸이 나뉘면, 이 줄을 뺀 양쪽(한 줄뿐인 쪽은 빼고)에서 칸이 더 뚜렷해질 때만 나눈다
+        if whole and (max(size for size, _ in sides) < 3 or not _clearer([n for size, n in sides if size >= 2], len(whole))):
+            continue
+        score = (sum(size for size, n in sides if n), sum(n for _, n in sides))
+        if score > best:
+            best, at = score, k
+    if at is None:
+        return [(start, end, whole)] if whole else []
+    return _split(rows, start, at, boxes) + _split(rows, at + 1, end, boxes)
+
+
+def _add_head(t: Table, boxes) -> None:
+    """맨 윗줄 위에 선 없이 놓인 머리글("항목 | 내용")을 표의 첫 줄로 넣는다."""
+    first = _within(boxes, t.rows[0], t.rows[1])
+    if not first:
+        return
+    height = sorted(b[3] - b[1] for b in first)[len(first) // 2]
+    near = [b for b in _within(boxes, t.rows[0] + 3 * height, t.rows[0]) if t.left - NEAR <= b[0] and b[2] <= t.right + NEAR]
+    if not near:
+        return
+    low = min(b[1] for b in near)
+    line = [b for b in near if (b[1] + b[3]) / 2 <= low + 1.2 * height]
+    edges = [t.left, *t.cols[0], t.right]
+    filled = [[b for b in line if x0 <= (b[0] + b[2]) / 2 <= x1] for x0, x1 in zip(edges, edges[1:])]
+    if sum(map(bool, filled)) < 2 or len(line) != sum(map(len, filled)):
+        return
+    used = [(min(b[0] for b in c), max(b[2] for b in c)) for c in filled if c]
+    if all(b[0] - a[1] > height for a, b in zip(used, used[1:])):
+        t.rows.insert(0, max(b[3] for b in line) + 1)
+        t.cols.insert(0, t.cols[0])
 
 
 def _gutters(boxes: list[tuple[float, float, float, float]]) -> list[float]:
