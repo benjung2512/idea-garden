@@ -5,9 +5,10 @@
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
-from app.services.extract import MAX_SCAN_PAGES, ExtractError
+from app.services.extract import MAX_SCAN_PAGES, MAX_SCAN_SEC, ExtractError
 from app.services.extract import documents as docs
 
 
@@ -27,7 +28,11 @@ def read_pdf(path: Path, models: Path, progress) -> tuple[str, list[str], str | 
         from app.services.extract.handwriting import MAX_SIDE, Reader
 
         reader = Reader(models / "handwriting")
+        started = time.monotonic()
+        done = 0
         for n, i in enumerate(todo, start=1):
+            if done and time.monotonic() - started > MAX_SCAN_SEC:
+                break
             page = pdf[i]
             img = page.render(scale=MAX_SIDE / max(page.get_size())).to_numpy()  # BGR
             page.close()
@@ -36,9 +41,10 @@ def read_pdf(path: Path, models: Path, progress) -> tuple[str, list[str], str | 
                 texts[i] = t
                 unsure += u
                 seen = True
+            done = n
             progress(n / len(todo))
-        if len(blank) > len(todo):
-            note = f"글자 정보가 없는 쪽이 {len(blank)}쪽이라 앞에서부터 {len(todo)}쪽만 읽었어요."
+        if len(blank) > done:
+            note = f"글자 정보가 없는 쪽이 {len(blank)}쪽이라 앞에서부터 {done}쪽만 읽었어요."
     elif len(blank) == len(pdf) and not any(texts):
         raise ExtractError("스캔하거나 손으로 쓴 PDF 같아요. 지금 서버에서는 글자를 고를 수 있는 PDF만 읽을 수 있어요.")
     return docs.join_pages(texts), unsure, note, seen

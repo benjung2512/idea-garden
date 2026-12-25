@@ -106,6 +106,56 @@ def test_scanned_pdf_without_model_says_why(client, auth, settings):
     assert out["status"] == "failed" and "스캔" in out["error"]
 
 
+def test_pages_with_only_a_repeated_header_do_not_crash():
+    from app.services.extract.documents import join_pages
+
+    assert join_pages(["회의록", "회의록\n첫 안건", "회의록", "회의록\n둘째 안건"]) == "첫 안건\n\n둘째 안건"
+
+
+def fake_reader(monkeypatch, tmp_path):
+    """모델 없이 쪽수 제한만 본다."""
+    import sys
+    import types
+
+    mod = types.ModuleType("app.services.extract.handwriting")
+    mod.MAX_SIDE = 100
+    pages = iter(range(100))  # 쪽마다 다른 글이어야 머리말로 보고 지우지 않는다
+    mod.Reader = lambda models: types.SimpleNamespace(read=lambda img: (f"손글씨 {chr(0xAC00 + 29 * next(pages))}", []))
+    monkeypatch.setitem(sys.modules, mod.__name__, mod)
+    (tmp_path / "handwriting").mkdir()
+    (tmp_path / "handwriting" / "rec.onnx").touch()
+
+
+def blank_pdf(path, pages):
+    import pypdfium2 as pdfium
+
+    pdf = pdfium.PdfDocument.new()
+    for _ in range(pages):
+        pdf.new_page(100, 100)
+    pdf.save(path)
+    return path
+
+
+@pytest.mark.parametrize("pages,read", [(30, 30), (33, 30)])
+def test_scanned_pages_up_to_30(tmp_path, monkeypatch, pages, read):
+    from app.services.extract import worker
+
+    fake_reader(monkeypatch, tmp_path)
+    text, _, note, scanned = worker.read_pdf(blank_pdf(tmp_path / "a.pdf", pages), tmp_path, lambda p: None)
+    assert text.count("손글씨") == read and scanned
+    assert (note is None) == (pages == read)
+    assert note is None or (f"{pages}쪽" in note and f"{read}쪽" in note)
+
+
+def test_slow_server_returns_what_it_read(tmp_path, monkeypatch):
+    from app.services.extract import worker
+
+    fake_reader(monkeypatch, tmp_path)
+    monkeypatch.setattr(worker, "MAX_SCAN_SEC", -1)
+    text, _, note, _ = worker.read_pdf(blank_pdf(tmp_path / "a.pdf", 5), tmp_path, lambda p: None)
+    assert text.count("손글씨") == 1 and "1쪽만" in note
+
+
 def test_pdf_may_be_larger_than_other_documents():
     from app.services.extract import MB, max_bytes
 

@@ -324,7 +324,7 @@ def join_pages(pages: list[str]) -> str:
     """쪽들을 잇는다. 쪽마다 되풀이되는 머리말·꼬리말과 쪽 번호를 빼고, 표지의 큰 글자를 문서 제목으로 올린다."""
     split = [p.split("\n") for p in pages]
     for edge in (0, -1):
-        at = {i: lines[edge].strip() for i, lines in enumerate(split) if lines[edge].strip() and len(lines[edge]) <= 80}
+        at = {i: lines[edge].strip() for i, lines in enumerate(split) if lines and lines[edge].strip() and len(lines[edge]) <= 80}
         same = Counter(at.values())
         # 쪽 번호: 쪽이 넘어갈 때마다 1씩 느는 수
         step = Counter(int(n) - i for i, t in at.items() for n in set(_PAGE_NO.match(t).groups()) - {None})
