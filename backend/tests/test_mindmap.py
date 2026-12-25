@@ -5,8 +5,8 @@ import pytest
 from app.ml.embedder import FakeEmbedder
 from app.services.mindmap import build_map
 from app.services.mindmap.build import segment
-from app.services.mindmap.parse import condense, name_of, split_turns
-from app.services.mindmap.words import split_spoken
+from app.services.mindmap.parse import condense, mark_headings, mend_lines, name_of, sentences, split_turns
+from app.services.mindmap.words import join_lines, split_spoken
 
 CHAT = """나의 말:
 자취하는데 옷 관리가 너무 어려워. 한 번 입은 옷을 어디 둬야 할지 모르겠어.
@@ -106,7 +106,7 @@ def test_many_questions_grouped_to_seven_or_less():
 
 
 def test_short_and_odd_inputs():
-    assert titles(build_map("비가 온다\n우산이 없다", None, embed)) == ["비가 옴", "우산이 없음"]
+    assert titles(build_map("비가 온다\n우산이 없다", None, embed)) == ["비가 온다", "우산이 없다"]
     assert build_map("   \n---\n", None, embed).children == []
     build_map("한 줄", None, embed)
 
@@ -130,28 +130,36 @@ ESSAY = """동아리에서 가장 힘들었던 건 신입 부원이 금방 나�
 공간도 부족하다. 공연 전에는 새벽에 줄을 선다.
 
 무엇보다 인수인계가 안 된다. 졸업한 선배에게 전화해야 한다."""
+# 문장은 줄이더라도 임자말과 풀이말을 갖춘 문장으로 남긴다
+ESSAY_MAINS = ["동아리에서 가장 힘들었던 건 신입 부원이 금방 나간다는 점이었다", "회비를 걷는 일도 골치였다", "공간도 부족하다", "인수인계가 안 된다"]
 
 
 def test_paragraphs_become_branches_named_by_first_sentence():
     root = build_map(ESSAY, "메모.txt", embed)
-    assert titles(root) == ["신입 부원이 나감", "회비를 걷는 일도 골치", "공간도 부족함", "인수인계가 안 됨"]
-    assert titles(root.children[1]) == ["총무가 바뀔 때마다 파일이 사라짐", "영수증도 없어짐"]
-    # 큰 가지 이름이 된 문장은 작은 가지로 되풀이하지 않고 근거로 남는다
-    assert "회비를 걷는 일도 골치였다" in root.children[1].units[0]
+    assert titles(root) == ESSAY_MAINS
+    assert titles(root.children[1]) == ["총무가 바뀔 때마다 파일이 사라졌다", "영수증도 없어진다"]
+    # 큰 가지 이름이 된 문장은 작은 가지로 되풀이하지 않고, 줄였으면 원문을 근거로 남긴다
+    assert root.children[3].units == ["무엇보다 인수인계가 안 된다."]
 
 
 @pytest.mark.parametrize(
     "sentence, name",
     [
-        ("근데 모르는 사람이랑 나누는 건 좀 어색하다", "모르는 사람이랑 나누는 건 좀 어색함"),
-        ("같은 건물 사는 사람끼리 나눠 사면 좋을텐데", "같은 건물 사는 사람끼리 나눠 사기"),  # 바람
-        ("그럼 학교 안에 무인 보관함을 두고 거래하면 어떨까?", "학교 안에 무인 보관함을 두고 거래하기"),
-        ("돈 받고 태우면 불법일 수도 있다", "돈 받고 태우면 불법일 수도 있음"),  # 추측을 단정으로 바꾸지 않는다
-        ("학교 예약 시스템은 일주일 전부터만 열려서 정기 모임 장소를 미리 정할 수 없다.", "정기 모임 장소를 정할 수 없음"),
-        ("또한 개정판 문제도 있습니다.", "개정판 문제"),
+        ("근데 모르는 사람이랑 나누는 건 좀 어색하다", "모르는 사람이랑 나누는 건 좀 어색하다"),
+        ("같은 건물 사는 사람끼리 나눠 사면 좋을텐데", "같은 건물 사는 사람끼리 나눠 사면 좋을텐데"),  # 바람을 사실로 바꾸지 않는다
+        ("그럼 학교 안에 무인 보관함을 두고 거래하면 어떨까?", "학교 안에 무인 보관함을 두고 거래하면 어떨까?"),
+        ("돈 받고 태우면 불법일 수도 있다", "돈 받고 태우면 불법일 수도 있다"),  # 추측을 단정으로 바꾸지 않는다
+        ("학교 예약 시스템은 일주일 전부터만 열려서 정기 모임 장소를 미리 정할 수 없다.", "학교 예약 시스템은 일주일 전부터만 열려서 정기 모임 장소를 미리 정할 수 없다"),
+        ("또한 개정판 문제도 있습니다.", "개정판 문제도 있습니다"),
         ("그리고 또 하나는 시간 문제인데 대학생들은 시험 기간이 되면 수업을 못 하잖아", "시간 문제"),
-        ("배달음식이 결국 더 싸게 느껴진다", "배달음식이 결국 더 싸게 느껴짐"),
+        ("배달음식이 결국 더 싸게 느껴진다", "배달음식이 결국 더 싸게 느껴진다"),
+        ("돈 정산도 귀찮고", "돈 정산도 귀찮음"),  # 맺지 않은 말만 닫는다
+        ("실제로 쓴 돈이 얼마인지", "실제로 쓴 돈이 얼마인지"),
         ("보관 공간", "보관 공간"),
+        # 길면 앞 마디와 꾸밈말을 덜고, 무엇이 어떻다는 뼈대는 남긴다
+        ("우리 가게는 손님이 몰리는 점심에 줄이 길어지는 것을 막기 위해, 미리 주문을 받아 두고 순서가 되면 문자로 알려 주는 방식을 쓴다.",
+         "우리 가게는 주문을 받아 두고 순서가 되면 문자로 알려 주는 방식을 쓴다"),
+        ("이를 통해 신청 수(주간 기준)를 늘린다.", "신청 수를 늘린다"),
     ],
 )
 def test_sentence_to_short_name(sentence, name):
@@ -161,7 +169,7 @@ def test_sentence_to_short_name(sentence, name):
 def test_names_stay_short_on_plain_text():
     root = build_map(ESSAY.replace("\n\n", " "), None, embed)
     every = [n.title for m in root.children for n in (m, *m.children)]
-    assert len(root.children) >= 3 and all(0 < len(t) <= 25 for t in every)
+    assert len(root.children) >= 3 and all(0 < len(t) <= 50 for t in every)
 
 
 def test_spoken_text_is_cut_into_sentences():
@@ -175,7 +183,7 @@ def test_answer_without_headings_is_grouped_by_paragraph():
     chat = f"나: 동아리 운영이 왜 어려울까\nChatGPT: {ESSAY}\n나: 해결할 방법은?\nChatGPT: 장부를 함께 쓴다. 기록을 남긴다."
     root = build_map(chat, None, embed)
     assert titles(root)[0] == "동아리 운영이 왜 어려울까"
-    assert titles(root.children[0]) == ["신입 부원이 나감", "회비를 걷는 일도 골치", "공간도 부족함", "인수인계가 안 됨"]
+    assert titles(root.children[0]) == ESSAY_MAINS
 
 
 def test_works_without_morpheme_analyzer(monkeypatch):
@@ -263,3 +271,110 @@ def test_other_users_cannot_touch(client, auth):
     assert client.patch(f"/api/mindmap-nodes/{root}", json={"text": "x"}, headers=h).status_code == 404
     assert client.post(f"/api/mindmaps/{m['id']}/start", json={"node_id": root}, headers=h).status_code == 404
     assert client.post("/api/mindmaps/from-text", json={"text": "  "}, headers=h).status_code == 400
+
+
+# ---------------- 문장이 중간에 끊기지 않게 ----------------
+@pytest.mark.parametrize(
+    "said",
+    [
+        '다수의 응답자들이 "아! 이런 앱이 있으면 좋겠다"라고 답했다.',
+        '다수의 응답자들이 "아... 이런 앱이 있으면 좋겠다"라고 답했다.',
+        "다수의 응답자들이 “아. 이런 앱이 있으면 좋겠다.”라고 답했다.",
+        '다수의 응답자들이 "아\n이런 앱이 있으면 좋겠다"라고 답했다.',
+        '다수의 응답자들이 "아\n\n이런 앱이 있으면 좋겠다"라고 답했다.',  # 쪽이 바뀐 PDF
+        '- 다수의 응답자들이 "아\n  이런 앱이 있으면 좋겠다"라고 답했다.',
+    ],
+)
+def test_quoted_words_stay_in_one_branch(said):
+    root = build_map(said + "\n- 가격은 무료를 원한다", None, embed)
+    assert titles(root) == [" ".join(said.lstrip("- ").rstrip(".").split()), "가격은 무료를 원한다"]
+
+
+def test_lines_broken_by_page_width_are_joined():
+    text = (
+        "본 조사는 2026년 11월에 서울 소재 대학생 82명을 대상으로 온라인\n설문과 대면 인터뷰로 진행하였다. 응답자의 연령은 20대가\n"
+        "가장 많았다. 다만 학교에서 단체로 제공한다면 쓰겠다는\n\n응답이 절반을 넘었다."
+    )
+    assert "\n" not in mend_lines(text)
+
+
+def test_one_thought_per_line_is_not_joined():
+    memo = "양파 세 개나 썩어서 버렸다\n돈 정산도 귀찮고\n글씨가 작아서 앱을 못 쓴다\n키오스크 앞에서 그냥 나오신 적도 있음\n창업 동아리에서 지원금 받은 팀\n팀원은 어떻게 구했는지\n\"그냥 해 봐라\" 같은 말 말고\n교수님"
+    assert mend_lines(memo) == memo
+    outline = "# 조사 결과의\n- 가격은\n- 기능을\n## 다음"
+    assert mend_lines(outline) == outline
+
+
+def test_two_quoted_sentences_and_stray_quote():
+    assert sentences('"좋아요." 그는 웃었다. "글쎄. 굳이?"라고 말한 사람도 있다.') == ['"좋아요." 그는 웃었다.', '"글쎄. 굳이?"라고 말한 사람도 있다.']
+    root = build_map('화면은 13" 크기다. 무게는 가볍다.\n값은 비싸다.', None, embed)
+    assert len(root.children) == 3  # 짝이 없는 따옴표가 뒤 문장을 삼키지 않는다
+
+
+@pytest.mark.parametrize(
+    "before, after, joined",
+    [
+        ("온라인 설문과 대면 인터", "뷰로 진행", "온라인 설문과 대면 인터뷰로 진행"),
+        ("관심이 높게 나", "타났다", "관심이 높게 나타났다"),
+        ("어디에 적었", "는지 모른다", "어디에 적었는지 모른다"),
+        ("온라인", "설문과", "온라인 설문과"),
+        ("할 수", "있다", "할 수 있다"),
+        ("쓰겠다는", "응답이", "쓰겠다는 응답이"),
+    ],
+)
+def test_join_lines_inside_or_between_words(before, after, joined):
+    assert join_lines(before, after) == joined
+
+
+# ---------------- 번호 붙은 절 제목과 긴 문단으로 된 문서 ----------------
+def paragraph(topic, n=4):
+    return " ".join(f"{topic}에 대해 {i}번째로 확인한 사실을 자세하게 적어 둔다." for i in range(1, n))
+
+
+SECTIONS = ["빵집을 열게 된 배경 이야기", "다른 가게와 비교한 차별점, 남은 문제", "돈을 버는 계획"]
+
+
+def report(number, gap="\n\n"):
+    """절마다 문단 넷. 문단 사이에는 빈 줄이 없다."""
+    return "\n\n\n".join(
+        number(k) + title + gap + "\n".join(paragraph(f"{'가나다'[k]}구역 {p}번 가게") for p in range(4)) for k, title in enumerate(SECTIONS)
+    )
+
+
+@pytest.mark.parametrize("number", [lambda k: f"{k + 1}. ", lambda k: "- ", lambda k: ""], ids=["번호", "글머리표", "표시 없음"])
+@pytest.mark.parametrize("gap", ["\n\n", "\n\n\n\n"])
+def test_section_titles_become_mains_and_paragraphs_subs(number, gap):
+    root = build_map(report(number, gap), None, embed)
+    assert titles(root) == SECTIONS
+    for k, main in enumerate(root.children):
+        assert len(main.children) == 4  # 줄이 바뀐 긴 문단은 저마다 작은 가지
+        assert all(paragraph(f"{'가나다'[k]}구역 {p}번 가게")[-20:] in str(main.children[p]) for p in range(4))
+
+
+def test_draft_tags_are_not_mains():
+    text = report(lambda k: f"{k + 1}. ").replace("이야기\n\n", "이야기\n\n<초안>\n").replace("문제\n\n", "문제\n\n<고친 글>\n")
+    root = build_map(text, None, embed)
+    assert titles(root) == SECTIONS and len(root.children[0].children) == 4
+    assert mark_headings("<초안>\n비가 온다\n우산이 없다") == "\n비가 온다\n우산이 없다"
+
+
+def test_memo_lines_are_not_headings():
+    memo = "창업 지원금 받은 팀\n\n서류 준비 기간\n\n교수님 추천서"
+    assert mark_headings(memo) == memo
+
+
+def test_text_outside_headings_is_kept():
+    root = build_map("- 우유\n- 달걀\n\n" + paragraph("장보기", 6), None, embed)
+    assert "5번째로 확인한" in str(root) and len(root.children) == 3
+
+
+def test_unquoted_exclamation_stays_in_sentence():
+    said = "비가 올 때 아! 우산이 필요하다고 느낀다. 어떻게 하지? 라는 생각이 든다."
+    assert sentences(said) == ["비가 올 때 아! 우산이 필요하다고 느낀다.", "어떻게 하지? 라는 생각이 든다."]
+
+
+def test_names_are_not_keyword_lists():
+    root = build_map(report(lambda k: ""), None, embed)
+    everything = [n.title for m in root.children for n in (m, *m.children)]
+    assert not any(" · " in t for t in everything)
+    assert all(t.count("‘") == t.count("’") and t.count("“") == t.count("”") for t in everything)

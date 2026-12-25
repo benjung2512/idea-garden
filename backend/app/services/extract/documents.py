@@ -5,6 +5,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from app.services.extract import MB, ExtractError
+from app.services.mindmap.words import join_lines
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 MAX_XML = 40 * MB  # 압축을 풀었을 때 크기 상한 (압축 폭탄 방지)
@@ -159,7 +160,7 @@ def reflow(lines: list[tuple[str, float, float]]) -> str:
         if gap > 1.6:
             out += "\n\n" + cur
         elif r >= right * 0.9 and not _SENTENCE_END.search(prev) and not _BLOCK_START.match(cur):
-            out += " " + cur
+            out = join_lines(out, cur)
         else:
             out += "\n" + cur
     return out

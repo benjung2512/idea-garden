@@ -12,7 +12,7 @@ from functools import lru_cache
 log = logging.getLogger(__name__)
 _lock = threading.Lock()
 
-NAME_MAX = 24  # 가지 제목 글자 수
+NAME_MAX = 50  # 가지 제목 글자 수
 NOUN = {"NNG", "NNP", "SL", "SH", "XR", "XSN", "XPN"}
 VERB = {"VV", "VA", "VX", "VCP", "VCN", "XSV", "XSA"}
 JOSA = {"JKS", "JKC", "JKG", "JKO", "JKB", "JKV", "JKQ", "JX", "JC"}
@@ -77,19 +77,66 @@ def analyze(text: str) -> list[Word]:
 
 
 # ---------------- 문장 끊기 ----------------
+_QUOTED = re.compile(r"\"[^\"]{1,300}\"|“[^”]{1,300}”|‘[^’]{1,300}’|「[^」]{1,300}」|『[^』]{1,300}』")
+
+
+def inside_quotes(text: str) -> list[tuple[int, int]]:
+    """따옴표로 묶인 자리들 [시작, 끝)."""
+    return [m.span() for m in _QUOTED.finditer(text)]
+
+
+def breaks_off(line: str, following: str, strict: bool = False) -> bool:
+    """뒤에 말이 더 와야 하는 줄인가 ("응답자의", "앱을 쓰는", "그리고,"). strict면 아주 뚜렷할 때만.
+
+    following: 다음 줄. 뒷말이 있어야 분석기가 "응답자의"를 조사로 읽는다.
+    """
+    s = line.strip()
+    if s.endswith((",", "，", "(", "·")):
+        return True
+    if re.search(r"[다요죠까음함임.!?…]$", s):  # 말이 맺혔다
+        return False
+    tail = s.split()[-4:]
+    words = analyze(" ".join([*tail, *following.split()[:2]]))[: len(tail)]
+    if not words or not words[-1].morphs:
+        return False
+    last = words[-1].tags[-1]
+    if last in {"JKG", "JKO", "ETM", "MM", "JC"}:
+        return True
+    return not strict and last in {"JKS", "JKC"} or words[-1].text in {"및", "또는", "혹은", "그리고"}
+
+
 _JOINERS = "그리고|그래서|근데|그런데|하지만|그러면|그럼|그다음에|그 다음에|또|아|일단|그니까|그러니까|또한|다만|게다가"
 _AFTER = re.compile(rf"(?:{_JOINERS})(?:\s|$)")
 _LONG = 60  # 부호 없이 이보다 길면 말로 적은 글로 본다
 
 
+def join_lines(before: str, after: str) -> str:
+    """갈라진 두 줄을 잇는다. 한글 문서는 낱말 중간에서도 줄이 바뀌므로("인터|뷰로", "있다|는") 붙일지 띄울지 가린다."""
+    before, after = before.rstrip(), after.lstrip()
+    a, b = before.split()[-1:], after.split()[:1]
+    if a and b and re.search(r"[가-힣]$", a[0]) and re.match(r"[가-힣]", b[0]):
+        lead = " ".join(before.split()[-3:-1] + [""])
+        apart, glued = analyze(f"{lead}{a[0]} {b[0]}"), analyze(f"{lead}{a[0]}{b[0]}")
+        # "아 | 이런 앱이": 감탄사나 "이런·나에게·다시"는 그 자체로 한 낱말이다
+        alone = len(apart) > 1 and (apart[-2].tags[-1:] == ["IC"] or apart[-1].tags[:1] in (["MM"], ["NP"], ["MAG"], ["MAJ"]))
+        if apart and apart[-1].morphs and not alone:
+            stray = apart[-1].tags[0] in JOSA | ENDING | {"ETM", "ETN", "EP", "XSV", "XSA", "XSN", "VCP"}
+            if stray or sum(len(w.morphs) for w in glued) < sum(len(w.morphs) for w in apart):
+                return before + after
+    return f"{before} {after}"
+
+
 def split_spoken(sentence: str) -> list[str]:
     """부호 없이 이어진 글(음성을 옮긴 글 등)을 말끝과 이음말에서 끊는다."""
-    if len(sentence) < 24:
+    if len(sentence) < 24 or re.search(r"다\.[\"'”’)]?$", sentence):  # "~다."로 맺은 글말은 이미 한 문장이다
         return [sentence]
     long = len(sentence) >= _LONG
     words = analyze(sentence)
+    quoted = inside_quotes(sentence)
     out, start = [], 0
     for a, b in zip(words, words[1:]):
+        if any(s < a.end < e for s, e in quoted):
+            continue
         if a.end - start < 8 or not a.morphs or b.tags[:1] in (["VX"], ["VCP"]):
             continue
         last, stem = a.morphs[-1], next((m for m in reversed(a.morphs) if m.tag in VERB), None)
@@ -132,14 +179,13 @@ def opens_topic(sentence: str) -> bool:
 # ---------------- 긴 문장 → 짧은 제목 ----------------
 _OPENING = set(
     "어 음 아 자 뭐 막 그 근데 그런데 그리고 그래서 그러니까 그니까 그러면 그럼 일단 또 또한 다만 하지만 사실 진짜 무엇보다 우선 "
-    "특히 즉 한편 게다가 마지막으로 그다음에 이제 약간 아니 아무튼 하여튼 말씀하신 것처럼 결국 그럴 이런 저는 나는 내가 제가 저도 나도".split()
+    "특히 즉 한편 게다가 마지막으로 그다음에 이제 약간 아니 아무튼 하여튼 말씀하신 것처럼 결국 그럴 저는 나는 내가 제가 저도 나도".split()
 )
 _FILLERS = re.compile(r"^(?:(?:어|음|아|자|뭐|근데|그런데|그리고|일단|그니까|그러니까)[, ]+)+")
 _CUE_HEAD = re.compile(r"^(그럴 때(?:는)?|또 ?하나는|또 ?한 ?가지는|(?:그 ?)?다음(?:은|으로는|으로|에)|(?:첫|두|세|네) ?번째(?:로는|로|는)|(?:첫|둘|셋|넷)째(?:로는|로|는)?)[, ]+")
 _HOLLOW = {"것", "거", "게", "점", "경우", "셈", "편", "듯", "줄", "수", "생각", "일", "느낌", "때문", "방법", "필요"}
 _LEAN = {"때", "앞", "뒤", "안", "밖", "중", "후", "전", "사이", "정도", "대로", "만큼", "곳", "분", "적", "쪽", "날", "데"}  # 앞말이 있어야 뜻이 통하는 말
 _ADVERB_KEEP = {"안", "못", "잘", "더", "뭐", "왜", "어떻게"}
-_ASKING = re.compile(r"어떻게|어떨까|어떤가|왜 |뭐|무엇|무슨|얼마|않나|을까|ㄹ까|할까|될까")
 
 
 def _with_m(stem: str) -> str:
@@ -164,12 +210,12 @@ def _verb_head(surface: str, stem: str) -> str:
     return ""
 
 
-def _close(w: Word, asking: bool = False, wish: bool = False) -> str:
-    """마지막 낱말의 말끝을 메모처럼 닫는다. 바라는 일이면 '-기'로 ("나눠 사면 좋겠다" → "나눠 사기")."""
+def _close(w: Word) -> str:
+    """맺지 않은 말끝을 메모처럼 닫는다 ("돈 정산도 귀찮고" → "귀찮음"). 이름말로 끝나면 조사만 뗀다."""
     ms = [m for m in w.morphs if not m.tag.startswith("S") or m.tag in {"SL", "SN", "SH"}]
     if not ms:
         return w.text
-    if asking or ms[-1].tag == "ETN":
+    if ms[-1].tag == "ETN":
         return w.text[: ms[-1].end - w.start]
     verbs = [i for i, m in enumerate(ms) if m.tag in VERB]
     if verbs and any(m.tag in ENDING | {"EP", "ETM"} for m in ms[verbs[-1] :]):
@@ -178,11 +224,13 @@ def _close(w: Word, asking: bool = False, wish: bool = False) -> str:
         joined = [m for m in ms[: verbs[-1]] if m.start == v.start]  # 한 덩이로 줄어든 앞말
         if joined:
             before += _verb_head(surface, v.form) or "".join(m.form for m in joined if m.tag in VERB | NOUN)
-        if v.tag == "VCP":
+        if v.tag == "VCP" and before:
             return before
+        if v.form == "이" and not before:  # "뒤를 이었다"
+            return "이음"
         stem = v.form
-        if wish:
-            return before + stem + "기"
+        if ms[-1].tag == "EC" and ms[-1].form.endswith(("면", "는지", "은지", "ㄴ지", "ᆫ지", "을지", "ㄹ지", "ᆯ지")):  # "이런 게 있었으면", "언제 했는지"
+            return w.text[: ms[-1].end - w.start]
         jong = (ord(stem[-1]) - 0xAC00) % 28 if "가" <= stem[-1] <= "힣" else 0
         if jong == 8:  # ㄹ → ㄻ. "판다" → "팖"처럼 한 글자면 낯설어 그대로 둔다
             if len(before + stem) == 1:
@@ -199,48 +247,6 @@ def _close(w: Word, asking: bool = False, wish: bool = False) -> str:
             end = m.end
             break
     return w.text[: end - w.start]
-
-
-def _drop_wish(words: list[Word]) -> tuple[list[Word], bool]:
-    """"…하면 좋겠다 / 편할 것 같다 / 어떨까" → 하려는 일만 남긴다."""
-    for i in range(len(words) - 1, 0, -1):
-        if words[i - 1].text.endswith("면") and words[i - 1].tags[-1:] == ["EC"]:
-            stem = words[i].morphs[0].form if words[i].morphs else ""
-            if stem in {"좋", "편하", "편"} and not re.search(r"겠|[을할]|텐데", words[i].text):  # "오면 좋잖아"는 바람이 아니다
-                break
-            if len(words) - i <= 3 and stem in {"좋", "편하", "편", "낫", "어떨까", "어떻", "어떠", "어떨", "되", "쓰", "어때"}:
-                rest = words[:i]
-                if len(rest) > 2 and rest[-2].text == "수":  # "들어볼 수 있으면" → "들어보기"
-                    return rest[:-2], True
-                if rest[-1].morphs[0].form in {"있", "생기"} and len(rest) > 1:  # "…하는 기능이 있으면" → "…하는 기능"
-                    return rest[:-1], False
-                return rest, True
-            break
-    return words, False
-
-
-def _drop_tail(words: list[Word]) -> list[Word]:
-    """"나간다는 점이었다", "좋을 것 같다", "하는 방법이 있습니다"에서 알맹이 없는 끝을 뗀다."""
-    # "개정판 문제도 있다" → "개정판 문제"
-    if len(words) > 1 and words[-1].morphs and words[-1].morphs[0].form == "있" and words[-2].tags[-1:] == ["JX"]:
-        noun = words[-2]
-        if noun.text.endswith("도") and _is_noun_word(noun) and noun.morphs[0].form not in _HOLLOW | {"곳", "적", "분", "때"}:
-            return words[:-1]
-    for i in range(len(words) - 1, 0, -1):
-        first = next((m for m in words[i].morphs), None)
-        before = words[i - 1].tags
-        if first and first.form in _HOLLOW and before and before[-1] == "ETM" and len(words) - i <= 3:
-            rest = words[i + 1 :]
-            # 뒤에 뜻이 있는 말(귀찮다, 비싸다…)이 오면 떼지 않는다
-            if all(not r.has(NOUN) and any(m.form in {"같", "있", "많", "이", "들", "하", "좋"} for m in r.morphs) for r in rest):
-                # "할 수도 있다", "할 필요가 없다"를 떼면 뜻이 달라진다
-                if first.form == "수" or first.form == "필요" and any(m.form == "없" for r in rest for m in r.morphs):
-                    continue
-                words = words[:i]
-                if len(words) > 1 and words[-1].morphs[0].form == "같":  # "짧은 영상 같은 거"
-                    words = words[:-1]
-                return _drop_tail(words)
-    return words
 
 
 def _clauses(words: list[Word]) -> list[list[Word]]:
@@ -270,77 +276,236 @@ def _is_filler(w: Word) -> bool:
     return w.text.strip(",") in _OPENING or bool(w.tags) and set(w.tags) <= {"IC", "MAJ", "SP"}
 
 
+_SAYING = re.compile(r"\s*(?:이?라[고는며]|고|하고|하며|는|란|이?었?다|였다)\s*(?:\S+\s*){0,4}$")
+_LINKS = re.compile(  # 앞 문장을 받는 말. 떼어 놓으면 무엇을 가리키는지 알 수 없다
+    r"^(?:(?:이를|이것을|그를) (?:통해|위해|바탕으로|근거로)|이에(?: 따라)?|그 결과|이와 함께|이처럼|이렇듯|예를 들어|그렇기 때문에|"
+    r"앞서 (?:언급했듯이|말한 것처럼|본 것처럼)|(?:설문|조사)(?:에서도 볼 수 있듯이| 결과(?:를 보면)?))[, ]+"
+)
+
+
+def _fit_josa(m: re.Match) -> str:
+    """괄호를 뗀 자리의 조사를 앞말 받침에 맞춘다 ("성과(신청 수 등)을" → "성과를")."""
+    pair = next(p for p in ("을를", "은는", "이가", "과와") if m.group(2) in p)
+    return m.group(1) + pair[(ord(m.group(1)) - 0xAC00) % 28 == 0]
+
+
+def _plain(sentence: str) -> str:
+    """괄호 속 풀이, <초안> 같은 딱지, 앞 문장을 받는 말을 뗀 문장."""
+    sentence = re.sub(r"([가-힣])\s*\([^)]*\)\s*(을|를|은|는|이|가|과|와)(?=\s)", _fit_josa, sentence)
+    s = re.sub(r"\s*\([^)]*\)(?:\s+(?=(?:을|를|은|는|이|가|의|에|와|과)\s))?", "", re.sub(r"^\s*<[^<>]{1,15}>\s*", "", sentence)).strip()
+    s = _LINKS.sub("", _FILLERS.sub("", s))
+    return re.sub(r"[.!…~,\s]+$", "", re.sub(r"\s{2,}", " ", s))
+
+
+def _words(s: str) -> list[Word]:
+    """띄어쓰기 덩이들. 따옴표로 묶인 말은 자르지 않도록 이름말 한 덩이로 본다."""
+    out: list[Word] = []
+    quoted = inside_quotes(s)
+    for w in analyze(s):
+        span = next(((a, b) for a, b in quoted if a < w.end and w.start < b), None)
+        if span is None:
+            loose = w.tags and set(w.tags) <= JOSA | ENDING | {"VCP", "EP", "ETM", "SC"}
+            if loose and out and out[-1].morphs[:1] and out[-1].morphs[0].form == "":  # ‘중고 거래’ 에
+                head = out.pop()
+                w = Word(s[head.start : w.end], head.start, w.end, [*head.morphs, *w.morphs])
+            out.append(w)
+            continue
+        after = [m for m in w.morphs if m.start >= span[1]]
+        if out and out[-1].start <= span[0] < out[-1].end:
+            head = out.pop()
+            out.append(Word(s[head.start : w.end], head.start, w.end, [Morph("", "NNG", span[0], span[1]), *after]))
+        else:
+            out.append(Word(w.text, w.start, w.end, [Morph("", "NNG", span[0], span[1]), *after]))
+    return out
+
+
+def _finish(words: list[Word], ended: bool = False) -> str:
+    """낱말들을 이어 제목으로. 맺은 문장은 원문 말끝 그대로, 맺지 않은 말만 닫는다. ended: 원문이 마침표로 끝났다."""
+    if not words:
+        return ""
+    last = words[-1]
+    ms = [m for m in last.morphs if not m.tag.startswith("S") or m.tag in {"SL", "SN"}]
+    closed = ended or ms and (ms[-1].tag == "EF" or ms[-1].tag == "EC" and ms[-1].form.endswith(("다", "요", "까", "자", "네")))
+    asking = re.search(r"(?:텐데|까)[요.…]*$", last.text) or ms and ms[-1].tag in ENDING and ms[-1].form.endswith("지")  # 바람과 물음은 단정하는 말로 바꾸지 않는다
+    end = last.text.rstrip(".!…,") if closed or asking or last.text.endswith("?") or last.morphs[:1] and last.morphs[0].form == "" else _close(last)
+    return " ".join([*(w.text for w in words[:-1]), end]).strip(" ,")
+
+
+def _end(w: Word) -> list[str]:
+    """낱말의 마지막 형태소 (쉼표 같은 부호는 뺀다)."""
+    return [t for t in w.tags if t not in {"SC", "SP", "SY", "SF", "SE", "SSO", "SSC", "SW"}][-1:]
+
+
+def ends_with_noun(line: str) -> bool:
+    """이름말로 끝나는 줄인가 ("시장 조사 결과", "가게를 연 배경 (초안)")."""
+    words = analyze(_plain(line))
+    return bool(words) and bool(words[-1].morphs) and (_end(words[-1]) or [""])[0] in NOUN | {"ETN", "XSN", "SN", "SL"}
+
+
+def _is_subject(w: Word) -> bool:
+    return _end(w) == ["JKS"] or _end(w) == ["JX"] and w.text.rstrip(",")[-1:] in "은는" and not {"JKB", "EC", "EF"} & set(w.tags)
+
+
+def _modifiers(words: list[Word], whole: bool) -> list[tuple[int, int]]:
+    """이름말을 꾸미는 마디 [시작, 끝). "[손님이 남긴] 쪽지를". whole이면 꾸밈 속 임자말까지 넣는다."""
+    out = []
+    for e in range(len(words) - 1):
+        nxt = words[e + 1]
+        if _end(words[e]) != ["ETM"] or not nxt.morphs or nxt.morphs[0].form in _HOLLOW | _LEAN or not _is_noun_word(nxt):
+            continue
+        b = e
+        while b > 0:
+            w = words[b - 1]
+            if _end(w) == ["JX"] or w.text.endswith(",") or _end(w) == ["ETM"] and b < e:
+                break
+            if _end(w) == ["JKS"]:
+                b -= whole
+                break
+            b -= 1
+        out.append((b, e + 1))
+    return out
+
+
 def shorten(sentence: str, limit: int = NAME_MAX) -> str:
-    """문장 하나 → 짧은 제목. 길이에 들 때까지만 덜어 낸다: 꾸밈말 → 앞쪽 마디 → 왼쪽 낱말."""
-    s = _FILLERS.sub("", re.sub(r"\([^)]*\)", "", sentence).strip())
-    cued = bool(_CUE_HEAD.match(s))
-    s = _CUE_HEAD.sub("", s)
-    asking = s.endswith("?")
-    s = re.sub(r"[.!?…~,\s]+$", "", s)
-    s = re.sub(r"(?<=[가-힣]) (?:게|것이|것은|건|점이|점은) (?:뭐가 |뭐 |무엇이 |어떤 게 )?(?:있을까|있어|있지|있나|뭘까|뭐야|뭐지|무엇일까)요?$", " 점", s)
-    words = analyze(s)
+    """문장 하나 → 가지 제목. 길이에 들면 문장 그대로, 길면 임자말과 풀이말을 남기고 꾸밈말과 앞 마디를 덜어 낸다."""
+    ended = bool(re.search(r"[.!]\s*$", sentence))
+    s = _plain(sentence)
+    cued = _CUE_HEAD.match(s)
+    if cued and len(s) > cued.end() + 3:
+        s = s[cued.end() :]
+    words = _words(s)
     if not words or not words[0].morphs:
         return ""
     while len(words) > 1 and _is_filler(words[0]):
         words = words[1:]
-    words, wish = _drop_wish(words)
-    asking = asking and not wish and words[-1].text != "점"
-    if not asking and not wish:
-        words = _drop_tail(words)
-    stated = words[-1].morphs[-1:] and (words[-1].morphs[-1].form.endswith("다") or words[-1].tags[-1] == "ETM")
-    asking = asking or not wish and not stated and bool(_ASKING.search(" ".join(w.text for w in words[-4:])))
-
-    if cued:  # "또 하나는 시간 문제인데 …" → "시간 문제"
+    if cued:  # "또 하나는 시간 문제인데 …", "둘째는 '자리 부족'이다" → 이름만
         head = _clauses(words)[0]
-        if 0 < len(head) < len(words) and len(head) <= 4 and head[-1].has({"VCP"}) and _is_noun_word(head[-1]):
-            return " ".join([*(w.text for w in head[:-1]), _close(head[-1])])
+        last = head[-1]
+        if len(head) <= 6 and last.has({"VCP"}) and (len(head) < len(words) or len(head) <= 3):
+            if _is_noun_word(last) or len(head) > 1:
+                return _bare(" ".join([*(w.text for w in head[:-1]), _close(last) if _is_noun_word(last) else ""]))
+    title = _finish(words, ended)
+    if len(title) <= limit:
+        return _bare(title)
 
-    def render(ws: list[Word]) -> str:
-        return " ".join([*(w.text for w in ws[:-1]), _close(ws[-1], asking, wish)]).strip(" ,") if ws else ""
+    for a, e in inside_quotes(s)[::-1]:  # 남의 말이나 물음을 옮긴 문장이면 옮긴 말이 알맹이다
+        said = re.sub(r"^(?:\S{1,3}[.!?…,]+\s+)+(?=\S+\s)", "", s[a + 1 : e - 1].strip())
+        if len(said) >= 12 and _SAYING.match(s[e:]):
+            return shorten(max(re.split(r"(?<=[.!?])\s+", said), key=len), limit)
 
-    def fits(ws: list[Word]) -> bool:
-        return len(render(ws)) <= limit
-
-    if fits(words):
-        return render(words)
-    words = [w for w in words if not (set(w.tags) <= {"MAG", "MAJ", "IC", "SP"} and w.text not in _ADVERB_KEEP)] or words
-    # "가장 힘들었던 건 …라는 점": 꾸밈을 뗀 알맹이가 뒤에 온다
-    for i, w in enumerate(words[1:-1], start=1):
-        if w.text in {"건", "것은", "점은", "게"} and words[i - 1].tags[-1:] == ["ETM"] and sum(map(_is_noun_word, words[i + 1 :])):
-            words = words[i + 1 :]
-            break
-    if fits(words):
-        return render(words)
-    # 물음은 앞에 주제가, 뒤에 부탁이 온다: "건강관리 앱을 만들고 싶은데 어떤 걸 고려해야 돼?"
     parts = _clauses(words)
-    if asking and len(parts) > 1 and parts[-2][-1].morphs[-1].form.endswith(("데", "고", "서")):
-        front = [w for p in parts[:-1] for w in p]
-        if sum(map(_is_noun_word, front)) >= 2:
-            words, asking = _drop_tail(front), False
-            if fits(words):
-                return render(words)
-    # 뒤쪽이 하려는 말이다. 길이에 드는 가장 앞자리에서 시작하되, 앞말을 잃고 뜻이 안 통하는 자리는 건너뛴다
-    def awkward(i: int) -> int:
-        w, before = words[i], words[i - 1]
-        first = w.morphs[0].form if w.morphs else w.text
-        if w.tags[:1] in (["NNB"], ["NNBC"], ["VX"], ["XSN"]) or first in _HOLLOW | _LEAN:
-            return 3
-        # "만드는 | 방식이", "낮 | 시간에는", "첫 | 달": 앞말과 떨어지면 무슨 말인지 모른다
-        if before.tags[-1:] in (["MM"], ["SN"], ["NR"]) or first in _PLAIN and before.tags[-1:] in (["ETM"], ["NNG"], ["JKG"]):
-            return 2
-        return 0 if _is_noun_word(w) else 1
+    topic = _topic_of(words, parts)
+    # 앞 마디를 떼어 낸 자리, 그리고 "무엇은" 다음에서 이어 붙일 만한 자리들
+    heads = {sum(map(len, parts[:k])): 0.6 * k for k in range(len(parts))}
+    for i in range(1, len(words)):
+        heads.setdefault(i, 0.5 + 0.6 * sum(sum(map(len, parts[: k + 1])) <= i for k in range(len(parts))))
+    best, best_score = "", -1e9
+    for i, cost in heads.items():
+        rest = words[i:]
+        loss = _awkward(i, words)
+        for front in ([[], topic] if topic and i >= len(topic) and words.index(topic[-1]) < i else [[]]):
+            if front and any(map(_is_topic, rest)):
+                continue
+            for ws, dropped in _lighter([*front, *rest]):
+                title = _finish(ws, ended)
+                if len(title) > limit:
+                    continue
+                score = (
+                    3.0 * any(map(_is_subject, ws))
+                    + 0.08 * len(title)
+                    - cost
+                    - 1.5 * loss
+                    - dropped
+                    - 2.5 * _tangled(ws)
+                    - 2.0 * (len([w for w in ws if _is_noun_word(w)]) < 2)
+                )
+                if score > best_score:
+                    best, best_score = title, score
+    if not best and (m := re.search(r"[.!?]\s+(?=\S)", s)) and m.start() >= 8:  # 묶음표 안에 문장이 여럿일 때
+        return shorten(s[: m.start()], limit)
+    return _bare(best or _finish(words, ended)[:limit].rstrip() + "…")
 
-    starts = [i for i in range(1, len(words)) if fits(words[i:])] or [len(words) - 1]
-    kept = words[min(starts, key=awkward) :]
-    # "쿠팡은"처럼 무엇에 대한 말인지는 자리가 있으면 되살린다
-    topic = words[0]
+
+def _bare(title: str) -> str:
+    """통째로 따옴표에 싸인 제목은 벗기고, 짝을 잃은 따옴표는 지운다."""
+    title = title.strip()
+    if inside_quotes(title) == [(0, len(title))]:
+        title = title[1:-1].strip()
+    for a, b in ('""', "“”", "‘’"):
+        if title.count(a) % 2 if a == b else title.count(a) != title.count(b):
+            title = title.replace(a, "").replace(b, "")
+    return title.strip()
+
+
+def _is_topic(w: Word) -> bool:
+    return _is_subject(w) and _end(w) == ["JX"]
+
+
+def _topic_of(words: list[Word], parts: list[list[Word]]) -> list[Word]:
+    """무엇에 대한 말인지: 문장 앞쪽의 "우리 가게는". "~가"는 뒤 마디까지 이어지는 "~하고"일 때만 믿는다."""
+    for i, w in enumerate(words[:8]):
+        if not _is_subject(w):
+            continue
+        end = parts[0][-1].morphs
+        if not _is_topic(w) and not (w in parts[0] and end and end[-1].form.endswith(("고", "며"))):
+            continue
+        b = i
+        while b > 0 and _end(words[b - 1]) in (["NNG"], ["NNP"], ["SL"], ["JKG"], ["MM"], ["NP"], ["XSN"], ["NR"], ["SN"]):
+            b -= 1
+        return words[b : i + 1] if _is_noun_word(w) or w.tags[:1] == ["NP"] else []
+    return []
+
+
+def _lighter(words: list[Word]):
+    """점점 가벼운 꼴과 잃은 정도: 그대로 → 꾸밈 부사를 뺀 것 → 꾸미는 마디를 긴 것부터 뺀 것."""
+    yield words, 0.0
+    words = [w for i, w in enumerate(words) if not (set(w.tags) <= {"MAG", "MAJ", "IC", "SC"} and w.text.strip(",") not in _ADVERB_KEEP and (i == 0 or _end(words[i - 1]) != ["NNG"]))] or words
+    yield words, 0.1
+    for whole in (False, True):
+        gone: set[int] = set()
+        cost = 0.3
+        for b, e in sorted(_modifiers(words, whole), key=lambda x: x[0] - x[1]):
+            gone |= set(range(b, e))
+            left = _end(words[b - 1]) if b else []  # 꾸밈 속 임자말이나 매듭 안 진 말이 홀로 남으면 뜻이 바뀐다
+            cost += 0.5 if whole and left != ["ETM"] else 1.6 if left == ["JKS"] else 3.0 if left in (["ETM"], ["NNG"], ["NNP"], ["JC"], ["JKG"], ["JKO"], ["MM"]) else 0.7
+            yield [w for i, w in enumerate(words) if i not in gone], cost
+
+
+def _tangled(ws: list[Word]) -> bool:
+    """풀이말 없이 임자말만 잇달아 남았나 ("방법이 응답자가 …")."""
+    waiting = False
+    for w in ws:
+        if waiting and _is_subject(w):
+            return True
+        if _end(w) == ["JKS"]:
+            waiting = True
+        elif w.has(VERB):
+            waiting = False
+    return False
+
+
+def _awkward(i: int, words: list[Word]) -> int:
+    """i번째 낱말에서 시작하면 앞말을 잃어 뜻이 안 통하나 (0 괜찮음 ~ 3 안 통함)."""
+    if i == 0:
+        return 0
+    w, before = words[i], words[i - 1]
+    first = w.morphs[0].form if w.morphs else w.text
     if (
-        topic not in kept and topic.tags[-1:] == ["JX"] and _is_noun_word(topic) and topic.text[-1] in "은는"
-        and not any(w.tags[-1:] in (["JX"], ["JKS"]) for w in kept) and fits([topic, *kept])
+        re.match(r"이?라[고는며]", w.text)  # "… | 라는 생각"
+        or first == "하" or w.text == "한" and _end(before) == ["EC"]  # "기다리게 | 한 뒤"
+        or _end(before) in (["JKO"], ["JKS"]) and (w.has(VERB) or w.tags[:1] in (["NR"], ["SN"]))  # "문제를 | 해결하기"
     ):
-        kept = [topic, *kept]
-    title = render(kept)
-    return title if len(title) <= limit else title[:limit].rstrip() + "…"
+        return 3
+    if w.tags[:1] in (["NNB"], ["NNBC"], ["VX"], ["XSN"], ["VCP"]) or first in _HOLLOW | _LEAN or _end(w) == ["EC"]:
+        return 3
+    # "만드는 | 방식이", "낮 | 시간에는", "첫 | 달", "영수증 | 정리"
+    if _end(before) in (["MM"], ["SN"], ["NR"], ["NNG"], ["NNP"], ["SL"], ["XSN"], ["ETN"], ["NP"], ["JKG"], ["JC"]) or _end(w) == ["ETM"] and not w.has(NOUN):
+        return 2
+    if _end(before) == ["JKB"] and w.has({"VV", "XSV"}):  # "지원 사업에 | 지원하기"
+        return 2
+    if _end(before) == ["ETM"]:
+        return 2 if first in _PLAIN else 1
+    return 0 if _is_noun_word(w) or w.tags[:1] == ["NP"] else 1
 
 
 # ---------------- 묶음 이름 ----------------
@@ -399,10 +564,11 @@ def phrases(sentence: str) -> list[Phrase]:
     return out
 
 
-def group_name(units: list[str], others: list[str], limit: int = NAME_MAX, opening: float = 0.3) -> str:
-    """이 묶음에서 되풀이되고 다른 묶음에는 드문 이름말 한두 개. 되풀이되는 말이 없으면 "".
+def group_name(units: list[str], others: list[str], opening: float = 0.3, share: float = 0.0) -> str:
+    """이 묶음에서 되풀이되고 다른 묶음에는 드문 이름말 하나. 마땅한 말이 없으면 "".
 
     opening: 첫 문장에 나온 말에 더할 점수 (글 전체의 주제는 대개 첫머리에 나온다)
+    share: 문장 가운데 이만큼은 그 말을 담고 있어야 이름으로 쓴다
     """
     here = [phrases(u) for u in units]
     there = [{n for p in phrases(u) for n in p.nouns} for u in others]
@@ -412,7 +578,7 @@ def group_name(units: list[str], others: list[str], limit: int = NAME_MAX, openi
             inside[n] = inside.get(n, 0) + 1
 
     def salience(n: str) -> float:
-        if n in _PLAIN or inside.get(n, 0) < 2:
+        if n in _PLAIN or inside.get(n, 0) < max(2, share * len(units)):
             return 0.0
         out = sum(n in t for t in there)
         rate_in, rate_out = inside[n] / len(units), out / max(len(others), 1)
@@ -433,10 +599,4 @@ def group_name(units: list[str], others: list[str], limit: int = NAME_MAX, openi
     ranked = sorted(scored.values(), key=lambda x: -x[0])
     if not ranked:
         return ""
-    first = ranked[0][1]
-    for _, p in ranked[1:]:
-        whole = " ".join(units)
-        name = " · ".join(sorted((first.text, p.text), key=whole.find))  # 글에 나온 순서대로
-        if not set(p.nouns) & set(first.nouns) and len(name) <= limit and not any(n in q for n in p.nouns for q in first.nouns):
-            return name
-    return first.text
+    return re.sub(r"(?<=[가-힣]{2})들$", "", ranked[0][1].text)
