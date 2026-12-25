@@ -14,7 +14,8 @@ MB = 1024 * 1024
 MAX_BYTES = {"text": 2 * MB, "document": 20 * MB, "audio": 60 * MB, "handwriting": 15 * MB}
 MAX_PDF_BYTES = 80 * MB  # 피그마·필기 앱에서 뽑은 PDF는 몇 쪽이어도 수십 MB가 된다
 MAX_AUDIO_MIN = 30
-MAX_SCAN_PAGES = 10  # 글자 정보가 없는 PDF(스캔·필기 앱)는 앞에서부터 이만큼만 손글씨로 읽는다
+MAX_SCAN_PAGES = 30  # 글자 정보가 없는 쪽(스캔·필기 앱 PDF)은 앞에서부터 이만큼만 손글씨로 읽는다
+MAX_SCAN_SEC = 10 * 60  # 느린 서버에서는 쪽수를 못 채워도 여기서 멈추고 읽은 데까지 돌려준다
 
 
 class ExtractError(Exception):
