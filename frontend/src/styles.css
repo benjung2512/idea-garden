@@ -1424,6 +1424,58 @@ main {
   color: var(--ink);
   cursor: pointer;
 }
+.example[aria-pressed="true"] {
+  border: 1px solid var(--ink);
+}
+.examples p {
+  margin: 0;
+}
+.topic-about {
+  padding: var(--s-3) var(--s-4);
+  margin-bottom: var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--paper);
+  font-size: var(--t-small);
+}
+.topic-about p {
+  margin: 0;
+}
+.topic-about .topic-name {
+  margin: 2px 0 var(--s-2);
+  font-size: 1rem;
+  font-weight: 600;
+}
+.topic-about ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.topic-about li {
+  padding: var(--s-1) 0;
+}
+.topic-about b {
+  font-weight: 600;
+}
+.topic-detail {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--muted);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.topic-about summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.examples .ink {
+  color: var(--ink);
+}
 
 /* 체험판: 하루 질문 한도 늘리기 */
 .demo-limit {

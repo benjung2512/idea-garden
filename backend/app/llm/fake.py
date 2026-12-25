@@ -44,6 +44,9 @@ class FakeProvider(Provider):
         elif pid == "map_keywords":
             found = re.findall(r"^\s*\[([\d-]+)\] (.+)$", prompt.user, re.MULTILINE)
             out = {"topic": "", "branches": [{"id": k, "claim": "", "keyword": t.split()[0][:20], "important": True} for k, t in found]}
+        elif pid == "map_problems":
+            names = [t.split(" / ")[0] for t in re.findall(r"^- (.+)$", prompt.user, re.MULTILINE)][:3]
+            out = {"about": f"(가짜) {names[0][:60]} 이야기예요." if names else "", "problems": [{"hmw": f"어떻게 하면 (가짜) {n[:40]} 때문에 겪는 어려움을 줄일 수 있을까?", "who": ""} for n in names]}
         elif pid == "assumptions":
             out = {"assumptions": ["(가짜) 사람들이 이 문제를 자주 겪는다", "(가짜) 사람들이 기꺼이 써 본다", "(가짜) 적은 비용으로 만들 수 있다"]}
         elif pid == "one_line_card":
