@@ -377,7 +377,9 @@ on("POST", "/ideas/:id/grow", (m, _b, db, uid) => {
 // ---------------- 마인드맵 (backend/app/api/mindmaps.py 와 같은 규칙, 글에서 만들기는 서버에서만) ----------------
 const mapRoot = (m: Json) => m.nodes.find((n: Json) => n.parent_id === null);
 const mapSummary = (m: Json) => ({ id: m.id, title: mapRoot(m).text, origin: "user", node_count: m.nodes.length, created_at: m.created_at });
-const mapOut = (m: Json) => ({ ...mapSummary(m), file_name: null, nodes: m.nodes });
+const mapOut = (m: Json) => ({ ...mapSummary(m), file_name: null, nodes: m.nodes, undo: m.edits?.at(-1)?.kind ?? null });
+/** 되돌리기: 바꾸기 전 가지들을 통째로 남긴다 */
+const mapRemember = (m: Json, kind: string) => (m.edits = [...(m.edits ?? []), { kind, nodes: m.nodes.map((n: Json) => ({ ...n })) }].slice(-20));
 const mapNode = (db: DB, parent_id: number | null, text: string, idea_id: number | null = null) => ({ id: id(db), parent_id, text: text.trim(), note: null, source: "user", idea_id, card_id: null });
 const mapSubtree = (m: Json, nid: number): number[] => [nid, ...m.nodes.filter((n: Json) => n.parent_id === nid).flatMap((n: Json) => mapSubtree(m, n.id))];
 function mapOfNode(db: DB, uid: number, nid: number): [Json, Json] {
@@ -404,15 +406,20 @@ on("DELETE", "/mindmaps/:id", (m, _b, db, uid) => {
 });
 on("POST", "/mindmaps/:id/nodes", (m, b, db, uid) => {
   const x = own(db.maps, uid, +m[1], "마인드맵");
+  mapRemember(x, "add");
   x.nodes.push(mapNode(db, b.parent_id, b.text));
   return mapOut(x);
 });
 on("PATCH", "/mindmap-nodes/:id", (m, b, db, uid) => {
   const [x, n] = mapOfNode(db, uid, +m[1]);
-  if (b.text) n.text = b.text.trim();
+  if (b.text && b.text.trim() !== n.text) {
+    mapRemember(x, "edit");
+    n.text = b.text.trim();
+  }
   if (b.parent_id && b.parent_id !== n.parent_id) {
     if (n.parent_id === null) throw new DemoError(400, "중심 주제는 옮길 수 없어요");
     if (mapSubtree(x, n.id).includes(b.parent_id)) throw new DemoError(400, "그 자리로는 옮길 수 없어요");
+    mapRemember(x, "move");
     n.parent_id = b.parent_id;
     x.nodes = [...x.nodes.filter((y: Json) => y !== n), n]; // 새 자리의 맨 끝으로
   }
@@ -422,7 +429,18 @@ on("DELETE", "/mindmap-nodes/:id", (m, _b, db, uid) => {
   const [x, n] = mapOfNode(db, uid, +m[1]);
   if (n.parent_id === null) throw new DemoError(400, "중심 주제는 지울 수 없어요");
   const gone = mapSubtree(x, n.id);
+  mapRemember(x, "delete");
   x.nodes = x.nodes.filter((y: Json) => !gone.includes(y.id));
+  return mapOut(x);
+});
+on("POST", "/mindmaps/:id/undo", (m, _b, db, uid) => {
+  const x = own(db.maps, uid, +m[1], "마인드맵");
+  const last = x.edits?.pop();
+  if (!last) throw new DemoError(400, "되돌릴 것이 없어요");
+  x.nodes = last.nodes.map((n: Json) => {
+    const cur = x.nodes.find((y: Json) => y.id === n.id); // 그사이 시작한 주제는 그대로 둔다
+    return cur ? { ...n, idea_id: cur.idea_id, card_id: cur.card_id } : n;
+  });
   return mapOut(x);
 });
 on("POST", "/mindmaps/:id/start", (m, b, db, uid) => {

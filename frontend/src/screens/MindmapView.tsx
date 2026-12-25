@@ -4,6 +4,8 @@ import type { Idea, MapNode, Mindmap } from "../types";
 import { Choice, Focus, Loading } from "../components/Focus";
 import { saveNow } from "../resume";
 
+const UNDO = { add: "더하기 되돌리기", edit: "고치기 되돌리기", move: "옮기기 되돌리기", delete: "지우기 되돌리기" };
+
 type Kids = Map<number | null, MapNode[]>;
 
 function below(kids: Kids, id: number): MapNode[] {
@@ -82,6 +84,32 @@ export default function MindmapView({ id, onBack, onStart }: { id: number; onBac
     }
   }
 
+  async function undo() {
+    setBusy(true);
+    setError("");
+    try {
+      const next = await api.undoMindmap(map!.id);
+      const was = new Map(map!.nodes.map((n) => [n.id, n]));
+      // 되돌아온 가지를 골라 어디가 바뀌었는지 보이게 한다. 지운 가지는 위 가지가 먼저 온다
+      const back = next.nodes.filter((n) => !was.has(n.id));
+      const changed =
+        back.find((n) => was.has(n.parent_id!)) ?? next.nodes.find((n) => n.text !== was.get(n.id)?.text || n.parent_id !== was.get(n.id)?.parent_id);
+      const kept = next.nodes.some((n) => n.id === node.id) ? node.id : node.parent_id;
+      const to = changed?.id ?? kept;
+      setMap(next);
+      setPicked(to);
+      const up = new Set<number>(); // 접힌 가지 안이면 펼친다
+      for (let n = next.nodes.find((x) => x.id === to); n?.parent_id; n = next.nodes.find((x) => x.id === n!.parent_id)) up.add(n.parent_id);
+      setFolded((f) => new Set([...f].filter((x) => !up.has(x))));
+      setMode("add");
+      if (mode === "edit") setText("");
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "되돌리지 못했어요. 잠시 뒤 다시 해 주세요.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (starting) return <StartFromMap map={map} topic={node} branches={below(kids, node.id)} onClose={() => setStarting(false)} onStart={onStart} />;
 
   const branch = (n: MapNode, depth: number) => {
@@ -115,6 +143,11 @@ export default function MindmapView({ id, onBack, onStart }: { id: number; onBac
         <button className="link" onClick={onBack}>
           ← 마인드맵 목록
         </button>
+        {map.undo && (
+          <button className="link small" disabled={busy} onClick={undo}>
+            {UNDO[map.undo]}
+          </button>
+        )}
         {node.id === root.id && (
           <button
             className="link small"

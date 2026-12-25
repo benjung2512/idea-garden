@@ -1,7 +1,7 @@
 """마인드맵: 더블 다이아몬드에 들어오기 전, 생각을 먼저 펼치는 곳.
 
 1. 직접 만들기 (POST /mindmaps) 또는 글에서 자동으로 만들기 (POST /mindmaps/from-text)
-2. 가지를 더하고·고치고·옮기고·지우기
+2. 가지를 더하고·고치고·옮기고·지우기, 최근 것부터 되돌리기 (POST /mindmaps/{id}/undo)
 3. 가지 하나를 주제로 골라 더블 다이아몬드로 (POST /mindmaps/{id}/start)
    - to=discover: 첫 번째 다이아부터
    - to=develop: 충분히 펼쳤다고 사용자가 느끼면 두 번째 다이아로 바로. 앱이 판단하거나 권하지 않는다.
@@ -21,7 +21,7 @@ from app.api.discover import idea_out
 from app.core.db import get_db
 from app.core.security import current_user
 from app.deps import AppState
-from app.models import Cluster, ClusterMember, Idea, Mindmap, MindmapNode, ProblemCard, ProblemDefinition, QuestionLog, User
+from app.models import Cluster, ClusterMember, Idea, Mindmap, MindmapEdit, MindmapNode, ProblemCard, ProblemDefinition, QuestionLog, User
 from app.schemas import (
     NODE_TEXT_MAX,
     MindmapFileIn,
@@ -43,7 +43,9 @@ router = APIRouter(tags=["mindmap"])
 log = logging.getLogger("mindmap")
 
 MAX_NODES = 300
+MAX_UNDO = 20  # 맵마다 되돌릴 수 있는 횟수
 NO_AI_NOTICE = "지금은 AI가 바빠서 핵심 키워드 대신 원문에서 줄인 문장으로 만들었어요. 잠시 뒤 다시 넣으면 키워드로 만들 수 있어요."
+NO_FOCUS_NOTICE = "지금은 AI가 바빠서 적어 준 중심을 반영하지 못하고, 원문에서 줄인 문장으로 만들었어요. 잠시 뒤 다시 넣어 주세요."
 DEFAULT_WHO = "이 불편을 겪는 사람"
 
 
@@ -70,20 +72,40 @@ def map_out(db: Session, m: Mindmap) -> MindmapOut:
     return MindmapOut(
         id=m.id, title=root_of(m).text, origin=m.origin, file_name=m.file_name, node_count=len(m.nodes),
         created_at=m.created_at, nodes=[NodeOut.model_validate(n) for n in m.nodes],
+        undo=m.edits[-1].kind if m.edits else None,
     )
 
 
-def subtree_ids(m: Mindmap, node_id: int) -> set[int]:
-    """이 가지와 그 아래 전부."""
+def subtree(m: Mindmap, node_id: int) -> list[MindmapNode]:
+    """이 가지와 그 아래 전부. 위 가지가 먼저 온다."""
     kids = defaultdict(list)
     for n in m.nodes:
-        kids[n.parent_id].append(n.id)
-    out, todo = set(), [node_id]
-    while todo:
-        i = todo.pop()
-        out.add(i)
-        todo += kids[i]
+        kids[n.parent_id].append(n)
+    out = [n for n in m.nodes if n.id == node_id]
+    for n in out:  # 도는 동안 아래 가지가 뒤에 붙는다
+        out += kids[n.id]
     return out
+
+
+def subtree_ids(m: Mindmap, node_id: int) -> set[int]:
+    return {n.id for n in subtree(m, node_id)}
+
+
+def drop(m: Mindmap, node_id: int) -> None:
+    gone = subtree_ids(m, node_id)
+    m.nodes = [n for n in m.nodes if n.id not in gone]
+
+
+def snapshot(n: MindmapNode) -> dict:
+    return {
+        "id": n.id, "parent_id": n.parent_id, "position": n.position, "text": n.text, "note": n.note,
+        "source": n.source, "idea_id": n.idea_id, "card_id": n.card_id,
+    }
+
+
+def remember(m: Mindmap, kind: str, nodes: list[dict]) -> None:
+    """되돌릴 수 있게 바꾸기 전 모습을 남긴다."""
+    m.edits = [*m.edits, MindmapEdit(kind=kind, nodes=nodes)][-MAX_UNDO:]
 
 
 def last_position(db: Session, parent_id: int) -> int:
@@ -111,19 +133,24 @@ def create_map(body: MindmapIn, db: Session = Depends(get_db), user: User = Depe
     return map_out(db, m)
 
 
-async def name_with_ai(db: Session, state: AppState, user: User, tree: Node) -> tuple[bool, QuestionLog | None]:
+async def name_with_ai(db: Session, state: AppState, user: User, tree: Node, focus: str) -> tuple[bool, QuestionLog | None]:
     """묶어 둔 가지에 핵심 키워드를 붙인다. 실패해도 마인드맵은 원문에서 줄인 이름으로 만든다."""
     try:
+        close = await run_in_threadpool(keywords.closeness, tree, focus, state.map_embedder.embed) if focus else None
         data, qlog = await asyncio.wait_for(
             generate_structured(
                 db, state, user, "map_keywords", "mindmap", 0,
-                {"topic": keywords.hide_private(tree.title), "outline": keywords.outline(tree)},
+                {
+                    "topic": keywords.hide_private(tree.title),
+                    "focus": keywords.hide_private(focus) or "(없음)",
+                    "outline": keywords.outline(tree, close),
+                },
                 f"가지 {len(keywords.branches(tree))}개",  # 넣은 글은 기록에 남기지 않는다
                 keywords.check,
             ),
             timeout=state.settings.mindmap_ai_wait_sec,
         )
-        return bool(data) and keywords.apply(tree, data) > 0, qlog
+        return bool(data) and keywords.apply(tree, data, bool(focus)) > 0, qlog
     except Exception as e:  # noqa: BLE001  시간 초과 등
         log.warning("마인드맵 키워드 실패: %s", type(e).__name__)
         db.rollback()
@@ -146,7 +173,8 @@ async def create_from_text(
     tree = await run_in_threadpool(build_map, body.text, body.file_name, state.map_embedder.embed)
     if not tree.children:
         raise HTTPException(400, "마인드맵으로 만들 내용을 찾지 못했어요")
-    named, qlog = await name_with_ai(db, state, user, tree) if body.use_ai else (True, None)
+    focus = " ".join((body.focus or "").split())
+    named, qlog = await name_with_ai(db, state, user, tree, focus) if body.use_ai else (True, None)
     m = Mindmap(user_id=user.id, origin="file", file_name=body.file_name)
     db.add(m)
     db.flush()
@@ -166,7 +194,7 @@ async def create_from_text(
     add(tree, None, 0)
     db.commit()
     out = map_out(db, m)
-    out.notice = None if named else NO_AI_NOTICE
+    out.notice = None if named else NO_FOCUS_NOTICE if focus else NO_AI_NOTICE
     return out
 
 
@@ -203,12 +231,13 @@ def add_node(map_id: int, body: NodeIn, db: Session = Depends(get_db), user: Use
         raise HTTPException(400, f"가지는 {MAX_NODES}개까지 만들 수 있어요")
     if not body.text.strip():
         raise HTTPException(400, "생각을 적어 주세요")
-    db.add(
-        MindmapNode(
-            mindmap_id=m.id, parent_id=body.parent_id, position=last_position(db, body.parent_id),
-            text=body.text.strip(), source="user",
-        )
+    n = MindmapNode(
+        mindmap_id=m.id, parent_id=body.parent_id, position=last_position(db, body.parent_id),
+        text=body.text.strip(), source="user",
     )
+    db.add(n)
+    db.flush()
+    remember(m, "add", [{"id": n.id}])
     db.commit()
     return map_out(db, m)
 
@@ -216,6 +245,7 @@ def add_node(map_id: int, body: NodeIn, db: Session = Depends(get_db), user: Use
 @router.patch("/mindmap-nodes/{node_id}", response_model=MindmapOut)
 def edit_node(node_id: int, body: NodePatch, db: Session = Depends(get_db), user: User = Depends(current_user)):
     n = own_node(db, user, node_id)
+    before = snapshot(n)
     if body.text is not None and body.text.strip() and body.text.strip() != n.text:
         n.text = body.text.strip()
         n.source = "user"  # 고쳐 썼으면 내 말이다
@@ -226,6 +256,8 @@ def edit_node(node_id: int, body: NodePatch, db: Session = Depends(get_db), user
             raise HTTPException(400, "그 자리로는 옮길 수 없어요")
         n.position = last_position(db, body.parent_id)
         n.parent_id = body.parent_id
+    if snapshot(n) != before:
+        remember(n.mindmap, "edit" if n.text != before["text"] else "move", [before])
     db.commit()
     return map_out(db, n.mindmap)
 
@@ -237,8 +269,33 @@ def delete_node(node_id: int, db: Session = Depends(get_db), user: User = Depend
     m = n.mindmap
     if n.parent_id is None:
         raise HTTPException(400, "중심 주제는 지울 수 없어요")
-    gone = subtree_ids(m, n.id)
-    m.nodes = [x for x in m.nodes if x.id not in gone]
+    remember(m, "delete", [snapshot(x) for x in subtree(m, n.id)])
+    drop(m, n.id)
+    db.commit()
+    return map_out(db, m)
+
+
+@router.post("/mindmaps/{map_id}/undo", response_model=MindmapOut)
+def undo(map_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """가장 최근에 바꾼 것 하나를 되돌린다. 최근 것부터 차례로 되돌리므로 위 가지와 번호가 늘 남아 있다."""
+    m = own_map(db, user, map_id)
+    if not m.edits:
+        raise HTTPException(400, "되돌릴 것이 없어요")
+    last = m.edits[-1]
+    if last.kind == "add":
+        drop(m, last.nodes[0]["id"])
+    elif last.kind == "delete":
+        for old in last.nodes:  # 그사이 지운 주제·카드와는 잇지 않는다
+            idea = db.get(Idea, old["idea_id"]) if old["idea_id"] else None
+            card = db.get(ProblemCard, old["card_id"]) if old["card_id"] else None
+            db.add(MindmapNode(**{**old, "idea_id": idea and idea.id, "card_id": card and card.id}, mindmap_id=m.id))
+            db.flush()
+    else:
+        old = last.nodes[0]
+        n = db.get(MindmapNode, old["id"])
+        for key in ("text", "source", "parent_id", "position"):  # 그사이 시작한 주제는 그대로 둔다
+            setattr(n, key, old[key])
+    m.edits.remove(last)
     db.commit()
     return map_out(db, m)
 

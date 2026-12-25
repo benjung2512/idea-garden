@@ -52,8 +52,8 @@ export default function Mindmaps({
     }
   }
 
-  const fromText = (text: string, name: string | undefined, useAi: boolean) =>
-    run("글을 읽고 가지를 나누는 중이에요. 길면 1분쯤 걸려요.", () => api.mindmapFromText(text, name, useAi));
+  const fromText = (text: string, name: string | undefined, useAi: boolean, focus: string | undefined) =>
+    run("글을 읽고 가지를 나누는 중이에요. 길면 1분쯤 걸려요.", () => api.mindmapFromText(text, name, useAi, focus));
 
   if (busy)
     return (

@@ -137,12 +137,14 @@ export const api = {
   mindmap: (id: number) => req<Mindmap>("GET", `/mindmaps/${id}`),
   createMindmap: (b: { text: string } | { idea_id: number }) => req<Mindmap>("POST", "/mindmaps", b),
   /** 글(다른 AI와의 대화 등)에서 자동으로 만들기 */
-  mindmapFromText: (text: string, file_name: string | undefined, use_ai: boolean) =>
-    req<Mindmap>("POST", "/mindmaps/from-text", { text, file_name, use_ai }),
+  mindmapFromText: (text: string, file_name: string | undefined, use_ai: boolean, focus?: string) =>
+    req<Mindmap>("POST", "/mindmaps/from-text", { text, file_name, use_ai, focus }),
   deleteMindmap: (id: number) => req<void>("DELETE", `/mindmaps/${id}`),
   addNode: (id: number, parent_id: number, text: string) => req<Mindmap>("POST", `/mindmaps/${id}/nodes`, { parent_id, text }),
   editNode: (nodeId: number, b: { text?: string; parent_id?: number }) => req<Mindmap>("PATCH", `/mindmap-nodes/${nodeId}`, b),
   deleteNode: (nodeId: number) => req<Mindmap>("DELETE", `/mindmap-nodes/${nodeId}`),
+  /** 가장 최근에 바꾼 것 하나를 되돌린다 */
+  undoMindmap: (id: number) => req<Mindmap>("POST", `/mindmaps/${id}/undo`),
   /** 더블 다이아몬드로. to "develop"이면 첫 번째 다이아를 건너뛴다 */
   startFromMap: (id: number, b: { node_id: number; keep_ids: number[]; to: "discover" | "develop"; hmw_text?: string; who?: string }) =>
     req<{ idea: Idea; definition_id: number | null }>("POST", `/mindmaps/${id}/start`, b),
