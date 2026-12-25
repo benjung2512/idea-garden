@@ -550,6 +550,7 @@ class MapProblem(BaseModel):
 
 
 class MapProblemsOut(BaseModel):
+    about: str | None = None  # 고른 생각이 어떤 내용인지 한두 문장
     problems: list[MapProblem]  # 쓸 만한 것이 없으면 빈 목록
     needs_ok: bool = False  # 외부 AI 없이 만든 맵이라 보내지 않았다. 사용자가 원하면 use_ai로 다시 부른다
 

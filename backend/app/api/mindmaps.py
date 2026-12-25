@@ -398,7 +398,7 @@ async def suggest_problems(
     user: User = Depends(current_user),
     state: AppState = Depends(get_state),
 ):
-    """바로 해결책으로 갈 때 "어떤 문제를 풀고 싶나요?"에 넣어 볼 문장. 고른 가지에서 뽑고, 저장하지 않는다."""
+    """바로 해결책으로 갈 때 "어떤 문제를 풀고 싶나요?"에 넣어 볼 문장과 고른 주제 설명. 고른 가지에서 뽑고, 저장하지 않는다."""
     m = own_map(db, user, map_id)
     below = subtree(m, body.node_id)
     if not below:
@@ -425,7 +425,7 @@ async def suggest_problems(
         log.warning("문제 문장 실패: %s", type(e).__name__)
         db.rollback()
         data = None
-    return {"problems": problems.pick(data, title, outline)}
+    return {"about": problems.about(data, f"{title}\n{mains}\n{outline}"), "problems": problems.pick(data, title, outline)}
 
 
 @router.post("/mindmaps/{map_id}/start", response_model=MindmapStartOut)

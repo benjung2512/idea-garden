@@ -109,12 +109,11 @@ export default function StartFromMap({
 
   return (
     <Focus
-      kicker={topic.text}
       title="어떤 문제를 풀고 싶나요?"
       sub="누가, 어떤 때, 무엇이 불편한지 한 문장으로 적어요. 해결책을 떠올리는 동안 계속 보여요."
       links={back(() => setStep("where"), "뒤로")}
     >
-      <ProblemIdeas mapId={map.id} nodeId={topic.id} keep={keep} chosen={hmw} onPick={fill} />
+      <ProblemIdeas map={map} topic={topic} keep={keep} chosen={hmw} onPick={fill} />
       <textarea
         rows={3}
         value={hmw}

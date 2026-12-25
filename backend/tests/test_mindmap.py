@@ -824,7 +824,7 @@ def test_problem_sentences_come_from_chosen_ideas(client, auth, monkeypatch):
 
     monkeypatch.setattr(llm, "generate", spy)
     r = client.post(f"/api/mindmaps/{m['id']}/problems", json={"node_id": root, "keep_ids": [dawn]}, headers=auth).json()
-    assert len(r["problems"]) == 1 and "새벽 손님" in r["problems"][0]["hmw"] and not r["needs_ok"]
+    assert len(r["problems"]) == 1 and "새벽 손님" in r["problems"][0]["hmw"] and "새벽 손님" in r["about"] and not r["needs_ok"]
     assert "1234" not in sent[0]
     assert client.post(f"/api/mindmaps/{m['id']}/problems", json={"node_id": 999999}, headers=auth).status_code == 400
 
@@ -840,7 +840,7 @@ def test_map_made_without_ai_is_not_sent_until_allowed(client, auth, monkeypatch
 
     assert ask(named)["problems"] and ask(plain, use_ai=True)["problems"]
     monkeypatch.setattr(client.app.state.app_state.llm, "generate", boom)
-    assert ask(plain) == {"problems": [], "needs_ok": True}
+    assert ask(plain) == {"about": None, "problems": [], "needs_ok": True}
 
 
 def test_problem_sentences_fall_back_to_nothing(client, auth, monkeypatch):
@@ -850,7 +850,7 @@ def test_problem_sentences_fall_back_to_nothing(client, auth, monkeypatch):
     m = make(client, auth, "골목 빵집")
     monkeypatch.setattr(client.app.state.app_state.llm, "generate", fail)
     r = client.post(f"/api/mindmaps/{m['id']}/problems", json={"node_id": m["nodes"][0]["id"]}, headers=auth)
-    assert r.json() == {"problems": [], "needs_ok": False}
+    assert r.json() == {"about": None, "problems": [], "needs_ok": False}
 
 
 @pytest.mark.parametrize("hmw,ok", [
@@ -863,3 +863,14 @@ def test_problem_sentences_fall_back_to_nothing(client, auth, monkeypatch):
 def test_only_grounded_problem_sentences_are_shown(hmw, ok):
     source = problems.outline([("새벽 손님", "문 연 가게를 못 찾아 헤맨다")])
     assert bool(problems.pick({"problems": [{"hmw": hmw, "who": "새벽 손님"}]}, "골목 빵집 계획서", source)) is ok
+
+
+@pytest.mark.parametrize("text,ok", [
+    ("새벽 손님이 문 연 가게를 못 찾아 헤맨다는 이야기예요.", True),
+    ("시장 잠재력이 매우 크고 투자 가치가 뛰어난 훌륭한 아이템이에요.", False),  # 맵에 없는 평가
+    ("새벽 손님 300명이 문 연 가게를 못 찾아 헤맨다는 이야기예요.", False),  # 없는 숫자
+    ("", False),
+])
+def test_topic_is_explained_in_words_from_the_map(text, ok):
+    source = problems.outline([("새벽 손님", "문 연 가게를 못 찾아 헤맨다")])
+    assert bool(problems.about({"about": text}, source)) is ok
