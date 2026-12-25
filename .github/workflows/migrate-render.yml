@@ -37,8 +37,12 @@ jobs:
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
         run: |
           mkdir -p ~/.ssh
-          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_deploy
+          # 윈도에서 복사한 키의 줄바꿈(CRLF)·앞뒤 공백을 정리한다
+          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' | sed '/^$/d' > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
+          # 키 모양 점검 (첫 줄은 비밀이 아니다)
+          echo "키 첫 줄: $(head -1 ~/.ssh/id_deploy | cut -c1-40)  줄 수: $(wc -l < ~/.ssh/id_deploy)"
+          ssh-keygen -y -f ~/.ssh/id_deploy > /dev/null || { echo "::error::SSH_PRIVATE_KEY를 읽지 못했어요. 서버 만들 때 받은 private key 파일(.key) 내용 전체를 BEGIN 줄부터 END 줄까지 넣어 주세요. .pub 파일이 아니어야 해요."; exit 1; }
           ssh-keyscan -T 20 "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null || true
           grep -q "$SERVER_IP" ~/.ssh/known_hosts || { echo "::error::서버 $SSH_USER@IP 22번 포트에 접속하지 못했어요. 인스턴스가 Running인지, SERVER_IP가 Public IP인지, Security List에 22번 규칙이 있는지 확인해 주세요."; exit 1; }
           echo "SSH=ssh -i $HOME/.ssh/id_deploy -o ServerAliveInterval=30 $SSH_USER@$SERVER_IP" >> "$GITHUB_ENV"
