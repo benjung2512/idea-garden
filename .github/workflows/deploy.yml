@@ -93,3 +93,15 @@ jobs:
           done
           $SSH 'cd ~/idea-garden && sudo docker compose -f deploy/docker-compose.yml logs --tail 80'
           exit 1
+
+      - name: 서버 상태 (크기·음성/손글씨 모델)
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          $SSH 'echo "CPU $(nproc)개, 메모리 $(free -g | awk "/Mem:/{print \$2}")GB, 디스크 남은 공간 $(df -h / | awk "NR==2{print \$4}")"'
+          $SSH 'cd ~/idea-garden && sudo docker compose -f deploy/docker-compose.yml exec -T app python -c "
+          import os, importlib.util as u
+          d = os.environ.get(\"EXTRACT_MODEL_DIR\", \"\")
+          print(\"음성 라이브러리:\", bool(u.find_spec(\"sherpa_onnx\")), \"손글씨 라이브러리:\", bool(u.find_spec(\"rapidocr\")))
+          print(\"모델 폴더:\", sorted(os.listdir(d)) if d and os.path.isdir(d) else \"없음\")
+          "'
+          $SSH 'cd ~/idea-garden && sudo docker compose -f deploy/docker-compose.yml ps --format "{{.Service}} {{.Status}}"; sudo docker stats --no-stream --format "{{.Name}} {{.MemUsage}}"'
