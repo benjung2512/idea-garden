@@ -5,7 +5,7 @@ import zipfile
 import pytest
 
 from app.services.extract import ExtractError, kind_of
-from app.services.extract.documents import decode, read_docx, read_hwpx, read_pdf, reflow
+from app.services.extract.documents import decode, read_docx, open_pdf, read_hwpx, read_pdf, reflow
 
 W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
 
@@ -89,7 +89,27 @@ def pdf_bytes(lines):
 def test_pdf_joins_wrapped_lines_and_splits_paragraphs(tmp_path):
     f = tmp_path / "a.pdf"
     f.write_bytes(pdf_bytes([("User: where do I put clothes worn", 20, 260), ("only once at home", 20, 245), ("ChatGPT: Try a middle zone.", 20, 200)]))
-    assert read_pdf(f) == "User: where do I put clothes worn only once at home\n\nChatGPT: Try a middle zone."
+    assert read_pdf(open_pdf(f), 0) == "User: where do I put clothes worn only once at home\n\nChatGPT: Try a middle zone."
+
+
+def test_pdf_ignores_text_outside_page_and_splits_blocks(tmp_path):
+    """피그마 PDF: 화면 밖 글은 빼고, 옆 덩어리로 넘어가면 문단을 나눈다."""
+    f = tmp_path / "a.pdf"
+    f.write_bytes(pdf_bytes([("hidden frame", -900, 260), ("left note", 20, 260), ("second line", 20, 245), ("right note", 180, 260)]))
+    assert read_pdf(open_pdf(f), 0) == "left note\nsecond line\n\nright note"
+
+
+def test_scanned_pdf_without_model_says_why(client, auth, settings):
+    client.app.state.app_state.extract.model_dir = settings.extract_model_dir / "none"
+    r = client.post("/api/extract", params={"name": "a.pdf"}, content=pdf_bytes([]), headers=auth).json()
+    out = wait(client, auth, r["id"])
+    assert out["status"] == "failed" and "스캔" in out["error"]
+
+
+def test_pdf_may_be_larger_than_other_documents():
+    from app.services.extract import MB, max_bytes
+
+    assert max_bytes("a.PDF") >= 60 * MB > max_bytes("a.docx")
 
 
 def test_reflow_keeps_short_lines_and_list_items():
