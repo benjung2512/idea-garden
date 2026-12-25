@@ -87,10 +87,10 @@ export default function StartFromMap({
         }
       >
         <Choice hint="질문에 답하며 문제를 더 넓게 보고, 풀 문제 하나를 정해요" onClick={() => !busy && go("discover")}>
-          문제 찾기
+          무엇이 문제인지부터 살펴볼래요
         </Choice>
         <Choice hint="풀 문제를 이미 안다면, 한 문장만 적고 바로 해결책을 떠올려요" onClick={() => setStep("problem")}>
-          해결책 만들기
+          문제는 알겠어요, 해결책을 만들래요
         </Choice>
         {err}
       </Focus>
