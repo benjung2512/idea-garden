@@ -28,7 +28,8 @@ def copy_table(src, dst, table: Table) -> int:
     src_cols = set(src.execute(select(table).limit(0)).keys())
     cols = [c for c in table.columns if c.name in src_cols and c.name != "embedding"]
     n = 0
-    result = src.execution_options(stream_results=True).execute(select(*cols))
+    pk = list(table.primary_key.columns)
+    result = src.execution_options(stream_results=True).execute(select(*cols).order_by(*pk))
     while rows := result.fetchmany(BATCH):
         dst.execute(table.insert(), [dict(r._mapping) for r in rows])
         n += len(rows)
@@ -81,6 +82,9 @@ def main() -> None:
     tables = [t for t in Base.metadata.sorted_tables]
     with src_engine.connect() as src, dst_engine.begin() as dst:
         dst.execute(text("TRUNCATE " + ", ".join(t.name for t in tables) + " RESTART IDENTITY CASCADE"))
+        # 자기 자신을 가리키는 표(마인드맵 가지의 parent_id 등)는 행 순서와 상관없이 넣을 수 있게
+        # 이 트랜잭션 동안만 외래 키 검사를 끈다. 원본이 이미 맞는 데이터라 그대로 옮기면 된다.
+        dst.execute(text("SET LOCAL session_replication_role = replica"))
         for t in tables:
             n = copy_table(src, dst, t)
             print(f"  {t.name}: {n}행")
