@@ -32,3 +32,12 @@ sudo docker compose -f deploy/docker-compose.yml logs -f app
 
 - DB 비밀번호·SECRET_KEY는 서버의 `~/.idea-garden-secrets.env`에 처음 한 번 만들어 둔다. 지우면 로그인 토큰이 무효가 되고 DB 접속이 안 되니 지우지 않는다.
 - DB 데이터는 Docker 볼륨 `deploy_pgdata`에 남는다 (컨테이너를 다시 만들어도 유지).
+
+## Render 기록 옮기기 (한 번)
+
+1. Render 대시보드 → `idea-garden-db` → Connections → **External Database URL** 복사
+2. GitHub Secrets에 `RENDER_DATABASE_URL`로 저장 (채팅 등 다른 곳에 붙이지 않기)
+3. Oracle에 앱이 떠 있는 상태에서 Actions → **migrate-render** → Run workflow
+   - Render 쪽은 읽기만 한다. Oracle의 표를 비우고 Render 행을 id 그대로 넣는다.
+   - 임베딩은 Render(Gemini)와 Oracle(e5)이 달라 옮기지 않고 서버에서 다시 계산한다.
+   - Oracle에 이미 사용자가 있으면 멈춘다. 덮어쓰려면 `force`를 켠다.
