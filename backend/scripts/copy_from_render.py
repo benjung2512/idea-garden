@@ -60,9 +60,34 @@ def reembed(dst, settings) -> None:
         print(f"  {t.name}: 임베딩 {len(rows)}개 다시 계산")
 
 
+def verify(src_engine, dst_engine) -> bool:
+    """옮긴 뒤 점검: 표별 행 수, 사용자(닉네임·초대 코드), 빈 임베딩."""
+    ok = True
+    with src_engine.connect() as src, dst_engine.connect() as dst:
+        for t in Base.metadata.sorted_tables:
+            a = src.scalar(select(func.count()).select_from(t))
+            b = dst.scalar(select(func.count()).select_from(t))
+            mark = "같음" if a == b else "다름"
+            ok &= a == b
+            print(f"  {t.name}: Render {a} / 여기 {b} ({mark})")
+        u = User.__table__
+        key = select(u.c.id, u.c.nickname, u.c.invite_code).order_by(u.c.id)
+        same_users = src.execute(key).all() == dst.execute(key).all()
+        ok &= same_users
+        print(f"  로그인 정보(id·닉네임·초대 코드): {'모두 같음' if same_users else '다름'}")
+        for model, _ in REEMBED:
+            t = model.__table__
+            n = dst.scalar(select(func.count()).select_from(t).where(t.c.embedding.is_(None)))
+            ok &= n == 0
+            print(f"  {t.name}: 빈 임베딩 {n}개")
+    print("점검 통과" if ok else "점검 실패")
+    return ok
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--force", action="store_true", help="대상에 사용자가 있어도 비우고 옮긴다")
+    ap.add_argument("--verify", action="store_true", help="옮기지 않고 두 DB를 비교만 한다")
     args = ap.parse_args()
 
     source_url = sys.stdin.readline().strip()
@@ -73,6 +98,9 @@ def main() -> None:
     settings = get_settings()
     src_engine = create_engine(source_url)
     dst_engine = get_engine()
+
+    if args.verify:
+        sys.exit(0 if verify(src_engine, dst_engine) else 1)
 
     with dst_engine.connect() as dst:
         users = dst.scalar(select(func.count()).select_from(User))
@@ -91,6 +119,7 @@ def main() -> None:
         reset_sequences(dst)
         reembed(dst, settings)
     print("옮기기 끝")
+    verify(src_engine, dst_engine)
 
 
 if __name__ == "__main__":

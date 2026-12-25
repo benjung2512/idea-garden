@@ -8,6 +8,10 @@ name: migrate-render
 on:
   workflow_dispatch:
     inputs:
+      verify_only:
+        description: "옮기지 않고 Render와 개수·로그인 정보만 비교"
+        type: boolean
+        default: false
       force:
         description: "Oracle에 이미 사용자가 있어도 비우고 덮어쓰기"
         type: boolean
@@ -56,7 +60,7 @@ jobs:
       - name: 기록 옮기기 (임베딩은 서버에서 다시 계산)
         env:
           RENDER_DATABASE_URL: ${{ secrets.RENDER_DATABASE_URL }}
-          FORCE: ${{ inputs.force && '--force' || '' }}
+          FORCE: ${{ inputs.force && '--force' || '' }} ${{ inputs.verify_only && '--verify' || '' }}
         run: |
           # 원본 주소는 표준 입력으로만 넘긴다 (명령줄·로그에 남지 않게)
           printf '%s\n' "$RENDER_DATABASE_URL" | $SSH \
