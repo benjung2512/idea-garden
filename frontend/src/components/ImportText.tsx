@@ -64,7 +64,7 @@ const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
  * 메모 글·녹음·AI 대화 문서·손글씨 사진을 글로 바꾸고, 확인하고 고친 글을 onText로 넘긴다.
  * onText가 true를 돌려주면 끝난 것으로 보고 확인하던 글을 지운다.
  */
-export default function ImportText({ onText }: { onText: (text: string, name: string | undefined, useAi: boolean, focuses: MapFocus[], focus: MapFocus | undefined) => Promise<boolean> }) {
+export default function ImportText({ onText }: { onText: (text: string, name: string | undefined, useAi: boolean, spoken: boolean, focuses: MapFocus[], focus: MapFocus | undefined) => Promise<boolean> }) {
   const [draft, setDraft] = useSaved<Draft | null>("import-draft", null);
   const [useAi, setUseAi] = useSaved("import-ai", true);
   const [choosing, setChoosing] = useState<{ text: string; name?: string; focuses: MapFocus[] } | null>(null);
@@ -92,7 +92,7 @@ export default function ImportText({ onText }: { onText: (text: string, name: st
     saveNow("import-draft", { unsure: [], notes: [], hasAudio: false, ...draft, text, name });
     setStatus("글에서 중점을 찾는 중이에요. 길면 1분쯤 걸려요");
     try {
-      const { focuses } = await api.mindmapFocuses(text, name, useAi);
+      const { focuses } = await api.mindmapFocuses(text, name, useAi, !!draft?.hasAudio);
       if (!alive.current) return;
       if (focuses.length) setChoosing({ text, name, focuses });
       else await make(text, name); // 짧은 글이라 고를 것이 없다
@@ -105,7 +105,7 @@ export default function ImportText({ onText }: { onText: (text: string, name: st
   }
 
   async function make(text: string, name?: string, focuses: MapFocus[] = [], focus?: MapFocus) {
-    if (await onText(text, name, useAi, focuses, focus)) saveNow("import-draft", null);
+    if (await onText(text, name, useAi, !!draft?.hasAudio, focuses, focus)) saveNow("import-draft", null);
   }
 
   async function extract(file: File, label: string): Promise<ExtractJob> {

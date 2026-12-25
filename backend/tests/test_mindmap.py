@@ -9,7 +9,8 @@ from app.core.db import get_db
 from app.llm.client import AllProvidersFailed
 from app.ml.embedder import FakeEmbedder
 from app.models import QuestionLog
-from app.services.mindmap import build_map, keywords
+from app.services.extract import spoken
+from app.services.mindmap import build_map, keywords, words
 from app.services.mindmap.build import segment
 from app.services.mindmap.parse import Node, condense, mark_headings, mend_lines, name_of, sentences, split_turns
 from app.services.mindmap.words import join_lines, split_spoken
@@ -679,3 +680,57 @@ def test_both_sides_of_a_comparison_are_shown():
 def test_main_branch_shows_its_opening_lines():
     root = Node("가게", children=[Node("시장", units=["대학가부터 시작한다."], children=[Node("고객"), Node("규모")])])
     assert "[1] 시장 / 대학가부터 시작한다" in keywords.outline(root)
+
+
+# ---------------- 녹음을 옮긴 글 ----------------
+@pytest.mark.parametrize("raw,mended", [
+    ("그럼 시작하 도록 하 겠습니다.", "그럼 시작하도록 하겠습니다."),
+    ("반죽을 넣습니다 그래서 굽는 시간. 이 길어집니다", "반죽을 넣습니다. 그래서 굽는 시간 이 길어집니다"),
+    ("온도를를 재고요 그다음에 식힙니다", "온도를 재고요. 그다음에 식힙니다"),
+    ("반죽이라고 합니다라고 말했습니다만 달랐습니다.", "반죽이라고 합니다라고 말했습니다만 달랐습니다."),
+    ("제 어머니다 보니 무한한 믿음이 있고 결합합니다.", "제 어머니다 보니 무한한 믿음이 있고 결합합니다."),
+])
+def test_mend_spoken(raw, mended):
+    assert spoken.mend(raw) == mended
+
+
+@pytest.mark.parametrize("line,empty", [
+    ("그럼 살펴보도록 하겠습니다.", True), ("네, 안녕하세요 여러분.", True), ("다음 장으로 넘어가겠습니다.", True), ("들어 주셔서 감사합니다.", True),
+    ("효모가 당을 먹습니다.", False), ("발효 온도를 먼저 살펴보겠습니다.", False), ("내년에는 가게를 열겠습니다.", False), ("손님이 감사합니다 하고 나간다.", False),
+])
+def test_chatter(line, empty):
+    assert words.is_chatter(line) is empty
+
+
+TALK = """그럼 시작하도록 하겠습니다.
+오늘은 천연 발효 빵을 굽는 방법에 대해서 한번 알아보도록 하겠습니다. 천연 발효는 공기 속 효모를 키워서 쓰는 것입니다 그래서 시판 효모보다 시간이 오래 걸립니다 대신 신맛과 향이 깊어집니다.
+먼저 발효종은 밀가루와 물을 같은 양으로 섞어서 만듭니다 하루에 한 번 새 밀가루를 넣어 줍니다 닷새쯤 지나면 거품이 올라옵니다.
+그다음에 굽는 온도는 이백오십 도가 알맞습니다 처음 십오 분은 뚜껑을 덮어 김을 가둡니다 그래야 껍질이 바삭해집니다.
+들어 주셔서 감사합니다."""
+
+
+def test_spoken_text_has_subject_and_no_chatter():
+    root = build_map(TALK, None, embed)
+    said = " ".join(keywords._everything(root))
+    assert root.guessed and "천연 발효 빵" in root.title
+    assert "시작하도록" not in said and "감사합니다" not in said
+    assert len(keywords.branches(root)) >= 6  # 부호 없이 이어진 말도 문장마다 끊는다
+
+
+def test_ai_names_the_subject_only_when_guessed():
+    data = {"topic": "천연 발효 빵 굽기", "branches": [{"id": "1", "keyword": "공기 속 효모", "important": True}]}
+    root = build_map(TALK, None, embed)
+    keywords.apply(root, data)
+    assert root.title == "천연 발효 빵 굽기"
+    root = build_map("# 빵 이야기\n\n" + TALK, None, embed)
+    keywords.apply(root, data)
+    assert root.title == "빵 이야기"
+
+
+def test_misheard_words_can_be_fixed_only_in_spoken_text():
+    def named(is_spoken):
+        root = Node("빵", children=[Node("바겟뜨는 길쭉하게 빗는다"), Node("시간은 이십 분이다")])
+        keywords.apply(root, {"branches": [{"id": "1", "keyword": "길쭉한 바게트", "important": True}]}, spoken=is_spoken)
+        return root.children[0].title
+
+    assert named(True) == "길쭉한 바게트" and named(False) != "길쭉한 바게트"

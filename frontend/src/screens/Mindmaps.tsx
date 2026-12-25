@@ -54,9 +54,9 @@ export default function Mindmaps({
     }
   }
 
-  const fromText = (text: string, name: string | undefined, useAi: boolean, focuses: MapFocus[], focus: MapFocus | undefined) =>
+  const fromText = (text: string, name: string | undefined, useAi: boolean, spoken: boolean, focuses: MapFocus[], focus: MapFocus | undefined) =>
     run("글을 읽고 가지를 나누는 중이에요. 길면 1분쯤 걸려요.", async () => {
-      const made = await api.mindmapFromText(text, name, useAi, focuses, focus);
+      const made = await api.mindmapFromText(text, name, useAi, spoken, focuses, focus);
       saveNow(foldedKey(made.id), foldDeep(made.nodes, focus?.label));
       return made;
     });
@@ -78,7 +78,7 @@ export default function Mindmaps({
           if (topic.trim()) run("마인드맵을 여는 중…", () => api.createMindmap({ text: topic.trim() }));
         }}
       >
-        <input value={topic} maxLength={200} aria-label="가운데 둘 생각" placeholder="가운데 둘 생각 하나" onChange={(e) => setTopic(e.target.value)} />
+        <input value={topic} maxLength={200} aria-label="중심 주제" placeholder="중심 주제 (예: 동네 빵집)" onChange={(e) => setTopic(e.target.value)} />
         <button className="primary" disabled={!topic.trim()}>
           펼치기
         </button>

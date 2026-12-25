@@ -3,7 +3,9 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 
-from app.services.mindmap.words import NAME_MAX, breaks_off, ends_with_noun, inside_quotes, join_lines, shorten, split_spoken
+from app.services.mindmap.words import (
+    NAME_MAX, announced, breaks_off, ends_with_noun, inside_quotes, is_chatter, join_lines, shorten, split_spoken,
+)
 
 
 class Opening(str):
@@ -18,6 +20,7 @@ class Node:
     units: list[str] = field(default_factory=list)  # 이 가지에 바로 딸린 문장들 (원문)
     children: list["Node"] = field(default_factory=list)
     who: str = "file"
+    guessed: bool = False  # 글에 제목이 없어 짐작한 중심 주제인가
 
 
 @dataclass
@@ -171,6 +174,8 @@ def name_of(text: str) -> str:
     if not title.endswith("…") and len(title) <= NAME_MAX and not _SENTENCE_END.search(title):
         return title
     first = (sentences(clean_inline(text)) or [text])[0]
+    if (what := announced(first)) and len(what) <= NAME_MAX:
+        return what
     return shorten(re.sub(r"^말씀하신 (것|대로|바와)\S* ", "", first)) or title
 
 
@@ -388,7 +393,7 @@ def parse_outline(text: str, who: str = "file") -> Node:
             target = items[-1][2] if items else heads[-1][1]
             first = opening
             for s in (p for s in sentences(clean_inline(" ".join(para))) for p in split_spoken(s)):
-                if not (who == "ai" and _AI_FILLER.match(s)):
+                if not (who == "ai" and _AI_FILLER.match(s) or is_chatter(s)):
                     target.units.append(Opening(s) if first else s)
                     first = False
         para = []

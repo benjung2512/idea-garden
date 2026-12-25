@@ -128,7 +128,8 @@ def join_lines(before: str, after: str) -> str:
 
 def split_spoken(sentence: str) -> list[str]:
     """부호 없이 이어진 글(음성을 옮긴 글 등)을 말끝과 이음말에서 끊는다."""
-    if len(sentence) < 24 or re.search(r"다\.[\"'”’)]?$", sentence):  # "~다."로 맺은 글말은 이미 한 문장이다
+    # "~다."로 맺은 글말은 이미 한 문장이다. 안에 "…합니다 그래서"가 있으면 부호 없이 옮긴 말이다
+    if len(sentence) < 24 or re.search(r"다\.[\"'”’)]?$", sentence) and not re.search(r"[습입합됩]니다\s+(?!라[고는]|하[고는])[가-힣]", sentence):
         return [sentence]
     long = len(sentence) >= _LONG
     words = analyze(sentence)
@@ -174,6 +175,41 @@ def link_after(sentence: str) -> float:
 
 def opens_topic(sentence: str) -> bool:
     return bool(_SHIFT.match(sentence))
+
+
+# ---------------- 말을 여닫는 말 ----------------
+_ANNOUNCE = re.compile(  # "오늘은 …에 대해서 한번 알아보도록 하겠습니다"
+    r"^(?P<what>.{4,}?)(?:에 대(?:해서?|하여)|에 관해서?|[을를])\s*(?:(?:한번|한 번|조금|좀|같이|함께|간단히|간단하게|자세히|먼저)\s*)*"
+    r"(?:알아|살펴|다뤄|다루어|배워|공부해|이야기해|얘기해|이야기|얘기|설명|소개|말씀)\s*(?:드리|하|보)?\S{0,3}\s*(?:하)?(?:겠습니다|겠어요|려고 합니다|게요|시죠|시다)[.!]?$"
+)
+_WHEN = re.compile(r"^.*(?:오늘은?|시간에는?|이번에는?|주제는|지금부터는?|여기서는?|그럼|이제|먼저)\s+")
+_GREETING = re.compile(
+    r"^(?:(?:네|예|자|아|어|음|여러분|모두|그럼|이상으로|들어 ?주셔서|와 ?주셔서|읽어 ?주셔서|오늘도?|정말|대단히)[, ]*)*"
+    r"(?:안녕하(?:세요|십니까)|반갑습니다|감사합니다|고맙습니다|감사드립니다|수고하셨습니다|수고 많으셨습니다|잘 ?(?:들리|보이)(?:시나요|세요|시죠)|"
+    r"(?:들리|보이)(?:시나요|세요|시죠))(?: 여러분)?[.!?~\s]*$"
+)
+_MOVING_ON = re.compile(r"(?:겠습니다|겠어요|게요|시죠|시다|봅니다)[.!]*$")
+_STAGE = set("오늘 이번 다음 시간 시작 수업 강의 발표 내용 설명 소개 얘기 이야기 순서 차례 장 쪽 페이지 슬라이드 화면 말씀 한번 잠깐 마무리".split())
+
+
+def announced(sentence: str) -> str:
+    """무엇을 이야기하겠다고 알리는 말이면 그 '무엇' ("오늘은 빵 굽기에 대해 알아보겠습니다" → "빵 굽기")."""
+    m = _ANNOUNCE.match(sentence.strip())
+    if not m:
+        return ""
+    what = _WHEN.sub("", m.group("what")).strip(" ,")
+    what = re.sub(r"(?:[을를] (?:만드|하|보)는 (?:것|방법)|[하되]는 것)$", "", what)
+    return what if any(n not in _PLAIN and n not in _STAGE for p in phrases(what) for n in p.nouns) else ""
+
+
+def is_chatter(sentence: str) -> bool:
+    """인사나 진행하는 말뿐이라 담긴 생각이 없는 문장인가 ("그럼 살펴보도록 하겠습니다")."""
+    s = sentence.strip()
+    if _GREETING.match(s):
+        return True
+    if len(s) > 50 or not _MOVING_ON.search(s):
+        return False
+    return not any(n not in _PLAIN and n not in _STAGE for p in phrases(s) for n in p.nouns)
 
 
 # ---------------- 긴 문장 → 짧은 제목 ----------------

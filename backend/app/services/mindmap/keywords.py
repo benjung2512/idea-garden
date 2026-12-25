@@ -5,10 +5,12 @@ AI에는 원문 전체가 아니라 가지마다 줄인 문장 몇 개만 보낸
 """
 import re
 
-from app.services.mindmap.parse import Node, is_empty_name, name_of
+from app.services.mindmap.parse import Node, condense, is_empty_name, name_of
 from app.services.mindmap.words import ends_like_sentence
 
 KEYWORD_MAX = 20
+TOPIC_MAX = 30
+ABOUT_MAX = 80  # 중점 아래에 작게 보여 줄 가지 이름들
 GIST_LINES = 6  # 가지 하나에서 AI에게 보여 줄 문장 수
 MAIN_LINES = 4  # 작은 가지가 있는 큰 가지는 바로 딸린 글(장 머리말 등)만 조금 보여 준다
 FOCUS_MOST = 5  # 고를 중점 수
@@ -116,17 +118,22 @@ def _everything(n: Node) -> list[str]:
     return [n.title, *_lines(n), *(t for c in n.children for t in _everything(c))]
 
 
-def _usable(keyword: object, n: Node) -> str | None:
-    """짧고, 원문에 있는 말로 된 키워드만 받는다."""
+def _usable(keyword: object, n: Node, most: int = KEYWORD_MAX, heard: str = "") -> str | None:
+    """짧고, 원문에 있는 말로 된 키워드만 받는다.
+
+    heard: 녹음을 옮긴 글 전체. 잘못 들은 낱말을 바로잡으면 원문과 글자가 달라지므로 덜 엄하게 견준다.
+    """
     if not isinstance(keyword, str):
         return None
     k = re.sub(r"\s+", " ", keyword).strip(" .,!\"'“”‘’[]")
-    if not 2 <= len(k) <= KEYWORD_MAX or ends_like_sentence(k) or is_empty_name(k):
+    if not 2 <= len(k) <= most or ends_like_sentence(k) or is_empty_name(k):
         return None
     text = "\n".join(_everything(n))
     if not _counts_right(k, text):
         return None
     source, words = _bigrams(text), _bigrams(k)
+    if words & _bigrams(heard):
+        return k
     return k if words and len(words & source) * 2 >= len(words) else None
 
 
@@ -148,6 +155,12 @@ def _chapters(root: Node) -> dict[str, Node]:
     if len(out) > FOCUS_MOST and _SUMMARY.search(root.children[0].title):
         del out["1"]
     return out
+
+
+def _joined(names: list[str]) -> str:
+    """AI 없이 짓는 묶음 이름. 이름들이 문장처럼 길면 이어 붙이지 않고 가장 짧은 것 하나로 부른다."""
+    joined = " · ".join(names)
+    return joined if len(joined) <= 60 else min(names, key=len)
 
 
 def focuses(root: Node, data: dict | None, near: list[list[int]]) -> list[dict]:
@@ -172,12 +185,12 @@ def focuses(root: Node, data: dict | None, near: list[list[int]]) -> list[dict]:
             ids.append(i)
     else:
         parts = [[str(i) for i in part if str(i) in names] for part in near]
-        out = [(" · ".join(names[i] for i in part), part) for part in parts if part]
+        out = [(_joined([names[i] for i in part]), part) for part in parts if part]
     if len(out) < 2:
         return []  # 고를 것이 없다
     out = [(label, sorted(ids, key=int)) for label, ids in out]
     return [
-        {"label": label, "about": about if (about := " · ".join(names[i] for i in ids)) != label else None, "ids": ids}
+        {"label": label, "about": about if (about := condense(" · ".join(names[i] for i in ids), ABOUT_MAX)) != label else None, "ids": ids}
         for label, ids in sorted(out, key=lambda o: int(o[1][0]))
     ]
 
@@ -213,11 +226,14 @@ def gather(root: Node, themes: list[tuple[str, list[str]]]) -> bool:
     return True
 
 
-def apply(root: Node, data: dict, themed: bool = False) -> int:
+def apply(root: Node, data: dict, themed: bool = False, spoken: bool = False) -> int:
     """AI가 붙인 키워드를 가지에 옮긴다. 원래 문장은 근거로 남긴다. 이름을 바꾼 가지 수를 돌려준다.
 
     themed면 큰 가지는 사용자가 이미 본 중점 이름이라 바꾸지 않는다.
     """
+    heard = "\n".join(_everything(root)) if spoken else ""
+    if root.guessed and (topic := _usable(data.get("topic"), root, TOPIC_MAX, heard)):  # 글이나 파일에 적힌 제목은 바꾸지 않는다
+        root.title = topic
     by_key = branches(root)
     used = {n.title for n in by_key.values()}
     minor: set[int] = set()
@@ -228,7 +244,7 @@ def apply(root: Node, data: dict, themed: bool = False) -> int:
             continue
         if item.get("important") is False:
             minor.add(id(n))
-        keyword = _usable(item.get("keyword"), n)
+        keyword = _usable(item.get("keyword"), n, heard=heard)
         if keyword and keyword not in used:
             used.add(keyword)
             if not any(n.title in line for line in _lines(n)):
