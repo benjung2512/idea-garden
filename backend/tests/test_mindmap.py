@@ -1,9 +1,15 @@
 """마인드맵: 글 읽기 규칙, 3단계 맞추기, 직접 만들기, 더블 다이아몬드로 넘어가기."""
+import asyncio
+
 import numpy as np
 import pytest
+from sqlalchemy import select
 
+from app.core.db import get_db
+from app.llm.client import AllProvidersFailed
 from app.ml.embedder import FakeEmbedder
-from app.services.mindmap import build_map
+from app.models import QuestionLog
+from app.services.mindmap import build_map, keywords
 from app.services.mindmap.build import segment
 from app.services.mindmap.parse import condense, mark_headings, mend_lines, name_of, sentences, split_turns
 from app.services.mindmap.words import join_lines, split_spoken
@@ -378,3 +384,96 @@ def test_names_are_not_keyword_lists():
     everything = [n.title for m in root.children for n in (m, *m.children)]
     assert not any(" · " in t for t in everything)
     assert all(t.count("‘") == t.count("’") and t.count("“") == t.count("”") for t in everything)
+
+
+# ---------------- 항목 수 줄이기와 핵심 키워드 ----------------
+def test_long_document_stays_small():
+    long = "\n\n".join(f"{k + 1}. {t}\n\n" + "\n".join(paragraph(f"{t[:2]} {p}번 가게") for p in range(12)) for k, t in enumerate(SECTIONS))
+    root = build_map(long, None, embed)
+    assert titles(root) == SECTIONS and all(3 <= len(m.children) <= 4 for m in root.children)
+    assert "11번 가게에 대해 3번째로" in str(root)  # 묶여도 원문은 근거에 남는다
+
+
+def ai_map(*branches):
+    root = build_map(ESSAY, None, embed)
+    keywords.apply(root, {"branches": [dict(zip(("id", "keyword", "important"), b)) for b in branches]})
+    return root
+
+
+def test_keywords_replace_sentences_and_keep_them_as_notes():
+    root = ai_map(("1", "신입 부원 이탈", True), ("2", "회비 걷는 일", True), ("9-9", "없는 가지", True))
+    assert titles(root)[:2] == ["신입 부원 이탈", "회비 걷는 일"]
+    assert "신입 부원이 금방 나간다는" in root.children[0].units[0]
+
+
+@pytest.mark.parametrize("bad", ["블록체인 투자", "신입 부원이 금방 나간다", "가" * 30, "", None, 3])
+def test_unusable_keyword_is_ignored(bad):  # 원문에 없는 말, 문장, 너무 긴 말
+    assert titles(ai_map(("1", bad, True)))[0] == ESSAY_MAINS[0]
+
+
+def test_minor_branches_fold_into_notes_but_two_remain():
+    root = build_map(report(lambda k: f"{k + 1}. "), None, embed)
+    before = titles(root.children[0])
+    keywords.apply(root, {"branches": [{"id": "1-4", "keyword": "", "important": False}]})
+    assert titles(root.children[0]) == before[:3] and before[3] in root.children[0].units[0]
+    keywords.apply(root, {"branches": [{"id": f"1-{i}", "keyword": "", "important": False} for i in (1, 2)]})
+    assert len(root.children[0].children) == 3
+
+
+def test_private_details_are_not_sent():
+    root = build_map("연락은 010-1234-5678 로 한다\n메일은 kim@example.com 이다\n신청서는 https://example.com/a 에 있다", None, embed)
+    sent = keywords.outline(root)
+    assert "1234" not in sent and "example" not in sent and "(전화번호)" in sent
+
+
+def from_text(client, auth, **body):
+    r = client.post("/api/mindmaps/from-text", json={"text": ESSAY, **body}, headers=auth)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_ai_is_called_only_when_chosen(client, auth, monkeypatch):
+    sent = []
+    llm = client.app.state.app_state.llm
+    real = llm.generate
+
+    async def spy(prompt, *a):
+        sent.append(prompt)
+        return await real(prompt, *a)
+
+    monkeypatch.setattr(llm, "generate", spy)
+    plain = from_text(client, auth)
+    assert not sent and plain["notice"] is None
+    named = from_text(client, auth, use_ai=True)
+    assert len(sent) == 1 and named["notice"] is None  # 가지가 몇 개든 한 번만 부른다
+    mains = [n for n in named["nodes"] if n["parent_id"] == named["nodes"][0]["id"]]
+    assert all(len(n["text"]) <= 20 and n["note"] for n in mains)
+
+
+def test_ai_log_does_not_keep_the_text(client, auth):
+    m = from_text(client, auth, use_ai=True)
+    db = next(get_db())
+    try:
+        row = db.scalar(select(QuestionLog).where(QuestionLog.question_type == "map_keywords"))
+        assert row.target_id == m["id"] and "부원" not in row.context_summary
+    finally:
+        db.close()
+
+
+def test_map_is_made_even_if_ai_fails(client, auth, monkeypatch):
+    async def fail(*a, **k):
+        raise AllProvidersFailed(["429"])
+
+    monkeypatch.setattr(client.app.state.app_state.llm, "generate", fail)
+    m = from_text(client, auth, use_ai=True)
+    assert "AI가 바빠서" in m["notice"] and ESSAY_MAINS[0] in [n["text"] for n in m["nodes"]]
+
+
+def test_map_is_made_even_if_ai_is_slow(client, auth, monkeypatch):
+    async def slow(*a, **k):
+        await asyncio.sleep(5)
+
+    state = client.app.state.app_state
+    monkeypatch.setattr(state.llm, "generate", slow)
+    monkeypatch.setattr(state.settings, "mindmap_ai_wait_sec", 0.05)
+    assert from_text(client, auth, use_ai=True)["notice"]

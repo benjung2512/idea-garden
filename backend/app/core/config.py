@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     openai_monthly_budget_usd: float = 5.0  # 2026-12-15 결정: 월 5달러
     budget_alert_ratio: float = 0.8
     llm_timeout_sec: float = 30.0
+    mindmap_ai_wait_sec: float = 45.0  # 마인드맵 키워드를 이만큼만 기다리고, 넘으면 AI 없이 만든다
 
     # 사용자별 하루 AI 질문 한도 (미정, 설정값)
     daily_ai_question_limit: int = 30

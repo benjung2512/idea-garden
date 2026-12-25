@@ -473,6 +473,7 @@ class ExtractOut(BaseModel):
 class MindmapFileIn(BaseModel):
     text: str = Field(min_length=1, max_length=MINDMAP_TEXT_MAX)
     file_name: str | None = Field(default=None, max_length=200)
+    use_ai: bool = False  # 가지마다 줄인 문장 몇 개를 범용 AI에 보내 핵심 키워드를 받는다
 
 
 class NodeIn(BaseModel):
@@ -508,6 +509,7 @@ class MindmapSummary(BaseModel):
 class MindmapOut(MindmapSummary):
     file_name: str | None
     nodes: list[NodeOut]
+    notice: str | None = None  # 글로 만들 때 한 번: AI가 키워드를 못 붙였을 때의 안내
 
 
 class MindmapStartIn(BaseModel):

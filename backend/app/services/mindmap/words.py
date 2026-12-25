@@ -342,6 +342,14 @@ def ends_with_noun(line: str) -> bool:
     return bool(words) and bool(words[-1].morphs) and (_end(words[-1]) or [""])[0] in NOUN | {"ETN", "XSN", "SN", "SL"}
 
 
+def ends_like_sentence(line: str) -> bool:
+    """풀이말로 끝나거나 뒷말이 더 와야 하는 말인가 ("금방 나간다", "금방 나가는")."""
+    words = analyze(line)
+    if words and words[-1].morphs:
+        return _end(words[-1])[:1] in (["EF"], ["EC"], ["ETM"], ["EP"])
+    return bool(re.search(r"(?:니다|한다|이다|했다|세요|어요)$", line))
+
+
 def _is_subject(w: Word) -> bool:
     return _end(w) == ["JKS"] or _end(w) == ["JX"] and w.text.rstrip(",")[-1:] in "은는" and not {"JKB", "EC", "EF"} & set(w.tags)
 

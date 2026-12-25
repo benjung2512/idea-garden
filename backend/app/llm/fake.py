@@ -1,6 +1,7 @@
 """키 없이 로컬에서 흐름을 돌려 볼 때 쓰는 가짜 제공사 (LLM_MODE=fake)."""
 import json
 import random
+import re
 
 from app.llm.base import Prompt, Provider, ProviderResult
 
@@ -37,6 +38,9 @@ class FakeProvider(Provider):
         elif pid == "widen":
             keys = [line.split(":", 1)[0].lstrip("- ").strip() for line in prompt.user.split("기본 질문:", 1)[-1].strip().splitlines()]
             out = {"cards": [{"type": k, "question": f"(가짜 {k}) 이 상황이라면 어떻게 풀 수 있을까요?"} for k in keys]}
+        elif pid == "map_keywords":
+            found = re.findall(r"^\s*\[([\d-]+)\] (.+)$", prompt.user, re.MULTILINE)
+            out = {"branches": [{"id": k, "keyword": t.split()[0][:20], "important": True} for k, t in found]}
         elif pid == "assumptions":
             out = {"assumptions": ["(가짜) 사람들이 이 문제를 자주 겪는다", "(가짜) 사람들이 기꺼이 써 본다", "(가짜) 적은 비용으로 만들 수 있다"]}
         elif pid == "one_line_card":

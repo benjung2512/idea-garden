@@ -20,13 +20,12 @@ Embed = Callable[[list[str]], np.ndarray]
 
 DEPTH = 3  # 중심 주제를 포함한 층 수
 MAIN = (3, 7)  # 큰 가지 수
-SUB = (3, 6)  # 문장만 있는 큰 가지를 나눌 때 작은 가지 수
-ONE_EACH = 8  # 큰 가지 안의 문장이 이만큼까지면 문장 하나가 작은 가지 하나
-SUB_MAX = 10  # 원문 구조에서 온 작은 가지는 이만큼까지 그대로 둔다
+SUB = (3, 4)  # 큰 가지 하나의 작은 가지 수. 한눈에 들어오도록 적게 두고, 나머지는 뜻이 가까운 것끼리 묶어 근거로 남긴다
+ONE_EACH = 4  # 큰 가지 안의 문장이 이만큼까지면 문장 하나가 작은 가지 하나
 MIN_UNITS = 8  # 문장이 이보다 적으면 묶지 않고 그대로 가지로
 MAX_UNITS = 160  # 임베딩할 조각 상한. 넘으면 이웃 문장을 합친다
 MAX_SUB_UNITS = 40  # 큰 가지 하나 안에서
-NOTE_MAX = 1500
+NOTE_MAX = 6000
 
 
 # ---------------- 이웃끼리 묶기 ----------------
@@ -176,13 +175,6 @@ def _lift(n: Node) -> Node:
     return n
 
 
-def _sub_nodes(m: Node, embed: Embed) -> list[Node]:
-    """문장만 있는 큰 가지를 작은 가지들로. 글쓴이가 나눈 문단은 되도록 그대로 살린다."""
-    n = len(_blocks(m.units))
-    lo, hi = (SUB_MAX - 2, SUB_MAX) if n > SUB_MAX else (SUB[0], max(SUB[1], n))
-    return _from_units(m.units, m.who, embed, lo, hi, one_each=ONE_EACH)
-
-
 def fit_levels(root: Node, embed: Embed) -> Node:
     root = _lift(root)
     mains = root.children
@@ -199,11 +191,11 @@ def fit_levels(root: Node, embed: Embed) -> Node:
         mains = _group(mains, embed, *MAIN)
     for m in mains:
         # "<초안>", "<고친 글>"처럼 한두 덩이로만 나뉘고 글이 많으면 문단을 바로 작은 가지로 펼친다
-        if 1 <= len(m.children) < SUB[0] and not any(c.children for c in m.children) and sum(len(_blocks(c.units)) for c in m.children) > SUB[0]:
+        if 1 <= len(m.children) <= 2 and not any(c.children for c in m.children) and sum(len(_blocks(c.units)) for c in m.children) > 3:
             m.units = [*m.units, *(u for c in m.children for u in c.units)]
             m.children = []
         if not m.children and len(m.units) >= 2:
-            subs = _sub_nodes(m, embed)
+            subs = _from_units(m.units, m.who, embed, *SUB, one_each=ONE_EACH)
             if len(subs) >= 2:
                 # 큰 가지 이름이 된 문장은 작은 가지로 또 내지 않는다
                 same = [c for c in subs if c.title == m.title and len(c.units) < 2]
@@ -212,7 +204,7 @@ def fit_levels(root: Node, embed: Embed) -> Node:
                 for c in m.children:
                     if c.title == m.title:
                         c.title = name_of(c.units[1])
-        if len(m.children) > SUB_MAX:
+        if len(m.children) > SUB[1]:
             m.children = _group(m.children, embed, *SUB)
         for sub in m.children:  # 3층 아래는 근거로 접는다
             if sub.children:
