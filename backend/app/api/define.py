@@ -91,7 +91,7 @@ def update_cluster(
 def delete_cluster(cluster_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
     c = own_cluster(db, user, cluster_id)
     if db.scalar(select(ProblemDefinition.id).where(ProblemDefinition.cluster_id == c.id).limit(1)):
-        raise HTTPException(400, "문제 정의까지 만든 묶음은 지울 수 없어요")
+        raise HTTPException(400, "풀 문제까지 정한 묶음은 지울 수 없어요")
     for e in db.scalars(select(Evaluation).where(Evaluation.cluster_id == c.id)):
         db.delete(e)
     db.delete(c)  # 질문 로그는 남긴다

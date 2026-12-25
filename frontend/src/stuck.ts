@@ -20,7 +20,7 @@ export const DEFINE_TOOLS = (go: { whys: () => void; eval: () => void; draft: ()
   { key: "eval", label: "고르기 어려워요 → 평가 기준", onPick: go.eval },
   {
     key: "ladder",
-    label: "HMW가 너무 넓거나 좁아요 → 왜/어떻게 사다리",
+    label: "풀 문제가 너무 넓거나 좁아요 → 왜/어떻게 사다리",
     body: "너무 좁으면(답이 이미 정해져 있으면) \"왜 그걸 원하지?\"라고 물어 한 칸 올라가요. 너무 넓으면(손댈 데가 없으면) \"그럼 어떻게?\"라고 물어 한 칸 내려가요.",
   },
   {

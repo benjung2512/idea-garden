@@ -30,7 +30,7 @@ GROUP_THRESHOLD = 0.85  # 이 이상 비슷하면 같은 해결책으로 본다 
 def own_definition(db: Session, user: User, definition_id: int) -> ProblemDefinition:
     d = db.get(ProblemDefinition, definition_id)
     if d is None or d.user_id != user.id:
-        raise HTTPException(404, "문제 정의를 찾을 수 없어요")
+        raise HTTPException(404, "풀 문제를 찾을 수 없어요")
     return d
 
 
@@ -73,7 +73,7 @@ def add_solution(
     if body.question_log_id:
         q = own_question(db, user, body.question_log_id)
         if q.question_type not in ("scamper", "widen") or q.target_type != "definition" or q.target_id != d.id:
-            raise HTTPException(400, "이 문제 정의의 발전 질문이 아니에요")
+            raise HTTPException(400, "이 문제의 질문이 아니에요")
         if q.question_type == "scamper":
             scamper_type = scamper_type or (q.raw_output or {}).get("type")
         # 카드에 답한 것으로도 기록 (좋은 질문 판별 재료)

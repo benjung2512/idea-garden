@@ -17,6 +17,7 @@ import type {
   FiveWhys,
   WhysSignal,
   Idea,
+  IdeaMap,
   Lens,
   MapFocus,
   Mindmap,
@@ -150,6 +151,10 @@ export const api = {
   /** 가장 최근에 바꾼 것 하나를 되돌린다 */
   undoMindmap: (id: number) => req<Mindmap>("POST", `/mindmaps/${id}/undo`),
   /** 더블 다이아몬드로. to "develop"이면 첫 번째 다이아를 건너뛴다 */
+  /** 이 주제가 시작된 마인드맵 (없으면 null) */
+  ideaMap: (ideaId: number) => req<IdeaMap | null>("GET", `/ideas/${ideaId}/map`),
+  /** 가져온 생각을 카드에서 덜어 내고 맵에만 둔다 */
+  returnToMap: (ideaId: number, node_ids: number[]) => req<IdeaMap>("POST", `/ideas/${ideaId}/map/return`, { node_ids }),
   /** 기록하기 화면에 남기기 */
   recordMindmap: (id: number) => req<Idea>("POST", `/mindmaps/${id}/record`),
   startFromMap: (id: number, b: { node_id: number; keep_ids: number[]; to: "discover" | "develop"; hmw_text?: string; who?: string }) =>

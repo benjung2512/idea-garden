@@ -1750,6 +1750,15 @@ main {
 .mm-start {
   margin-left: auto;
 }
+.mm-picks .check + .mm-pick-main {
+  margin-top: var(--s-3);
+}
+.mm-pick-main {
+  font-weight: 600;
+}
+.mm-picks .check:not(.mm-pick-main) + .check:not(.mm-pick-main) {
+  margin-top: 0;
+}
 .mm-picks {
   max-height: 46vh;
   overflow-y: auto;

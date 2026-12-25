@@ -60,10 +60,10 @@ export interface Idea {
 
 export type Stage = "discover" | "define" | "develop" | "deliver";
 export const STAGE_KO: Record<Stage, string> = {
-  discover: "발견",
-  define: "정의",
-  develop: "발전",
-  deliver: "전달",
+  discover: "문제 찾기",
+  define: "문제 정하기",
+  develop: "해결책 만들기",
+  deliver: "해결책 확인하기",
 };
 
 export interface Cluster {
@@ -258,6 +258,14 @@ export interface Mindmap extends MindmapSummary {
   undo: "add" | "edit" | "move" | "delete" | null;
   /** 글로 만들 때 한 번: AI가 키워드를 못 붙였을 때의 안내 */
   notice?: string | null;
+}
+
+/** 주제가 시작된 마인드맵 */
+export interface IdeaMap {
+  map: Mindmap;
+  node_id: number;
+  /** 맵으로 되돌리지 않는 가지 (카드를 고쳤거나 묶었음) */
+  locked: number[];
 }
 
 /** 이 서버가 읽을 수 있는 파일 종류 (글·문서는 늘 된다) */

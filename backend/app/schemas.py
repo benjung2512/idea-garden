@@ -538,6 +538,18 @@ class MindmapStartIn(BaseModel):
     who: str | None = Field(default=None, max_length=200)
 
 
+class IdeaMapOut(BaseModel):
+    """이 주제가 시작된 마인드맵. 가지의 card_id가 있으면 이미 카드로 가져온 것이다."""
+
+    map: MindmapOut
+    node_id: int  # 주제가 된 가지
+    locked: list[int]  # 카드를 따로 고치거나 묶음에 넣어서 맵으로 되돌리지 않는 가지
+
+
+class MapReturnIn(BaseModel):
+    node_ids: list[int] = Field(min_length=1, max_length=300)
+
+
 class MindmapStartOut(BaseModel):
     idea: IdeaOut
     definition_id: int | None = None

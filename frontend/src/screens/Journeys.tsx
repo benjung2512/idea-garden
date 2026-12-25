@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import type { Idea } from "../types";
+import type { Idea, IdeaMap } from "../types";
 import Discover from "./Discover";
 import Define from "./Define";
 import Grow, { GardenExtras } from "./Grow";
 import SparkButton from "../components/SparkButton";
+import MapCards, { carried } from "./MapCards";
+import { CARRY_MAX } from "../mapfold";
 import { useSaved } from "../resume";
 
 export type JourneyStage = "discover" | "define" | "grow";
@@ -12,12 +14,12 @@ type Stage = JourneyStage;
 type FlowStage = import("../types").Stage;
 
 const STAGES: { key: Stage; label: string }[] = [
-  { key: "discover", label: "1. 발견" },
-  { key: "define", label: "2. 정의" },
-  { key: "grow", label: "3. 발전·전달" },
+  { key: "discover", label: "1. 문제 찾기" },
+  { key: "define", label: "2. 문제 정하기" },
+  { key: "grow", label: "3. 해결책 만들기" },
 ];
 
-/** 키우기 탭: 키우는 중인 기록 목록 → 하나를 열면 더블 다이아몬드 단계 */
+/** 키우기 탭: 키우는 중인 기록 목록 → 하나를 열면 문제 찾기 → 문제 정하기 → 해결책 만들기 */
 export default function Journeys({
   open,
   onOpen,
@@ -47,7 +49,7 @@ export default function Journeys({
         <button key={i.id} className="def-item journey-item" onClick={() => onOpen(i)}>
           <strong>{i.raw_text}</strong>
           <span className="small muted">
-            발견 {i.card_count} · 묶음 {i.cluster_count} · 문제 정의 {i.definition_count}
+            카드 {i.card_count} · 묶음 {i.cluster_count} · 풀 문제 {i.definition_count}
           </span>
         </button>
       ))}
@@ -72,6 +74,13 @@ function Journey({
     idea.definition_count > 0 ? "grow" : idea.cluster_count > 0 ? "define" : "discover",
   );
   const [growStep, setGrowStep] = useState<"develop" | "deliver">("develop");
+  const [from, setFrom] = useState<IdeaMap | null>(); // undefined면 아직 읽는 중. 이 주제가 시작된 마인드맵
+  const [sorting, setSorting] = useState(false); // 맵에서 온 생각을 고르는 중
+  const [mapRev, setMapRev] = useState(0);
+  useEffect(() => {
+    api.ideaMap(idea.id).then(setFrom, () => setFrom(null));
+  }, [idea.id, mapRev]);
+  const count = from ? carried(from).length : 0;
   useEffect(() => {
     onStage(stage === "grow" ? growStep : stage);
   }, [stage, growStep]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -87,14 +96,30 @@ function Journey({
       </div>
       <div className="seg stages">
         {STAGES.map((s) => (
-          <button key={s.key} className={stage === s.key ? "on" : ""} onClick={() => setStage(s.key)}>
+          <button key={s.key} className={stage === s.key ? "on" : ""} onClick={() => (setSorting(false), setStage(s.key))}>
             {s.label}
           </button>
         ))}
       </div>
-      {stage === "discover" && <Discover idea={idea} memoRev={memoRev} onNext={() => setStage("define")} />}
-      {stage === "define" && <Define idea={idea} memoRev={memoRev} onGoGrow={() => setStage("grow")} />}
-      {stage === "grow" && <Grow ideaId={idea.id} nav={{ onGoStage: setStage, onStep: setGrowStep }} />}
+      {from && !sorting && stage !== "grow" && from.map.nodes.length > 1 && (
+        <button className="todo-line" onClick={() => setSorting(true)}>
+          {count > CARRY_MAX ? `맵에서 온 생각 ${count}개 중 다룰 것 고르기` : "마인드맵에서 생각 더 가져오기"} <span aria-hidden>→</span>
+        </button>
+      )}
+      {sorting && from && (
+        <MapCards
+          idea={idea}
+          from={from}
+          onClose={() => setSorting(false)}
+          onDone={() => {
+            setSorting(false);
+            setMapRev((r) => r + 1);
+          }}
+        />
+      )}
+      {!sorting && stage === "discover" && <Discover idea={idea} fromMap={from === undefined ? null : count} memoRev={memoRev} onNext={() => setStage("define")} />}
+      {!sorting && stage === "define" && <Define idea={idea} memoRev={memoRev} onGoGrow={() => setStage("grow")} />}
+      {!sorting && stage === "grow" && <Grow ideaId={idea.id} nav={{ onGoStage: setStage, onStep: setGrowStep }} />}
     </section>
   );
 }

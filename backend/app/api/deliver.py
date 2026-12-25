@@ -112,7 +112,7 @@ class DraftIn(BaseModel):
 def _check_solutions(db: Session, user: User, definition_id: int, ids: list[int]) -> list[Solution]:
     sols = [own_solution(db, user, i) for i in ids]
     if any(s.definition_id != definition_id for s in sols):
-        raise HTTPException(400, "이 문제 정의의 해결책만 고를 수 있어요")
+        raise HTTPException(400, "이 문제의 해결책만 고를 수 있어요")
     return sols
 
 
