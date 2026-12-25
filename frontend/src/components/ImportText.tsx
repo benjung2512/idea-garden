@@ -64,7 +64,7 @@ const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
  * 메모 글·녹음·AI 대화 문서·손글씨 사진을 글로 바꾸고, 확인하고 고친 글을 onText로 넘긴다.
  * onText가 true를 돌려주면 끝난 것으로 보고 확인하던 글을 지운다.
  */
-export default function ImportText({ onText }: { onText: (text: string, name: string | undefined, useAi: boolean, focus: MapFocus | undefined) => Promise<boolean> }) {
+export default function ImportText({ onText }: { onText: (text: string, name: string | undefined, useAi: boolean, focuses: MapFocus[], focus: MapFocus | undefined) => Promise<boolean> }) {
   const [draft, setDraft] = useSaved<Draft | null>("import-draft", null);
   const [useAi, setUseAi] = useSaved("import-ai", true);
   const [choosing, setChoosing] = useState<{ text: string; name?: string; focuses: MapFocus[] } | null>(null);
@@ -104,8 +104,8 @@ export default function ImportText({ onText }: { onText: (text: string, name: st
     }
   }
 
-  async function make(text: string, name?: string, focus?: MapFocus) {
-    if (await onText(text, name, useAi, focus)) saveNow("import-draft", null);
+  async function make(text: string, name?: string, focuses: MapFocus[] = [], focus?: MapFocus) {
+    if (await onText(text, name, useAi, focuses, focus)) saveNow("import-draft", null);
   }
 
   async function extract(file: File, label: string): Promise<ExtractJob> {
@@ -217,9 +217,9 @@ export default function ImportText({ onText }: { onText: (text: string, name: st
     return (
       <div className="import-focus">
         <strong>무엇을 중심으로 볼까요?</strong>
-        <p className="small muted">글에서 찾은 중점이에요. 고른 쪽을 펼쳐서 만들고, 나머지는 큰 가지로만 남겨요.</p>
+        <p className="small muted">글에서 찾은 중점이에요. 모두 큰 가지가 되고, 고른 쪽은 속까지 펼쳐서 보여 드려요.</p>
         {focuses.map((f) => (
-          <Choice key={f.label} hint={f.about} onClick={() => make(text, name, f)}>
+          <Choice key={f.label} hint={f.about} onClick={() => make(text, name, focuses, f)}>
             {f.label}
           </Choice>
         ))}

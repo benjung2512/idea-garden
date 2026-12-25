@@ -512,7 +512,7 @@ def kids_of_mains(m):
 
 
 @pytest.mark.parametrize("use_ai", [True, False])
-def test_picked_focus_stays_open_and_the_rest_folds(client, auth, monkeypatch, use_ai):
+def test_focuses_cover_every_branch_and_reading_happens_once(client, auth, monkeypatch, use_ai):
     from app.api import mindmaps
 
     reads = []
@@ -520,12 +520,11 @@ def test_picked_focus_stays_open_and_the_rest_folds(client, auth, monkeypatch, u
     monkeypatch.setattr(mindmaps, "recent", mindmaps.RecentTrees())
     found = ask_focuses(client, auth, use_ai=use_ai)
     assert 2 <= len(found) <= 4 and sorted(i for f in found for i in f["ids"]) == [str(i + 1) for i in range(len(ESSAY_MAINS))]
-    whole = kids_of_mains(from_text(client, auth, use_ai=use_ai))
-    pick = found[0]
-    m = from_text(client, auth, use_ai=use_ai, focus=pick["label"], focus_ids=pick["ids"])
+    m = from_text(client, auth, use_ai=use_ai, focuses=found, focus=found[0]["label"])
     assert len(reads) == 1  # 고른 뒤 같은 글을 다시 읽지 않는다
-    for i, (kids, before) in enumerate(zip(kids_of_mains(m), whole), start=1):
-        assert len(kids) == (len(before) if str(i) in pick["ids"] else 0)
+    root = m["nodes"][0]["id"]
+    assert [n["text"] for n in m["nodes"] if n["parent_id"] == root] == [f["label"] for f in found]  # 본 그대로 큰 가지가 된다
+    assert all(kids_of_mains(m))  # 고르지 않은 쪽에도 가지가 있다
     assert client.post("/api/mindmaps/focuses", json={"text": " "}, headers=auth).status_code == 400
 
 
@@ -542,7 +541,7 @@ def test_bad_focuses_are_dropped():
     root = Node("가게", children=[Node("손님"), Node("이용료"), Node("경쟁")])
     data = {"focuses": [{"label": "누가 오나", "ids": ["1"]}, {"label": "돈 이야기", "ids": ["1", "2", "9"]}, {"label": "항목", "ids": ["3"]}, "x"]}
     assert keywords.focuses(root, data, []) == [
-        {"label": "누가 오나", "about": "손님", "ids": ["1"]}, {"label": "돈 이야기", "about": "이용료", "ids": ["2"]},
+        {"label": "누가 오나", "about": "손님", "ids": ["1"]}, {"label": "돈 이야기", "about": "이용료 · 경쟁", "ids": ["2", "3"]},  # 빠뜨린 경쟁은 앞 장 곁으로
     ]
     assert [f["label"] for f in keywords.focuses(root, None, [[1, 2], [3]])] == ["손님 · 이용료", "경쟁"]
     assert keywords.focuses(root, None, [[1, 2, 3]]) == []
@@ -634,10 +633,27 @@ def test_written_chapters_are_not_joined():
     assert titles(root) == ["문제", "해결", "시제품", "기술", "시장", "경쟁", "강점", "전략", "계획"]  # 출처는 생각이 아니다
 
 
-def test_minor_chapters_fold_when_there_are_many():
-    root = build_map(CHAPTERS, "a.pdf", embed)
-    keywords.apply(root, {"branches": [{"id": str(i), "keyword": "", "important": i > 2} for i in range(1, 10)]})
-    assert [len(c.children) for c in root.children[:3]] == [0, 0, 2]
+def test_chapters_go_under_themes_with_their_contents():
+    root = build_map(CHAPTERS.replace("## 문제", "## 가게 요약", 1), "a.pdf", embed)
+    said = {"focuses": [{"label": "빵과 기술", "ids": ["2", "3", "4"]}, {"label": "손님과 경쟁", "ids": ["1", "5", "6"]}, {"label": "앞으로", "ids": ["8", "9"]}]}
+    found = keywords.focuses(root, said, [])
+    assert [f["ids"] for f in found] == [["2", "3", "4"], ["5", "6", "7"], ["8", "9"]]  # 요약은 빼고, 빠뜨린 7은 6 곁으로
+    assert keywords.gather(root, [(f["label"], f["ids"]) for f in found])
+    assert titles(root) == ["빵과 기술", "손님과 경쟁", "앞으로"]
+    assert titles(root.children[0]) == ["해결", "시제품", "기술"] and titles(root.children[0].children[0]) == ["해결 가", "해결 나"]
+    assert "가게 요약" in root.units[0]
+    data = {"branches": [{"id": "1", "keyword": "시제품", "important": True}, {"id": "1-1-1", "keyword": "가의 이야기", "important": True}]}
+    keywords.apply(root, data, themed=True)
+    assert root.children[0].title == "빵과 기술"  # 사용자가 본 이름은 그대로
+    assert root.children[0].children[0].children[0].title == "가의 이야기"
+
+
+def test_theme_of_one_chapter_adds_no_level():
+    root = Node("가게", children=[Node("손님", children=[Node("새벽"), Node("저녁")]), Node("이용료", units=["매달 받는다."])])
+    assert keywords.gather(root, [("누가 오나", ["1"]), ("돈", ["2"])])
+    assert titles(root) == ["누가 오나", "돈"] and titles(root.children[0]) == ["새벽", "저녁"]
+    assert "손님" in root.children[0].units[0]
+    assert not keywords.gather(root, [("모두", ["1", "2"])]) and len(root.children) == 2
 
 
 @pytest.mark.parametrize("keyword,ok", [("숙성 4단계 분류", True), ("4단계 굽기 순환", False), ("5단계 분류", False), ("분류와 굽기", True)])

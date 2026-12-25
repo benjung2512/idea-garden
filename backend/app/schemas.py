@@ -470,19 +470,18 @@ class ExtractOut(BaseModel):
     error: str | None = None
 
 
+class MapFocus(BaseModel):
+    label: str = Field(min_length=1, max_length=NODE_TEXT_MAX)
+    about: str | None = None  # 이 중점에 드는 큰 가지들
+    ids: list[str] = Field(max_length=20)
+
+
 class MindmapFileIn(BaseModel):
     text: str = Field(min_length=1, max_length=MINDMAP_TEXT_MAX)
     file_name: str | None = Field(default=None, max_length=200)
     use_ai: bool = False  # 가지마다 줄인 문장 몇 개를 범용 AI에 보내 핵심 키워드를 받는다
-    # /mindmaps/focuses가 준 중점 가운데 사용자가 고른 것
-    focus: str | None = Field(default=None, max_length=200)
-    focus_ids: list[str] = Field(default=[], max_length=20)
-
-
-class MapFocus(BaseModel):
-    label: str
-    about: str | None = None  # 이 중점에 드는 큰 가지들
-    ids: list[str]
+    focuses: list[MapFocus] = Field(default=[], max_length=10)  # /mindmaps/focuses가 준 중점들. 맵의 큰 가지가 된다
+    focus: str | None = Field(default=None, max_length=NODE_TEXT_MAX)  # 그 가운데 사용자가 고른 것의 이름
 
 
 class MapFocusesOut(BaseModel):
