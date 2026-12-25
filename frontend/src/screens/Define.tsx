@@ -94,7 +94,7 @@ export default function Define({ idea, onGoGrow, memoRev }: { idea: Idea; onGoGr
     const group = pending[naming].map((id) => cardById.get(id)).filter((c): c is Card => !!c);
     return (
       <Focus
-        kicker={`정의 · 이름 짓기 ${naming + 1}/${pending.length}`}
+        kicker={`문제 정하기 · 이름 짓기 ${naming + 1}/${pending.length}`}
         title="이 카드들을 한마디로 부른다면?"
         sub="카드들에 공통으로 흐르는 것을 짧은 이름으로요."
         links={
@@ -146,12 +146,12 @@ export default function Define({ idea, onGoGrow, memoRev }: { idea: Idea; onGoGr
     <DndContext sensors={sensors} onDragEnd={onDragEnd}>
       <section>
         <p className="muted small">
-          발견 단계에서 넓게 적은 문제 인식을 이제 좁힐 차례예요. 비슷하다고 느끼는 카드끼리 눌러서 잇고, 다른 묶음도 계속 이어 보세요. 다 묶은 뒤에 이름을 붙여요.
+          앞에서 넓게 적은 문제 인식을 이제 좁힐 차례예요. 비슷하다고 느끼는 카드끼리 눌러서 잇고, 다른 묶음도 계속 이어 보세요. 다 묶은 뒤에 이름을 붙여요.
         </p>
 
-        <h3>발견한 문제 인식</h3>
+        <h3>모은 문제 인식</h3>
         <div className="pool">
-          {cards.length === 0 && <p className="empty">발견 단계에서 먼저 문제 인식을 적어 주세요.</p>}
+          {cards.length === 0 && <p className="empty">문제 찾기에서 먼저 문제 인식을 적어 주세요.</p>}
           {cards.map((c) => (
             <DraggableCard
               key={c.id}

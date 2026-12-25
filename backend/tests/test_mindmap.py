@@ -771,3 +771,38 @@ def test_branch_topic_is_not_the_whole_map(client, auth):
     r = client.post(f"/api/mindmaps/{m['id']}/start", json={"node_id": m["nodes"][1]["id"]}, headers=auth).json()
     assert r["idea"]["map_id"] is None
     assert client.post("/api/mindmaps/999999/record", headers=auth).status_code == 404
+
+
+def test_carried_ideas_can_go_back_to_the_map(client, auth):
+    m = client.post("/api/mindmaps/from-text", json={"text": ESSAY}, headers=auth).json()
+    root, *rest = [n["id"] for n in m["nodes"]]
+    idea = client.post(f"/api/mindmaps/{m['id']}/start", json={"node_id": root, "keep_ids": rest}, headers=auth).json()["idea"]
+    url = f"/api/ideas/{idea['id']}"
+    cards = {n["id"]: n["card_id"] for n in client.get(f"{url}/map", headers=auth).json()["map"]["nodes"]}
+    # 직접 묶은 카드와 고친 카드는 잃지 않게 되돌리지 않는다
+    group = client.post(f"{url}/clusters", json={"name": "묶음"}, headers=auth).json()
+    client.post(f"/api/clusters/{group['id']}/members", json={"card_id": cards[rest[0]]}, headers=auth)
+    client.patch(f"/api/cards/{cards[rest[1]]}", json={"text": "고친 글"}, headers=auth)
+    assert set(client.get(f"{url}/map", headers=auth).json()["locked"]) == set(rest[:2])
+    for bad in (rest[0], rest[1], root, 999999):
+        assert client.post(f"{url}/map/return", json={"node_ids": [bad]}, headers=auth).status_code == 400
+
+    out = client.post(f"{url}/map/return", json={"node_ids": rest[2:]}, headers=auth).json()
+    assert len(out["map"]["nodes"]) == len(m["nodes"])  # 생각은 맵에 그대로
+    assert len(client.get(f"{url}/cards", headers=auth).json()) == 3  # 주제 + 되돌리지 않은 둘
+    client.post(f"/api/mindmaps/{m['id']}/start", json={"node_id": root, "keep_ids": [rest[2]]}, headers=auth)  # 다시 가져오기
+    assert len(client.get(f"{url}/cards", headers=auth).json()) == 4
+
+
+def test_ideas_in_a_skipped_group_can_go_back(client, auth):
+    m = client.post("/api/mindmaps/from-text", json={"text": ESSAY}, headers=auth).json()
+    root, *rest = [n["id"] for n in m["nodes"]]
+    body = {"node_id": root, "keep_ids": rest, "to": "develop", "hmw_text": "어떻게 하면 될까?"}
+    idea = client.post(f"/api/mindmaps/{m['id']}/start", json=body, headers=auth).json()["idea"]
+    url = f"/api/ideas/{idea['id']}"
+    assert client.post(f"{url}/map/return", json={"node_ids": rest}, headers=auth).status_code == 200
+    assert len(client.get(f"{url}/clusters", headers=auth).json()[0]["card_ids"]) == 1  # 주제 카드는 남는다
+    assert client.get(f"/api/definitions?idea_id={idea['id']}", headers=auth).json()
+
+    plain = client.post("/api/ideas", json={"raw_text": "맵 없는 기록"}, headers=auth).json()
+    assert client.get(f"/api/ideas/{plain['id']}/map", headers=auth).json() is None

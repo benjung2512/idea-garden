@@ -46,7 +46,18 @@ function savedNote(base: string, card: Card) {
   return card.new_area_reward ? `${base} · 🧭 평소와 다른 영역을 밟았어요 (리워드 +${card.new_area_reward})` : base;
 }
 
-export default function Discover({ idea, onNext, memoRev }: { idea: Idea; onNext: () => void; memoRev: number }) {
+export default function Discover({
+  idea,
+  onNext,
+  memoRev,
+  fromMap,
+}: {
+  idea: Idea;
+  onNext: () => void;
+  memoRev: number;
+  /** 마인드맵에서 한꺼번에 가져온 카드 수. null이면 아직 읽는 중 */
+  fromMap: number | null;
+}) {
   const [qs, setQs] = useState<Question[] | null>(null);
   const [cards, setCards] = useState<Card[]>([]);
   const [missions, setMissions] = useState<Mission[]>([]);
@@ -94,9 +105,10 @@ export default function Discover({ idea, onNext, memoRev }: { idea: Idea; onNext
   ]);
   const missingLenses = LENSES.filter((l) => !covered.has(l.key)).map((l) => l.label);
   // 메모는 세지 않는다: 자유롭게 적었다고 "넘어가자"는 제안이 앞당겨지면 안 된다
-  const counted = cards.filter((c) => c.source !== "memo").length;
+  // 맵에서 가져온 카드도 세지 않는다: 문제를 찾으러 오자마자 넘어가라고 하지 않게
+  const counted = Math.max(0, cards.filter((c) => c.source !== "memo").length - (fromMap ?? 0));
   const ready = (counted >= READY_CARDS && covered.size >= READY_LENSES) || counted >= READY_CARDS_ANY;
-  const suggestNow = ready && (snoozedAt === null || counted >= snoozedAt + ASK_AGAIN_AFTER);
+  const suggestNow = fromMap !== null && ready && (snoozedAt === null || counted >= snoozedAt + ASK_AGAIN_AFTER);
 
   // 기준을 넘으면 질문 대신 "이제 넘어가도 될 것 같아요" 한 장을 보여 준다
   useEffect(() => {
@@ -141,7 +153,7 @@ export default function Discover({ idea, onNext, memoRev }: { idea: Idea; onNext
       </button>
       {cards.length > 0 && (
         <button className="link small" onClick={onNext}>
-          정의로 넘어가기
+          문제 정하러 가기
         </button>
       )}
     </>
@@ -153,15 +165,15 @@ export default function Discover({ idea, onNext, memoRev }: { idea: Idea; onNext
     return (
       <Focus
         note={note}
-        kicker="발견 · 신선의 제안"
-        title="이제 정의로 넘어가도 될 것 같아요"
+        kicker="문제 찾기 · 신선의 제안"
+        title="이제 풀 문제를 정해도 될 것 같아요"
         sub={
           <>
             카드 {cards.length}장을 모았고, 다섯 갈래 중 {covered.size}갈래를 살펴봤어요.
             {missingLenses.length > 0 && <> 아직 안 본 갈래: {missingLenses.join(", ")}.</>}
-            {todo.length > 0 && <> 남은 현장 미션 {todo.length}개는 정의하면서 해도 괜찮아요.</>}
+            {todo.length > 0 && <> 남은 현장 미션 {todo.length}개는 문제를 정하면서 해도 괜찮아요.</>}
             <br />
-            정의에서는 모은 카드를 비슷한 것끼리 묶고, 그중 하나를 깊이 파고들어요.
+            다음 단계에서는 모은 카드를 비슷한 것끼리 묶고, 그중 하나를 깊이 파고들어요.
           </>
         }
         links={
@@ -171,7 +183,7 @@ export default function Discover({ idea, onNext, memoRev }: { idea: Idea; onNext
         }
       >
         <button className="primary wide" onClick={onNext}>
-          정의로 넘어가기
+          문제 정하러 가기
         </button>
         <Choice hint={`질문을 더 받아요. 카드가 ${ASK_AGAIN_AFTER}장 더 모이면 다시 알려 드릴게요`} onClick={snooze}>
           조금 더 모을게요
@@ -182,7 +194,7 @@ export default function Discover({ idea, onNext, memoRev }: { idea: Idea; onNext
   if (screen.s === "stuck")
     return (
       <StuckScreen
-        kicker="발견 · 막혔을 때"
+        kicker="문제 찾기 · 막혔을 때"
         tools={DISCOVER_TOOLS(() => setScreen({ s: "mKind", q: screen.q }))}
         onClose={() => setScreen({ s: "q" })}
       />
@@ -192,7 +204,7 @@ export default function Discover({ idea, onNext, memoRev }: { idea: Idea; onNext
     return (
       <Focus
         note={note}
-        kicker="발견 · 현장 미션"
+        kicker="문제 찾기 · 현장 미션"
         title="이 답, 직접 확인해 볼까요?"
         sub="앱 밖에서 묻고, 찾아보고, 지켜본 것이 가장 좋은 재료가 돼요."
         links={
@@ -212,7 +224,7 @@ export default function Discover({ idea, onNext, memoRev }: { idea: Idea; onNext
   if (screen.s === "mKind")
     return (
       <Focus
-        kicker="발견 · 현장 미션"
+        kicker="문제 찾기 · 현장 미션"
         title="어떤 방법으로 확인해 볼까요?"
         links={
           <button className="link small" onClick={() => setScreen({ s: "q" })}>
@@ -304,7 +316,7 @@ export default function Discover({ idea, onNext, memoRev }: { idea: Idea; onNext
   if (screen.s === "cards")
     return (
       <Focus
-        kicker="발견"
+        kicker="문제 찾기"
         title={`모은 카드 ${cards.length}장`}
         note={note}
         links={
@@ -348,7 +360,7 @@ export default function Discover({ idea, onNext, memoRev }: { idea: Idea; onNext
   return (
     <Focus
       note={note}
-      kicker={`발견 · ${LENS_KO[lensOf(q)]}`}
+      kicker={`문제 찾기 · ${LENS_KO[lensOf(q)]}`}
       title={q.question_text}
       links={
         <>

@@ -24,7 +24,9 @@ from app.core.security import current_user
 from app.deps import AppState
 from app.models import Cluster, ClusterMember, Idea, Mindmap, MindmapEdit, MindmapNode, ProblemCard, ProblemDefinition, QuestionLog, User
 from app.schemas import (
+    IdeaMapOut,
     IdeaOut,
+    MapReturnIn,
     NODE_TEXT_MAX,
     MapFocusesOut,
     MindmapFileIn,
@@ -449,3 +451,62 @@ def start(
         db.add(definition)
     db.commit()
     return MindmapStartOut(idea=idea_out(db, idea), definition_id=definition.id if definition else None)
+
+
+# ---------------- 가져온 생각 줄이기·더 가져오기 ----------------
+def topic_of(db: Session, idea: Idea) -> MindmapNode | None:
+    return db.scalar(select(MindmapNode).where(MindmapNode.idea_id == idea.id).order_by(MindmapNode.id).limit(1))
+
+
+def returnable(db: Session, idea: Idea, topic: MindmapNode) -> tuple[dict[int, ProblemCard], list[int]]:
+    """가져온 가지 가운데 (맵으로 되돌릴 수 있는 것: 번호 → 카드, 되돌리지 않을 것).
+
+    되돌리면 카드는 없어지고 생각은 맵의 가지로만 남는다. 카드에만 있는 것(고친 글, 받은 질문, 직접 묶은 것)은 잃지 않게 막는다.
+    """
+    below = [n for n in subtree(topic.mindmap, topic.id)[1:] if n.card_id]
+    cards = {c.id: c for c in db.scalars(select(ProblemCard).where(ProblemCard.id.in_([n.card_id for n in below]), ProblemCard.idea_id == idea.id))}
+    skipped = select(ProblemDefinition.cluster_id).where(ProblemDefinition.source == "mindmap")  # 맵에서 바로 만든 묶음
+    used = set(db.scalars(select(ClusterMember.problem_card_id).where(
+        ClusterMember.problem_card_id.in_(cards), ClusterMember.cluster_id.not_in(skipped))))
+    used |= set(db.scalars(select(QuestionLog.target_id).where(QuestionLog.target_type == "card", QuestionLog.target_id.in_(cards))))
+    free, locked = {}, []
+    for n in below:
+        c = cards.get(n.card_id)
+        if c is None:
+            continue
+        if c.id in used or c.text != n.text or c.lens or c.reverted_from:
+            locked.append(n.id)
+        else:
+            free[n.id] = c
+    return free, locked
+
+
+@router.get("/ideas/{idea_id}/map", response_model=IdeaMapOut | None)
+def idea_map(idea_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """이 주제가 마인드맵에서 왔으면 그 맵, 아니면 null."""
+    idea = own_idea(db, user, idea_id)
+    topic = topic_of(db, idea)
+    if topic is None:
+        return None
+    return IdeaMapOut(map=map_out(db, topic.mindmap), node_id=topic.id, locked=returnable(db, idea, topic)[1])
+
+
+@router.post("/ideas/{idea_id}/map/return", response_model=IdeaMapOut)
+def return_to_map(idea_id: int, body: MapReturnIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """가져온 카드를 덜어 낸다. 생각은 마인드맵에 그대로 남아 있어 다시 가져올 수 있다."""
+    idea = own_idea(db, user, idea_id)
+    topic = topic_of(db, idea)
+    free = returnable(db, idea, topic)[0] if topic else {}
+    if not set(body.node_ids) <= set(free):
+        raise HTTPException(400, "맵으로 되돌릴 수 없는 생각이 있어요")
+    gone = [free[i].id for i in set(body.node_ids)]
+    for m in db.scalars(select(ClusterMember).where(ClusterMember.problem_card_id.in_(gone))):
+        db.delete(m)
+    for n in topic.mindmap.nodes:
+        if n.card_id in gone:
+            n.card_id = None
+    db.flush()
+    for i in gone:
+        db.delete(db.get(ProblemCard, i))
+    db.commit()
+    return idea_map(idea_id, db, user)

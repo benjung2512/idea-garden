@@ -490,6 +490,32 @@ on("POST", "/mindmaps/:id/start", (m, b, db, uid) => {
   return { idea: ideaOut(db, idea), definition_id };
 });
 
+// 가져온 생각 줄이기·더 가져오기
+function ideaMapOf(db: DB, uid: number, iid: number) {
+  own(db.ideas, uid, iid, "기록");
+  const map = db.maps.find((x) => x.nodes.some((n: Json) => n.idea_id === iid));
+  if (!map) return null;
+  const topic = map.nodes.find((n: Json) => n.idea_id === iid);
+  const auto = new Set(db.defs.filter((d) => d.source === "mindmap").map((d) => d.cluster_id));
+  const locked = mapSubtree(map, topic.id).slice(1).filter((nid) => {
+    const n = map.nodes.find((x: Json) => x.id === nid);
+    const c = db.cards.find((x) => x.id === n.card_id && x.idea_id === iid);
+    return c && (c.text !== n.text || c.lens || c.reverted_from || db.clusters.some((k) => !auto.has(k.id) && k.card_ids.includes(c.id)) || db.questions.some((q) => q.target_type === "card" && q.target_id === c.id));
+  });
+  return { map: mapOut(map), node_id: topic.id as number, locked };
+}
+on("GET", "/ideas/:id/map", (m, _b, db, uid) => ideaMapOf(db, uid, +m[1]));
+on("POST", "/ideas/:id/map/return", (m, b, db, uid) => {
+  const from = ideaMapOf(db, uid, +m[1]);
+  if (!from || b.node_ids.some((i: number) => i === from.node_id || from.locked.includes(i))) throw new DemoError(400, "맵으로 되돌릴 수 없는 생각이 있어요");
+  const nodes = db.maps.find((x) => x.id === from.map.id)!.nodes.filter((n: Json) => b.node_ids.includes(n.id));
+  const gone = nodes.map((n: Json) => n.card_id);
+  db.cards = db.cards.filter((c) => !gone.includes(c.id));
+  db.clusters.forEach((c) => (c.card_ids = c.card_ids.filter((x: number) => !gone.includes(x))));
+  nodes.forEach((n: Json) => (n.card_id = null));
+  return ideaMapOf(db, uid, +m[1]);
+});
+
 // Discover (키우는 주제 안에서 발산)
 on("GET", "/ideas/:id/cards", (m, _b, db, uid) => {
   const i = own(db.ideas, uid, +m[1], "기록");
@@ -594,13 +620,13 @@ on("PATCH", "/clusters/:id", (m, b, db, uid) => {
 });
 on("DELETE", "/clusters/:id", (m, _b, db, uid) => {
   const c = own(db.clusters, uid, +m[1], "묶음");
-  if (db.defs.some((d) => d.cluster_id === c.id)) throw new DemoError(400, "문제 정의까지 만든 묶음은 지울 수 없어요");
+  if (db.defs.some((d) => d.cluster_id === c.id)) throw new DemoError(400, "풀 문제까지 정한 묶음은 지울 수 없어요");
   db.clusters = db.clusters.filter((x) => x !== c);
 });
 on("POST", "/clusters/:id/members", (m, b, db, uid) => {
   const c = own(db.clusters, uid, +m[1], "묶음");
   const card = own(db.cards, uid, b.card_id, "카드");
-  if (card.idea_id !== c.idea_id) throw new DemoError(400, "같은 주제에서 발산한 카드만 묶을 수 있어요");
+  if (card.idea_id !== c.idea_id) throw new DemoError(400, "같은 주제의 카드만 묶을 수 있어요");
   if (!c.card_ids.includes(b.card_id)) c.card_ids.push(b.card_id);
   return clusterOut(c);
 });
@@ -733,9 +759,9 @@ on("GET", "/definitions", (_m, _b, db, uid) => {
 
 // Develop
 const solsOf = (db: DB, did: number) => db.solutions.filter((s) => s.definition_id === did).sort((a, b) => a.id - b.id);
-on("GET", "/definitions/:id/solutions", (m, _b, db, uid) => (own(db.defs, uid, +m[1], "문제 정의"), solsOf(db, +m[1]).map(solOut)));
+on("GET", "/definitions/:id/solutions", (m, _b, db, uid) => (own(db.defs, uid, +m[1], "풀 문제"), solsOf(db, +m[1]).map(solOut)));
 on("POST", "/definitions/:id/solutions", (m, b, db, uid) => {
-  const d = own(db.defs, uid, +m[1], "문제 정의");
+  const d = own(db.defs, uid, +m[1], "풀 문제");
   let type = b.scamper_type ?? null;
   if (b.question_log_id) {
     const q = own(db.questions, uid, b.question_log_id, "카드");
@@ -757,9 +783,9 @@ on("DELETE", "/solutions/:id", (m, _b, db, uid) => {
   db.tests = db.tests.filter((t) => t.solution_id !== s.id);
   delete db.scores[s.id];
 });
-on("GET", "/definitions/:id/scamper", (m, _b, db, uid) => (own(db.defs, uid, +m[1], "문제 정의"), db.questions.filter((q) => q.question_type === "scamper" && q.target_id === +m[1]).map(qOut)));
+on("GET", "/definitions/:id/scamper", (m, _b, db, uid) => (own(db.defs, uid, +m[1], "풀 문제"), db.questions.filter((q) => q.question_type === "scamper" && q.target_id === +m[1]).map(qOut)));
 on("POST", "/definitions/:id/scamper", (m, b, db, uid) => {
-  const d = own(db.defs, uid, +m[1], "문제 정의");
+  const d = own(db.defs, uid, +m[1], "풀 문제");
   checkLimit(db, uid);
   const used = new Set(db.questions.filter((q) => q.question_type === "scamper" && q.target_id === d.id).map((q) => q.raw_output?.type));
   const shuffle = (a: string[]) => a.map((x) => [Math.random(), x] as const).sort((p, q) => p[0] - q[0]).map((p) => p[1]);
@@ -769,14 +795,14 @@ on("POST", "/definitions/:id/scamper", (m, b, db, uid) => {
 });
 // 생각 넓히기: 실제 앱은 AI가 문제 정의에 맞게 다시 쓴다. 체험판은 고정 질문 그대로 (backend/prompts/widen.yaml fixed_map)
 on("POST", "/definitions/:id/widen", (m, _b, db, uid) => {
-  const d = own(db.defs, uid, +m[1], "문제 정의");
+  const d = own(db.defs, uid, +m[1], "풀 문제");
   const saved = db.questions.filter((q) => q.question_type === "widen" && q.target_id === d.id);
   if (saved.length) return saved.map(qOut);
   checkLimit(db, uid);
   return Object.entries(WIDEN).map(([t, text], index) => qOut(newQuestion(db, uid, "widen", "definition", d.id, text, { type: t, index })));
 });
 on("POST", "/definitions/:id/solutions/group", (m, _b, db, uid) => {
-  own(db.defs, uid, +m[1], "문제 정의");
+  own(db.defs, uid, +m[1], "풀 문제");
   const sols = solsOf(db, +m[1]);
   const reps: Json[] = [];
   for (const s of sols) {
@@ -797,7 +823,7 @@ on("POST", "/definitions/:id/solutions/group", (m, _b, db, uid) => {
 });
 
 // Deliver
-on("GET", "/definitions/:id/scores", (m, _b, db, uid) => (own(db.defs, uid, +m[1], "문제 정의"), solsOf(db, +m[1]).map((s) => scoreOut(db, s.id))));
+on("GET", "/definitions/:id/scores", (m, _b, db, uid) => (own(db.defs, uid, +m[1], "풀 문제"), solsOf(db, +m[1]).map((s) => scoreOut(db, s.id))));
 on("PUT", "/solutions/:id/score", (m, b, db, uid) => {
   const s = own(db.solutions, uid, +m[1], "해결책");
   const sc = (db.scores[s.id] ??= { assumptions: [] });
@@ -819,7 +845,7 @@ on("POST", "/solutions/:id/assumptions/ai", (m, _b, db, uid) => {
   return scoreOut(db, s.id);
 });
 on("POST", "/definitions/:id/cards/draft", (m, b, db, uid) => {
-  const d = own(db.defs, uid, +m[1], "문제 정의");
+  const d = own(db.defs, uid, +m[1], "풀 문제");
   if (!b.solution_ids?.length) throw new DemoError(400, "해결책을 하나 이상 골라 주세요");
   const sol = own(db.solutions, uid, b.solution_ids[0], "해결책");
   const sentence = `${d.who}의 불편함을 ${sol.text.replace(/[.。]$/, "")}(으)로 덜어 주기`;
@@ -828,7 +854,7 @@ on("POST", "/definitions/:id/cards/draft", (m, b, db, uid) => {
   return { sentence, reason: "데모: 문제 정의의 '누구'와 고른 해결책을 이어 붙였어요", draft_log_id: q.id };
 });
 on("POST", "/definitions/:id/cards", (m, b, db, uid) => {
-  const d = own(db.defs, uid, +m[1], "문제 정의");
+  const d = own(db.defs, uid, +m[1], "풀 문제");
   const versions = db.oneLine.filter((c) => c.definition_id === d.id);
   let source = "user";
   if (b.draft_log_id) source = db.questions.find((q) => q.id === b.draft_log_id)?.raw_output?.sentence === b.sentence.trim() ? "ai" : "edited";
@@ -836,7 +862,7 @@ on("POST", "/definitions/:id/cards", (m, b, db, uid) => {
   db.oneLine.push(c);
   return c;
 });
-on("GET", "/definitions/:id/cards", (m, _b, db, uid) => (own(db.defs, uid, +m[1], "문제 정의"), db.oneLine.filter((c) => c.definition_id === +m[1]).sort((a, b) => b.version - a.version)));
+on("GET", "/definitions/:id/cards", (m, _b, db, uid) => (own(db.defs, uid, +m[1], "풀 문제"), db.oneLine.filter((c) => c.definition_id === +m[1]).sort((a, b) => b.version - a.version)));
 on("GET", "/one-line-cards", (_m, _b, db, uid) => {
   const latest = new Map<number, Json>();
   db.oneLine.filter((c) => c.user_id === uid).sort((a, b) => b.version - a.version).forEach((c) => latest.has(c.definition_id) || latest.set(c.definition_id, c));
@@ -846,7 +872,7 @@ on("GET", "/one-line-cards", (_m, _b, db, uid) => {
 // 정보 피드
 on("GET", "/feed", (_m, _b, db) => db.feed.map(feedOut));
 on("GET", "/definitions/:id/feed", (m, _b, db, uid) => {
-  const d = own(db.defs, uid, +m[1], "문제 정의");
+  const d = own(db.defs, uid, +m[1], "풀 문제");
   // 서버와 같은 질의(누구·필요·인사이트)에 묶음의 원래 불편함 카드도 더한다.
   // 체험판의 간이 임베딩은 실제 e5보다 약해서, 원문 없이 비교하면 엉뚱한 사례가 위로 온다.
   const cl = db.clusters.find((c) => c.id === d.cluster_id);
@@ -946,7 +972,7 @@ on("PATCH", "/tests/:id", (m, b, db, uid) => {
 const balanceOf = (db: DB, uid: number) => db.rewards.filter((r) => r.user_id === uid).reduce((a, r) => a + r.delta, 0);
 on("GET", "/rewards", (_m, _b, db, uid) => ({ balance: balanceOf(db, uid), story_cost: REWARD.story_cost, per_idea: REWARD.per_idea, idea_daily_max: REWARD.idea_daily_max, new_area: REWARD.new_area, new_area_daily_max: REWARD.new_area_daily_max }));
 on("POST", "/definitions/:id/story", (m, _b, db, uid) => {
-  const d = own(db.defs, uid, +m[1], "문제 정의");
+  const d = own(db.defs, uid, +m[1], "풀 문제");
   const have = balanceOf(db, uid);
   if (have < REWARD.story_cost) throw new DemoError(402, { code: "not_enough_reward", message: `리워드가 부족해요 (보유 ${have} / 필요 ${REWARD.story_cost})` });
   const sols = solsOf(db, d.id);

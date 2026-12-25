@@ -102,7 +102,7 @@ export default function ClusterDetail({
       ← 묶음으로
     </button>
   );
-  const kicker = `정의 · ${cluster.name}`;
+  const kicker = `문제 정하기 · ${cluster.name}`;
 
   if (screen.s === "stuck") {
     const from = screen.from;
@@ -189,7 +189,7 @@ export default function ClusterDetail({
               5 Whys로 돌아가기
             </button>
             <button className="link small" onClick={() => setScreen({ s: "field", i: 0 })}>
-              건너뛰고 문제 정의 쓰기
+              건너뛰고 풀 문제 쓰기
             </button>
           </>
         }
@@ -283,7 +283,7 @@ export default function ClusterDetail({
         <Answer
           initial={roots.pain}
           placeholder="예: 매장에서 직원과 눈이 마주쳤는데 뭘 물어야 할지 몰라 그냥 나오는 순간"
-          button="문제 정의 쓰러 가기"
+          button="풀 문제 쓰러 가기"
           onSubmit={(pain) => {
             setRoots((r) => ({ ...r, pain }));
             setEssence({ root: screen.root, pain });
@@ -300,7 +300,7 @@ export default function ClusterDetail({
     const last = screen.i === FIELDS.length - 1;
     return (
       <Focus
-        kicker={`${kicker} · 문제 정의 ${screen.i + 1}/${FIELDS.length}`}
+        kicker={`${kicker} · 풀 문제 ${screen.i + 1}/${FIELDS.length}`}
         title={f.title}
         hint={hint}
         sub={
@@ -336,7 +336,7 @@ export default function ClusterDetail({
           key={`${f.key}-${form.draft_log_id ?? 0}`}
           initial={form[f.key]}
           placeholder={f.placeholder}
-          button={last ? `문제 정의 저장 (v${version + 1})` : "다음"}
+          button={last ? `풀 문제 저장 (v${version + 1})` : "다음"}
           onSubmit={async (text) => {
             if (looksStuck(text)) {
               setScreen({ s: "stuck", from: screen });
@@ -360,7 +360,7 @@ export default function ClusterDetail({
   return (
     <Focus
       kicker={kicker}
-      title="🌿 문제 정의를 저장했어요"
+      title="🌿 풀 문제를 저장했어요"
       sub={form.hmw_text}
       links={
         <>
