@@ -1,0 +1,53 @@
+# Render(임시 서버)의 기록을 Oracle 서버로 옮긴다. 손으로 한 번 실행한다 (Actions → migrate-render → Run workflow).
+# 필요한 GitHub Secret: RENDER_DATABASE_URL
+#   Render 대시보드 → idea-garden-db → Connections → External Database URL
+# 그리고 deploy와 같은 SERVER_IP, SSH_PRIVATE_KEY. Oracle 서버에 앱이 먼저 떠 있어야 한다.
+# Render 쪽 데이터는 읽기만 하고 지우지 않는다.
+name: migrate-render
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Oracle에 이미 사용자가 있어도 비우고 덮어쓰기"
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SERVER_IP: ${{ secrets.SERVER_IP }}
+      SSH_USER: ${{ secrets.SSH_USER || 'ubuntu' }}
+    steps:
+      - name: 값 확인
+        env:
+          RENDER_DATABASE_URL: ${{ secrets.RENDER_DATABASE_URL }}
+        run: |
+          [ -n "$SERVER_IP" ] || { echo "::error::SERVER_IP Secret이 없어요"; exit 1; }
+          [ -n "$RENDER_DATABASE_URL" ] || { echo "::error::RENDER_DATABASE_URL Secret이 없어요"; exit 1; }
+
+      - name: SSH 준비
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -T 20 "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null || true
+          grep -q "$SERVER_IP" ~/.ssh/known_hosts || { echo "::error::서버 $SSH_USER@IP 22번 포트에 접속하지 못했어요. 인스턴스가 Running인지, SERVER_IP가 Public IP인지, Security List에 22번 규칙이 있는지 확인해 주세요."; exit 1; }
+          echo "SSH=ssh -i $HOME/.ssh/id_deploy -o ServerAliveInterval=30 $SSH_USER@$SERVER_IP" >> "$GITHUB_ENV"
+
+      - name: 기록 옮기기 (임베딩은 서버에서 다시 계산)
+        env:
+          RENDER_DATABASE_URL: ${{ secrets.RENDER_DATABASE_URL }}
+          FORCE: ${{ inputs.force && '--force' || '' }}
+        run: |
+          # 원본 주소는 표준 입력으로만 넘긴다 (명령줄·로그에 남지 않게)
+          printf '%s\n' "$RENDER_DATABASE_URL" | $SSH \
+            "cd ~/idea-garden && sudo docker compose -f deploy/docker-compose.yml exec -T app python -m scripts.copy_from_render $FORCE"

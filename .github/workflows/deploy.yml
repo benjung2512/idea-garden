@@ -43,7 +43,8 @@ jobs:
           mkdir -p ~/.ssh
           printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
-          ssh-keyscan -T 20 "$SERVER_IP" >> ~/.ssh/known_hosts
+          ssh-keyscan -T 20 "$SERVER_IP" >> ~/.ssh/known_hosts 2>/dev/null || true
+          grep -q "$SERVER_IP" ~/.ssh/known_hosts || { echo "::error::서버 22번 포트에 접속하지 못했어요. 인스턴스가 Running인지, SERVER_IP가 Public IP인지, Security List에 22번 규칙이 있는지 확인해 주세요."; exit 1; }
           echo "SSH=ssh -i $HOME/.ssh/id_deploy -o ServerAliveInterval=30 $SSH_USER@$SERVER_IP" >> "$GITHUB_ENV"
 
       - name: 코드 올리기
