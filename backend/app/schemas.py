@@ -538,6 +538,22 @@ class MindmapStartIn(BaseModel):
     who: str | None = Field(default=None, max_length=200)
 
 
+class MapProblemsIn(BaseModel):
+    node_id: int  # 주제가 될 가지
+    keep_ids: list[int] = Field(default_factory=list, max_length=100)
+    use_ai: bool = False  # 외부 AI 없이 만든 맵이어도 이번 한 번은 보내기로 했나
+
+
+class MapProblem(BaseModel):
+    hmw: str
+    who: str | None = None
+
+
+class MapProblemsOut(BaseModel):
+    problems: list[MapProblem]  # 쓸 만한 것이 없으면 빈 목록
+    needs_ok: bool = False  # 외부 AI 없이 만든 맵이라 보내지 않았다. 사용자가 원하면 use_ai로 다시 부른다
+
+
 class IdeaMapOut(BaseModel):
     """이 주제가 시작된 마인드맵. 가지의 card_id가 있으면 이미 카드로 가져온 것이다."""
 

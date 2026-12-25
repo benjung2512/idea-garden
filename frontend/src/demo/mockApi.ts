@@ -464,6 +464,8 @@ on("POST", "/mindmaps/:id/undo", (m, _b, db, uid) => {
   return mapOut(x);
 });
 on("POST", "/mindmaps/:id/record", (m, _b, db, uid) => ideaOut(db, mapIdea(db, uid, mapRoot(own(db.maps, uid, +m[1], "마인드맵")))));
+// 체험판에는 AI가 없어서 화면이 다른 주제의 예시를 보여 준다
+on("POST", "/mindmaps/:id/problems", () => ({ problems: [], needs_ok: false }));
 on("POST", "/mindmaps/:id/start", (m, b, db, uid) => {
   const x = own(db.maps, uid, +m[1], "마인드맵");
   const topic = x.nodes.find((n: Json) => n.id === b.node_id);

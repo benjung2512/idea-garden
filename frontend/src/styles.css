@@ -1424,6 +1424,15 @@ main {
   color: var(--ink);
   cursor: pointer;
 }
+.example[aria-pressed="true"] {
+  border: 1px solid var(--ink);
+}
+.examples p {
+  margin: 0;
+}
+.examples .ink {
+  color: var(--ink);
+}
 
 /* 체험판: 하루 질문 한도 늘리기 */
 .demo-limit {

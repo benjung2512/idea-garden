@@ -10,7 +10,7 @@ from app.llm.client import AllProvidersFailed
 from app.ml.embedder import FakeEmbedder
 from app.models import QuestionLog
 from app.services.extract import spoken
-from app.services.mindmap import build_map, keywords, words
+from app.services.mindmap import build_map, keywords, problems, words
 from app.services.mindmap.build import segment
 from app.services.mindmap.parse import Node, condense, mark_headings, mend_lines, name_of, sentences, split_turns
 from app.services.mindmap.words import join_lines, split_spoken
@@ -806,3 +806,60 @@ def test_ideas_in_a_skipped_group_can_go_back(client, auth):
 
     plain = client.post("/api/ideas", json={"raw_text": "맵 없는 기록"}, headers=auth).json()
     assert client.get(f"/api/ideas/{plain['id']}/map", headers=auth).json() is None
+
+
+# ---------------- 풀 문제 문장 후보 ----------------
+def test_problem_sentences_come_from_chosen_ideas(client, auth, monkeypatch):
+    m = make(client, auth, "골목 빵집")
+    root = m["nodes"][0]["id"]
+    dawn = add(client, auth, m, root, "새벽 손님은 문 연 가게를 못 찾는다, 문의 010-1234-5678")
+    add(client, auth, m, root, "반죽 온도가 날마다 다르다")
+    sent = []
+    llm = client.app.state.app_state.llm
+    real = llm.generate
+
+    async def spy(prompt, *a):
+        sent.append(prompt.user)
+        return await real(prompt, *a)
+
+    monkeypatch.setattr(llm, "generate", spy)
+    r = client.post(f"/api/mindmaps/{m['id']}/problems", json={"node_id": root, "keep_ids": [dawn]}, headers=auth).json()
+    assert len(r["problems"]) == 1 and "새벽 손님" in r["problems"][0]["hmw"] and not r["needs_ok"]
+    assert "1234" not in sent[0]
+    assert client.post(f"/api/mindmaps/{m['id']}/problems", json={"node_id": 999999}, headers=auth).status_code == 400
+
+
+def test_map_made_without_ai_is_not_sent_until_allowed(client, auth, monkeypatch):
+    async def boom(*a, **k):
+        raise AssertionError("보내면 안 된다")
+
+    plain, named = from_text(client, auth), from_text(client, auth, use_ai=True)
+
+    def ask(m, **body):
+        return client.post(f"/api/mindmaps/{m['id']}/problems", json={"node_id": m["nodes"][0]["id"], **body}, headers=auth).json()
+
+    assert ask(named)["problems"] and ask(plain, use_ai=True)["problems"]
+    monkeypatch.setattr(client.app.state.app_state.llm, "generate", boom)
+    assert ask(plain) == {"problems": [], "needs_ok": True}
+
+
+def test_problem_sentences_fall_back_to_nothing(client, auth, monkeypatch):
+    async def fail(*a, **k):
+        raise AllProvidersFailed(["429"])
+
+    m = make(client, auth, "골목 빵집")
+    monkeypatch.setattr(client.app.state.app_state.llm, "generate", fail)
+    r = client.post(f"/api/mindmaps/{m['id']}/problems", json={"node_id": m["nodes"][0]["id"]}, headers=auth)
+    assert r.json() == {"problems": [], "needs_ok": False}
+
+
+@pytest.mark.parametrize("hmw,ok", [
+    ("어떻게 하면 새벽 손님이 문 연 가게를 찾아 헤매지 않을 수 있을까?", True),
+    ("어떻게 하면 골목 빵집 계획서 문제를 덜 수 있을까?", False),  # 제목만 끼움
+    ("어떻게 하면 우주 비행사가 잠을 잘 잘 수 있을까?", False),  # 맵에 없는 이야기
+    ("어떻게 하면 새벽 손님 300명이 가게를 찾을 수 있을까?", False),  # 없는 숫자
+    ("새벽 손님이 가게를 못 찾는다", False),
+])
+def test_only_grounded_problem_sentences_are_shown(hmw, ok):
+    source = problems.outline([("새벽 손님", "문 연 가게를 못 찾아 헤맨다")])
+    assert bool(problems.pick({"problems": [{"hmw": hmw, "who": "새벽 손님"}]}, "골목 빵집 계획서", source)) is ok

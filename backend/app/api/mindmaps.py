@@ -29,6 +29,8 @@ from app.schemas import (
     MapReturnIn,
     NODE_TEXT_MAX,
     MapFocusesOut,
+    MapProblemsIn,
+    MapProblemsOut,
     MindmapFileIn,
     MindmapIn,
     MindmapOut,
@@ -40,7 +42,7 @@ from app.schemas import (
     NodePatch,
 )
 from app.services import rewards
-from app.services.mindmap import Node, build_map, keywords, near_mains
+from app.services.mindmap import Node, build_map, keywords, near_mains, problems
 from app.services.mindmap.recent import RecentTrees
 from app.services.questions import generate_structured
 
@@ -51,6 +53,7 @@ log = logging.getLogger("mindmap")
 recent = RecentTrees()
 
 MAX_NODES = 300
+PROBLEM_IDEAS = 10  # 문제 문장을 뽑을 때 AI에게 보여 줄 가지 수
 MAX_UNDO = 20  # 맵마다 되돌릴 수 있는 횟수
 NO_AI_NOTICE = "지금은 AI가 바빠서 핵심 키워드 대신 원문에서 줄인 문장으로 만들었어요. 잠시 뒤 다시 넣으면 키워드로 만들 수 있어요."
 DEFAULT_WHO = "이 불편을 겪는 사람"
@@ -381,6 +384,50 @@ def record(map_id: int, db: Session = Depends(get_db), user: User = Depends(curr
 
 
 # ---------------- 더블 다이아몬드로 ----------------
+def ai_was_ok(db: Session, m: Mindmap) -> bool:
+    """이 맵의 글을 외부 AI로 보내도 된다고 했었나. 직접 만든 맵은 가입할 때의 동의를 따른다."""
+    return m.origin != "file" or db.scalar(select(QuestionLog.id).where(
+        QuestionLog.question_type == "map_keywords", QuestionLog.target_id == m.id, QuestionLog.user_id == m.user_id).limit(1)) is not None
+
+
+@router.post("/mindmaps/{map_id}/problems", response_model=MapProblemsOut)
+async def suggest_problems(
+    map_id: int,
+    body: MapProblemsIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+    state: AppState = Depends(get_state),
+):
+    """바로 해결책으로 갈 때 "어떤 문제를 풀고 싶나요?"에 넣어 볼 문장. 고른 가지에서 뽑고, 저장하지 않는다."""
+    m = own_map(db, user, map_id)
+    below = subtree(m, body.node_id)
+    if not below:
+        raise HTTPException(400, "이 마인드맵의 가지가 아니에요")
+    topic, rest = below[0], below[1:]
+    if not body.use_ai and not ai_was_ok(db, m):
+        return MapProblemsOut(problems=[], needs_ok=True)
+    # 주제만 가져가면 위쪽 가지부터 몇 개를 본다
+    chosen = ([n for n in rest if n.id in set(body.keep_ids)] or rest or [topic])[:PROBLEM_IDEAS]
+    outline = problems.outline([(n.text, n.note) for n in chosen])
+    title = keywords.hide_private(topic.text)
+    mains = " / ".join(keywords.hide_private(n.text) for n in rest if n.parent_id == topic.id)
+    try:
+        data, _ = await asyncio.wait_for(
+            generate_structured(
+                db, state, user, "map_problems", "mindmap", m.id,
+                {"topic": title, "mains": mains or "(없음)", "outline": outline},
+                f"생각 {len(chosen)}개",
+                lambda d: None if problems.pick(d, title, outline) else "쓸 만한 문장 없음",
+            ),
+            timeout=state.settings.mindmap_focus_wait_sec,
+        )
+    except Exception as e:  # noqa: BLE001  시간 초과 등
+        log.warning("문제 문장 실패: %s", type(e).__name__)
+        db.rollback()
+        data = None
+    return {"problems": problems.pick(data, title, outline)}
+
+
 @router.post("/mindmaps/{map_id}/start", response_model=MindmapStartOut)
 def start(
     map_id: int,
