@@ -41,7 +41,7 @@ def read_pdf(path: Path, models: Path, progress) -> tuple[str, list[str], str | 
             note = f"글자 정보가 없는 쪽이 {len(blank)}쪽이라 앞에서부터 {len(todo)}쪽만 읽었어요."
     elif len(blank) == len(pdf) and not any(texts):
         raise ExtractError("스캔하거나 손으로 쓴 PDF 같아요. 지금 서버에서는 글자를 고를 수 있는 PDF만 읽을 수 있어요.")
-    return docs.tidy("\n\n".join(texts)), unsure, note, seen
+    return docs.join_pages(texts), unsure, note, seen
 
 
 def run(kind: str, path: Path, models: Path, progress) -> dict:

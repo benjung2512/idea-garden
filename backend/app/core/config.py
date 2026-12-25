@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     budget_alert_ratio: float = 0.8
     llm_timeout_sec: float = 30.0
     mindmap_ai_wait_sec: float = 45.0  # 마인드맵 키워드를 이만큼만 기다리고, 넘으면 AI 없이 만든다
+    mindmap_focus_wait_sec: float = 25.0  # 고를 중점은 이만큼만 기다리고, 넘으면 큰 가지 이름을 보여 준다
 
     # 사용자별 하루 AI 질문 한도 (미정, 설정값)
     daily_ai_question_limit: int = 30

@@ -20,7 +20,8 @@ fixed_questions:        # AI가 모두 실패하거나 비용 상한일 때 순�
 | 파일 | 변수 |
 |---|---|
 | discover.yaml | `topic`, `lens_name`, `lens_goal`, `cards`, `qa` (갈래별 고정 질문은 `fixed_map`) |
-| map_keywords.yaml | `topic`, `focus` (사용자가 적은 보고 싶은 중심, 없으면 "(없음)"), `outline` (임베딩으로 묶은 가지마다 줄인 문장 몇 개) |
+| map_focus.yaml | `topic`, `outline` (map_keywords와 같은 모양) |
+| map_keywords.yaml | `topic`, `focus` (사용자가 고른 중점, 없으면 "(없음)"), `outline` (임베딩으로 묶은 가지마다 줄인 문장 몇 개) |
 | concrete.yaml, revert.yaml, solution_detect.yaml | `card_text` |
 | fivewhys.yaml | `cluster_name`, `statement`, `cards`, `history`, `depth` |
 

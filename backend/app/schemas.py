@@ -474,7 +474,19 @@ class MindmapFileIn(BaseModel):
     text: str = Field(min_length=1, max_length=MINDMAP_TEXT_MAX)
     file_name: str | None = Field(default=None, max_length=200)
     use_ai: bool = False  # 가지마다 줄인 문장 몇 개를 범용 AI에 보내 핵심 키워드를 받는다
-    focus: str | None = Field(default=None, max_length=100)  # 무엇을 중심으로 볼지 ("고객 불편 위주로"). use_ai일 때만 쓴다
+    # /mindmaps/focuses가 준 중점 가운데 사용자가 고른 것
+    focus: str | None = Field(default=None, max_length=200)
+    focus_ids: list[str] = Field(default=[], max_length=20)
+
+
+class MapFocus(BaseModel):
+    label: str
+    about: str | None = None  # 이 중점에 드는 큰 가지들
+    ids: list[str]
+
+
+class MapFocusesOut(BaseModel):
+    focuses: list[MapFocus]
 
 
 class NodeIn(BaseModel):

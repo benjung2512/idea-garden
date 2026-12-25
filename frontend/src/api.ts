@@ -18,6 +18,7 @@ import type {
   WhysSignal,
   Idea,
   Lens,
+  MapFocus,
   Mindmap,
   MindmapSummary,
   Hint,
@@ -137,8 +138,11 @@ export const api = {
   mindmap: (id: number) => req<Mindmap>("GET", `/mindmaps/${id}`),
   createMindmap: (b: { text: string } | { idea_id: number }) => req<Mindmap>("POST", "/mindmaps", b),
   /** 글(다른 AI와의 대화 등)에서 자동으로 만들기 */
-  mindmapFromText: (text: string, file_name: string | undefined, use_ai: boolean, focus?: string) =>
-    req<Mindmap>("POST", "/mindmaps/from-text", { text, file_name, use_ai, focus }),
+  /** 만들기 전에 고를 중점 몇 개 */
+  mindmapFocuses: (text: string, file_name: string | undefined, use_ai: boolean) =>
+    req<{ focuses: MapFocus[] }>("POST", "/mindmaps/focuses", { text, file_name, use_ai }),
+  mindmapFromText: (text: string, file_name: string | undefined, use_ai: boolean, focus?: MapFocus) =>
+    req<Mindmap>("POST", "/mindmaps/from-text", { text, file_name, use_ai, focus: focus?.label, focus_ids: focus?.ids ?? [] }),
   deleteMindmap: (id: number) => req<void>("DELETE", `/mindmaps/${id}`),
   addNode: (id: number, parent_id: number, text: string) => req<Mindmap>("POST", `/mindmaps/${id}/nodes`, { parent_id, text }),
   editNode: (nodeId: number, b: { text?: string; parent_id?: number }) => req<Mindmap>("PATCH", `/mindmap-nodes/${nodeId}`, b),

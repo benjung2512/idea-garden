@@ -181,6 +181,11 @@ _BLOCK_START = re.compile(r"^\s*(#|[-*•·▪◦]\s|\d{1,2}[.)]\s|[가-하][.)]
 _SENTENCE_END = re.compile(r"[.!?。…:：][\"'”’)\]]?$")
 
 
+_HAS_SENTENCE = re.compile(r"[다요죠][.!?]\s")
+# "7.2%", "30만 명", "약 500억 원 (2025년)": 크게 쓴 숫자는 제목이 아니라 내용이다. "1. 시장"이나 "2027년"은 걸리지 않는다
+_FIGURE = re.compile(r"^(?:약|총|최대|최소)?\s*[\d,]+(?:\.\d+)?\s*(?:%|배|[십백천만억조]+\s*\S{0,3}|명|건|개|원|달러)\s*(?:\(.*\))?$")
+_PAGE_NO = re.compile(r"^(?:[-–—\s]*(?P<first>\d{1,4})\b)?.*?(?:\b(?P<last>\d{1,4})[-–—\s]*)?$")
+
 NEW_BLOCK = 9.0  # 다른 덩어리로 넘어갔다는 뜻의 줄 간격
 
 
@@ -209,6 +214,11 @@ def open_pdf(path: Path):
         raise ExtractError("PDF를 열지 못했어요. 암호가 걸렸거나 깨진 파일일 수 있어요.") from e
 
 
+def _is_footnote(box, size: float, before, before_size: float) -> bool:
+    """앞 글자 오른쪽 위에 작게 붙은 숫자(각주 번호)인가."""
+    return size <= 0.8 * before_size and -1 <= box[0] - before[2] <= before_size and 0.2 * before_size <= box[1] - before[1] <= before_size
+
+
 def _pdf_lines(page) -> list[tuple[str, float, float]]:
     """한 쪽에서 눈에 보이는 줄들: (글, 오른쪽 끝, 앞줄과의 간격/글자 높이).
 
@@ -221,6 +231,7 @@ def _pdf_lines(page) -> list[tuple[str, float, float]]:
     try:
         chars: list[tuple[int, tuple | None, float]] = []  # 글자, 자리(띄어쓰기·줄바꿈은 없음), 크기
         matrix = pdfium_c.FS_MATRIX()
+        last = None  # 앞 글자의 (자리, 크기)
         for i in range(tp.count_chars()):
             code = pdfium_c.FPDFText_GetUnicode(tp, i)
             if code in (10, 13) or chr(code).isspace():
@@ -230,7 +241,11 @@ def _pdf_lines(page) -> list[tuple[str, float, float]]:
             x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
             if left <= x <= right and bottom <= y <= top:
                 scale = (matrix.c**2 + matrix.d**2) ** 0.5 if pdfium_c.FPDFText_GetMatrix(tp, i, matrix) else 1.0
-                chars.append((code, box, round(pdfium_c.FPDFText_GetFontSize(tp, i) * scale, 1)))
+                size = round(pdfium_c.FPDFText_GetFontSize(tp, i) * scale, 1)
+                if last and chr(code).isdigit() and _is_footnote(box, size, *last):
+                    continue
+                chars.append((code, box, size))
+                last = (box, size)
     finally:
         tp.close()
 
@@ -240,6 +255,7 @@ def _pdf_lines(page) -> list[tuple[str, float, float]]:
     lines: list[tuple[str, float, float]] = []
     prev = None  # 앞줄의 (왼쪽, 아래, 오른쪽, 위)
     title = 0.0  # 앞줄이 제목이었으면 그 글자 크기
+    title_right = 0.0  # 그 줄의 오른쪽 끝
     apart = False  # 표 다음 줄인가
     codes: list[int] = []
     boxes: list[tuple] = []
@@ -247,7 +263,7 @@ def _pdf_lines(page) -> list[tuple[str, float, float]]:
     where = None  # 지금 읽는 (표, 칸)
 
     def flush():
-        nonlocal prev, title, apart
+        nonlocal prev, title, title_right, apart
         # 이모지처럼 두 칸으로 나뉘어 온 글자를 다시 붙인다
         text = "".join(map(chr, codes)).encode("utf-16", "surrogatepass").decode("utf-16", "ignore").strip()
         if text and boxes and where:
@@ -265,15 +281,20 @@ def _pdf_lines(page) -> list[tuple[str, float, float]]:
                 if y0 >= prev[3] or x0 > prev[2] or x1 < prev[0]:  # 위로 올라갔거나 옆 덩어리로 옮겨 감
                     gap = NEW_BLOCK
             size = sorted(at)[len(at) // 2]
-            if sizes[body] >= 40 and size >= body * TITLE_SIZE and len(text) <= 60 and not _SENTENCE_END.search(text):
-                if title == size and gap <= 1.6:  # 두 줄로 나뉜 제목
+            big = sizes[body] >= 40 and size >= body * TITLE_SIZE
+            goes_on = big and title == size and gap <= 1.6
+            whole = join_lines(lines[-1][0].lstrip("# "), text) if goes_on else text
+            if big and len(whole) <= 60 and not _SENTENCE_END.search(text) and not _HAS_SENTENCE.search(whole) and not _FIGURE.match(text):
+                if goes_on:  # 두 줄로 나뉜 제목
                     lines[-1] = (join_lines(lines[-1][0], text), 0.0, lines[-1][2])
                 else:
                     level = 1 if size >= body * 1.7 else 2 if size >= body * 1.3 else 3
                     lines.append(("#" * level + " " + text, 0.0, NEW_BLOCK))
-                title = size
+                title, title_right = size, x1
             else:
-                lines.append((text, x1, NEW_BLOCK if title else gap))
+                if goes_on:  # 제목인 줄 알았던 앞줄이 큰 글자로 쓴 머리말의 첫 줄이었다
+                    lines[-1] = (lines[-1][0].lstrip("# "), title_right, NEW_BLOCK)
+                lines.append((text, x1, NEW_BLOCK if title and not goes_on else gap))
                 title = 0.0
             prev, apart = (x0, y0, x1, y1), False
         codes.clear()
@@ -297,6 +318,27 @@ def _pdf_lines(page) -> list[tuple[str, float, float]]:
         at.append(size)
     flush()
     return [(line if isinstance(line, str) else _table_text(line), r, gap) for line, r, gap in lines]
+
+
+def join_pages(pages: list[str]) -> str:
+    """쪽들을 잇는다. 쪽마다 되풀이되는 머리말·꼬리말과 쪽 번호를 빼고, 표지의 큰 글자를 문서 제목으로 올린다."""
+    split = [p.split("\n") for p in pages]
+    for edge in (0, -1):
+        at = {i: lines[edge].strip() for i, lines in enumerate(split) if lines[edge].strip() and len(lines[edge]) <= 80}
+        same = Counter(at.values())
+        # 쪽 번호: 쪽이 넘어갈 때마다 1씩 느는 수
+        step = Counter(int(n) - i for i, t in at.items() for n in set(_PAGE_NO.match(t).groups()) - {None})
+        for i, t in at.items():
+            numbered = any(step[int(n) - i] >= 3 for n in set(_PAGE_NO.match(t).groups()) - {None})
+            if numbered or same[t] >= 3:
+                del split[i][edge]
+    texts = [tidy("\n".join(lines)) for lines in split]
+    cover = texts[0] if texts else ""
+    lines = [line.lstrip("# ") for line in cover.split("\n") if line.strip()]
+    chapters = sum(bool(re.search(r"^# ", t, re.MULTILINE)) for t in texts[1:])
+    if lines and len(cover) <= 200 and len(lines[0]) <= 40 and not _SENTENCE_END.search(lines[0]) and "|" not in cover and chapters >= 2:
+        texts = [f"# {lines[0]}\n\n{' · '.join(lines[1:])}", *(re.sub(r"^(#{1,5} )", r"#\1", t, flags=re.MULTILINE) for t in texts[1:])]
+    return tidy("\n\n".join(texts))
 
 
 def table_rows(rows: list[list[str]]) -> str:
