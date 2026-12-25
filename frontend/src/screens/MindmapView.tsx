@@ -1,22 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../api";
 import type { Idea, MapNode, Mindmap } from "../types";
-import { Choice, Focus, Loading } from "../components/Focus";
-import { foldDeep, foldedKey } from "../mapfold";
+import { Loading } from "../components/Focus";
+import { below, foldDeep, foldedKey, kidsOf } from "../mapfold";
 import { hasSaved, saveNow, useSaved } from "../resume";
+import StartFromMap from "./StartFromMap";
 
 const UNDO = { add: "더하기 되돌리기", edit: "고치기 되돌리기", move: "옮기기 되돌리기", delete: "지우기 되돌리기" };
 
 const MANY = 30; // 가지가 이보다 많으면 깊은 곳은 접어서 연다
 
-type Kids = Map<number | null, MapNode[]>;
-
-function below(kids: Kids, id: number): MapNode[] {
-  return (kids.get(id) ?? []).flatMap((n) => [n, ...below(kids, n.id)]);
-}
-
 /** 마인드맵 하나: 가지를 누르면 아래에서 더하고 고친다. 언제든 원하는 가지로 더블 다이아몬드를 시작한다. */
-export default function MindmapView({ id, onBack, onStart }: { id: number; onBack: () => void; onStart: (idea: Idea) => void }) {
+export default function MindmapView({
+  id,
+  onBack,
+  onStart,
+  onRecord,
+}: {
+  id: number;
+  onBack: () => void;
+  onStart: (idea: Idea) => void;
+  onRecord: () => void; // 기록하기 화면으로
+}) {
   const [map, setMap] = useState<Mindmap | null>(null);
   const [picked, setPicked] = useState<number | null>(null);
   const [first] = useState(() => !hasSaved(foldedKey(id))); // 이 기기에서 처음 여는 맵
@@ -41,11 +46,7 @@ export default function MindmapView({ id, onBack, onStart }: { id: number; onBac
     );
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const kids: Kids = useMemo(() => {
-    const k: Kids = new Map();
-    map?.nodes.forEach((n) => k.set(n.parent_id, [...(k.get(n.parent_id) ?? []), n]));
-    return k;
-  }, [map]);
+  const kids = useMemo(() => kidsOf(map?.nodes ?? []), [map]);
 
   if (!map) return <Loading text="마인드맵을 여는 중…" />;
   const root = kids.get(null)![0];
@@ -91,6 +92,19 @@ export default function MindmapView({ id, onBack, onStart }: { id: number; onBac
     }
   }
 
+  /** 기록하기 화면에 다른 기록과 나란히 남기고 그리로 간다 */
+  async function record() {
+    setBusy(true);
+    setError("");
+    try {
+      if (!root.idea_id) await api.recordMindmap(map!.id);
+      onRecord();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "기록에 남기지 못했어요. 잠시 뒤 다시 해 주세요.");
+      setBusy(false);
+    }
+  }
+
   async function undo() {
     setBusy(true);
     setError("");
@@ -117,7 +131,7 @@ export default function MindmapView({ id, onBack, onStart }: { id: number; onBac
     }
   }
 
-  if (starting) return <StartFromMap map={map} topic={node} branches={below(kids, node.id)} onClose={() => setStarting(false)} onStart={onStart} />;
+  if (starting) return <StartFromMap map={map} topic={node} closeLabel="마인드맵으로" onClose={() => setStarting(false)} onStart={onStart} />;
 
   const branch = (n: MapNode, depth: number) => {
     const cs = kids.get(n.id) ?? [];
@@ -259,134 +273,18 @@ export default function MindmapView({ id, onBack, onStart }: { id: number; onBac
                   </button>
                 </>
               )}
+              {node.id === root.id && (
+                <button className="link small" disabled={busy} onClick={record}>
+                  {root.idea_id ? "기록에서 보기" : "기록에 남기기"}
+                </button>
+              )}
               <button className="primary mm-start" onClick={() => setStarting(true)}>
-                이 생각 키우기
+                {node.id === root.id ? "이 마인드맵 키우기" : "이 생각 키우기"}
               </button>
             </div>
           </>
         )}
       </div>
     </section>
-  );
-}
-
-/** 더블 다이아몬드로 넘어가기: 가져갈 가지를 고르고, 첫 번째 다이아부터 할지 바로 두 번째로 갈지 사용자가 고른다. */
-function StartFromMap({
-  map,
-  topic,
-  branches,
-  onClose,
-  onStart,
-}: {
-  map: Mindmap;
-  topic: MapNode;
-  branches: MapNode[];
-  onClose: () => void;
-  onStart: (idea: Idea) => void;
-}) {
-  // 내가 쓴 생각은 미리 골라 두고, AI가 한 말은 직접 고른 것만 가져간다
-  const [keep, setKeep] = useState<Set<number>>(() => new Set(branches.filter((b) => b.source !== "ai").slice(0, 100).map((b) => b.id)));
-  const [step, setStep] = useState<"pick" | "where" | "problem">(branches.length ? "pick" : "where");
-  const [hmw, setHmw] = useState("");
-  const [who, setWho] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  async function go(to: "discover" | "develop") {
-    setBusy(true);
-    setError("");
-    try {
-      const r = await api.startFromMap(map.id, { node_id: topic.id, keep_ids: [...keep], to, ...(to === "develop" ? { hmw_text: hmw.trim(), who: who.trim() || undefined } : {}) });
-      // 키우기 화면이 고른 다이아에서 열리도록
-      saveNow(`idea-${r.idea.id}-stage`, to === "develop" ? "grow" : "discover");
-      if (r.definition_id) saveNow(`idea-${r.idea.id}-def`, r.definition_id);
-      onStart(r.idea);
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "시작하지 못했어요. 잠시 뒤 다시 해 주세요.");
-      setBusy(false);
-    }
-  }
-
-  const back = (to: () => void, label: string) => (
-    <button className="link small" onClick={to}>
-      {label}
-    </button>
-  );
-  const err = error && (
-    <p className="error" role="alert">
-      {error}
-    </p>
-  );
-
-  if (step === "pick")
-    return (
-      <Focus
-        kicker={topic.text}
-        title="어떤 생각을 가져갈까요?"
-        sub="고른 가지는 카드가 되어 따라가요. 나머지는 마인드맵에 그대로 있어요."
-        links={
-          <>
-            {back(() => setKeep(new Set(branches.slice(0, 100).map((b) => b.id))), "모두 고르기")}
-            {back(() => setKeep(new Set()), "모두 빼기")}
-            {back(onClose, "마인드맵으로")}
-          </>
-        }
-      >
-        <div className="mm-picks">
-          {branches.map((b) => (
-            <label key={b.id} className="check">
-              <input
-                type="checkbox"
-                checked={keep.has(b.id)}
-                onChange={() =>
-                  setKeep((k) => {
-                    const n = new Set(k);
-                    if (!n.delete(b.id)) n.add(b.id);
-                    return n;
-                  })
-                }
-              />
-              <span>
-                {b.text} {b.source === "ai" && <span className="badge">AI가 한 말</span>}
-              </span>
-            </label>
-          ))}
-        </div>
-        <button className="primary wide" disabled={keep.size > 100} onClick={() => setStep("where")}>
-          {keep.size > 100 ? "100개까지 가져갈 수 있어요" : keep.size ? `${keep.size}개 가져가기` : "주제만 가져가기"}
-        </button>
-      </Focus>
-    );
-
-  if (step === "where")
-    return (
-      <Focus kicker={topic.text} title="어디서부터 이어 갈까요?" links={back(branches.length ? () => setStep("pick") : onClose, "뒤로")}>
-        <Choice hint="문제를 더 넓게 보고, 묶어서 정의해요" onClick={() => !busy && go("discover")}>
-          문제를 더 살펴보기
-        </Choice>
-        <Choice hint="발견과 정의를 건너뛰고 두 번째 다이아로 가요" onClick={() => setStep("problem")}>
-          바로 해결책 떠올리기
-        </Choice>
-        {err}
-      </Focus>
-    );
-
-  return (
-    <Focus
-      kicker={topic.text}
-      title="어떤 문제를 풀고 싶나요?"
-      sub="해결책을 떠올릴 때 계속 보일 한 문장이에요. 발견과 정의는 나중에 언제든 돌아가서 할 수 있어요."
-      links={back(() => setStep("where"), "뒤로")}
-    >
-      <button type="button" className="example" onClick={() => setHmw(`어떻게 하면 "${topic.text}" 문제를 덜 수 있을까?`)}>
-        <span className="muted small">예시</span> 어떻게 하면 "{topic.text}" 문제를 덜 수 있을까?
-      </button>
-      <textarea rows={3} autoFocus value={hmw} maxLength={500} aria-label="풀고 싶은 문제" placeholder="어떻게 하면 …할 수 있을까?" onChange={(e) => setHmw(e.target.value)} />
-      <input value={who} maxLength={200} aria-label="누구의 문제인지" placeholder="누구의 문제인가요? (비워도 돼요)" onChange={(e) => setWho(e.target.value)} />
-      {err}
-      <button className="primary wide" disabled={busy || !hmw.trim()} onClick={() => go("develop")}>
-        해결책 떠올리러 가기
-      </button>
-    </Focus>
   );
 }

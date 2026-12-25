@@ -311,6 +311,7 @@ on("GET", "/auth/me", (_m, _b, db, uid) => {
 // 메인 기록 → 하나 골라 키우기
 const ideaOut = (db: DB, i: Json) => {
   const cids = db.clusters.filter((c) => c.idea_id === i.id).map((c) => c.id);
+  const map = db.maps.find((m) => mapRoot(m).idea_id === i.id);
   return {
     id: i.id,
     raw_text: i.raw_text,
@@ -321,6 +322,8 @@ const ideaOut = (db: DB, i: Json) => {
     origin_idea_id: i.origin_idea_id ?? null,
     origin_stage: i.origin_stage ?? null,
     origin_text: i.origin_idea_id ? db.ideas.find((x) => x.id === i.origin_idea_id)?.raw_text ?? null : null,
+    map_id: map?.id ?? null,
+    map_branches: map ? map.nodes.length - 1 : 0,
     created_at: i.created_at,
   };
 };
@@ -382,6 +385,21 @@ const mapOut = (m: Json) => ({ ...mapSummary(m), file_name: null, nodes: m.nodes
 const mapRemember = (m: Json, kind: string) => (m.edits = [...(m.edits ?? []), { kind, nodes: m.nodes.map((n: Json) => ({ ...n })) }].slice(-20));
 const mapNode = (db: DB, parent_id: number | null, text: string, idea_id: number | null = null) => ({ id: id(db), parent_id, text: text.trim(), note: null, source: "user", idea_id, card_id: null });
 const mapSubtree = (m: Json, nid: number): number[] => [nid, ...m.nodes.filter((n: Json) => n.parent_id === nid).flatMap((n: Json) => mapSubtree(m, n.id))];
+/** 이 가지에 이어진 기록. 없으면 하나 남긴다 */
+function mapIdea(db: DB, uid: number, n: Json): Json {
+  let idea = db.ideas.find((i) => i.id === n.idea_id);
+  if (!idea) {
+    idea = { id: id(db), user_id: uid, raw_text: n.text, growing_since: null, origin_idea_id: null, origin_stage: null, created_at: now() };
+    db.ideas.push(idea);
+    n.idea_id = idea.id;
+  }
+  return idea;
+}
+/** 중심 주제를 고치면 남긴 기록의 이름도 따라간다 */
+function mapRetitle(db: DB, n: Json, text: string) {
+  const idea = n.parent_id === null && db.ideas.find((i) => i.id === n.idea_id);
+  if (idea && !idea.growing_since && idea.raw_text === n.text) idea.raw_text = text;
+}
 function mapOfNode(db: DB, uid: number, nid: number): [Json, Json] {
   const m = db.maps.find((x) => x.user_id === uid && x.nodes.some((n: Json) => n.id === nid));
   if (!m) throw notFound("가지");
@@ -414,6 +432,7 @@ on("PATCH", "/mindmap-nodes/:id", (m, b, db, uid) => {
   const [x, n] = mapOfNode(db, uid, +m[1]);
   if (b.text && b.text.trim() !== n.text) {
     mapRemember(x, "edit");
+    mapRetitle(db, n, b.text.trim());
     n.text = b.text.trim();
   }
   if (b.parent_id && b.parent_id !== n.parent_id) {
@@ -437,22 +456,19 @@ on("POST", "/mindmaps/:id/undo", (m, _b, db, uid) => {
   const x = own(db.maps, uid, +m[1], "마인드맵");
   const last = x.edits?.pop();
   if (!last) throw new DemoError(400, "되돌릴 것이 없어요");
+  mapRetitle(db, mapRoot(x), mapRoot(last).text);
   x.nodes = last.nodes.map((n: Json) => {
     const cur = x.nodes.find((y: Json) => y.id === n.id); // 그사이 시작한 주제는 그대로 둔다
     return cur ? { ...n, idea_id: cur.idea_id, card_id: cur.card_id } : n;
   });
   return mapOut(x);
 });
+on("POST", "/mindmaps/:id/record", (m, _b, db, uid) => ideaOut(db, mapIdea(db, uid, mapRoot(own(db.maps, uid, +m[1], "마인드맵")))));
 on("POST", "/mindmaps/:id/start", (m, b, db, uid) => {
   const x = own(db.maps, uid, +m[1], "마인드맵");
   const topic = x.nodes.find((n: Json) => n.id === b.node_id);
   if (b.to === "develop" && !b.hmw_text?.trim()) throw new DemoError(400, "어떤 문제를 풀지 한 문장으로 적어 주세요");
-  let idea = db.ideas.find((i) => i.id === topic.idea_id);
-  if (!idea) {
-    idea = { id: id(db), user_id: uid, raw_text: topic.text, growing_since: null, origin_idea_id: null, origin_stage: null, created_at: now() };
-    db.ideas.push(idea);
-    topic.idea_id = idea.id;
-  }
+  const idea = mapIdea(db, uid, topic);
   idea.growing_since ??= now();
   const wanted = [topic, ...x.nodes.filter((n: Json) => b.keep_ids.includes(n.id))];
   const ids = wanted.map((n: Json) => {

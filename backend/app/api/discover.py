@@ -17,7 +17,7 @@ from app.core.db import get_db
 from app.core.limits import check_daily_limit
 from app.core.security import current_user
 from app.deps import AppState
-from app.models import Cluster, ClusterMember, Idea, ProblemCard, ProblemDefinition, QuestionLog, User
+from app.models import Cluster, ClusterMember, Idea, MindmapNode, ProblemCard, ProblemDefinition, QuestionLog, User
 from app.services import new_area, rewards
 from app.schemas import CardOut, DiscoverAskIn, IdeaIn, IdeaOut, IdeaPatch, MemoIn, ProblemCardIn, QuestionOut, RevertIn
 from app.services.questions import ask, classify_solution_form
@@ -31,6 +31,9 @@ def idea_out(db: Session, idea: Idea) -> IdeaOut:
 
     cluster_ids = select(Cluster.id).where(Cluster.idea_id == idea.id)
     origin = db.get(Idea, idea.origin_idea_id) if idea.origin_idea_id else None
+    map_id = db.scalar(
+        select(MindmapNode.mindmap_id).where(MindmapNode.idea_id == idea.id, MindmapNode.parent_id.is_(None)).order_by(MindmapNode.id).limit(1)
+    )
     return IdeaOut(
         id=idea.id,
         raw_text=idea.raw_text,
@@ -45,6 +48,8 @@ def idea_out(db: Session, idea: Idea) -> IdeaOut:
         origin_idea_id=idea.origin_idea_id,
         origin_stage=idea.origin_stage,
         origin_text=origin.raw_text if origin else None,
+        map_id=map_id,
+        map_branches=count(select(func.count(MindmapNode.id)).where(MindmapNode.mindmap_id == map_id)) - 1 if map_id else 0,
         created_at=idea.created_at,
     )
 

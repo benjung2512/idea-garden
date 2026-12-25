@@ -734,3 +734,40 @@ def test_misheard_words_can_be_fixed_only_in_spoken_text():
         return root.children[0].title
 
     assert named(True) == "길쭉한 바게트" and named(False) != "길쭉한 바게트"
+
+
+# ---------------- 기록하기와 잇기 ----------------
+def test_map_goes_to_records_once(client, auth):
+    m = client.post("/api/mindmaps/from-text", json={"text": ESSAY}, headers=auth).json()
+    url = f"/api/mindmaps/{m['id']}"
+    idea = client.post(f"{url}/record", headers=auth).json()
+    assert idea["raw_text"] == m["title"] and idea["map_id"] == m["id"] and idea["map_branches"] == m["node_count"] - 1
+    assert idea["growing_since"] is None
+    assert client.post(f"{url}/record", headers=auth).json()["id"] == idea["id"]
+    listed = client.get("/api/ideas", headers=auth).json()
+    assert [i["map_id"] for i in listed if i["id"] == idea["id"]] == [m["id"]]
+
+    def name():
+        return client.get(f"/api/ideas/{idea['id']}", headers=auth).json()["raw_text"]
+
+    root = m["nodes"][0]["id"]
+    client.patch(f"/api/mindmap-nodes/{root}", json={"text": "새 이름"}, headers=auth)
+    assert name() == "새 이름"  # 중심 주제를 고치면 기록도 따라간다
+    client.post(f"{url}/undo", headers=auth)
+    assert name() == m["title"]
+
+    client.delete(f"/api/ideas/{idea['id']}", headers=auth)  # 기록에서 빼도 맵은 남는다
+    assert client.get(url, headers=auth).status_code == 200
+    again = client.post(f"{url}/record", headers=auth).json()
+
+    # 맵 전체로 두 번째 다이아에 바로 간다
+    keep = [n["id"] for n in m["nodes"][1:]]
+    r = client.post(f"{url}/start", json={"node_id": root, "keep_ids": keep, "to": "develop", "hmw_text": "어떻게 하면 될까?"}, headers=auth).json()
+    assert r["idea"]["id"] == again["id"] and r["definition_id"] and r["idea"]["card_count"] == len(keep) + 1
+
+
+def test_branch_topic_is_not_the_whole_map(client, auth):
+    m = client.post("/api/mindmaps/from-text", json={"text": ESSAY}, headers=auth).json()
+    r = client.post(f"/api/mindmaps/{m['id']}/start", json={"node_id": m["nodes"][1]["id"]}, headers=auth).json()
+    assert r["idea"]["map_id"] is None
+    assert client.post("/api/mindmaps/999999/record", headers=auth).status_code == 404

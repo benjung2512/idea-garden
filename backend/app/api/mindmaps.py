@@ -24,6 +24,7 @@ from app.core.security import current_user
 from app.deps import AppState
 from app.models import Cluster, ClusterMember, Idea, Mindmap, MindmapEdit, MindmapNode, ProblemCard, ProblemDefinition, QuestionLog, User
 from app.schemas import (
+    IdeaOut,
     NODE_TEXT_MAX,
     MapFocusesOut,
     MindmapFileIn,
@@ -105,6 +106,26 @@ def snapshot(n: MindmapNode) -> dict:
         "id": n.id, "parent_id": n.parent_id, "position": n.position, "text": n.text, "note": n.note,
         "source": n.source, "idea_id": n.idea_id, "card_id": n.card_id,
     }
+
+
+def idea_for(db: Session, state: AppState, user: User, n: MindmapNode) -> Idea:
+    """이 가지에 이어진 기록. 없으면 가지의 글로 하나 남긴다."""
+    idea = db.get(Idea, n.idea_id) if n.idea_id else None
+    if idea is None:
+        idea = Idea(user_id=user.id, raw_text=n.text)
+        db.add(idea)
+        db.flush()
+        n.idea_id = idea.id
+        if n.source == "user":  # 직접 쓴 생각만 기록 리워드 (하루 상한은 그대로)
+            rewards.grant_for_idea(db, state.settings, user.id, idea.id)
+    return idea
+
+
+def retitle_record(db: Session, n: MindmapNode, before: str) -> None:
+    """중심 주제를 고치면 기록하기에 남긴 이름도 따라간다. 키우기 시작했거나 기록을 따로 고쳤으면 그대로 둔다."""
+    idea = db.get(Idea, n.idea_id) if n.parent_id is None and n.idea_id else None
+    if idea is not None and idea.growing_since is None and idea.raw_text == before:
+        idea.raw_text = n.text
 
 
 def remember(m: Mindmap, kind: str, nodes: list[dict]) -> None:
@@ -302,6 +323,7 @@ def edit_node(node_id: int, body: NodePatch, db: Session = Depends(get_db), user
         n.position = last_position(db, body.parent_id)
         n.parent_id = body.parent_id
     if snapshot(n) != before:
+        retitle_record(db, n, before["text"])
         remember(n.mindmap, "edit" if n.text != before["text"] else "move", [before])
     db.commit()
     return map_out(db, n.mindmap)
@@ -338,11 +360,22 @@ def undo(map_id: int, db: Session = Depends(get_db), user: User = Depends(curren
     else:
         old = last.nodes[0]
         n = db.get(MindmapNode, old["id"])
+        text = n.text
         for key in ("text", "source", "parent_id", "position"):  # 그사이 시작한 주제는 그대로 둔다
             setattr(n, key, old[key])
+        retitle_record(db, n, text)
     m.edits.remove(last)
     db.commit()
     return map_out(db, m)
+
+
+# ---------------- 기록하기로 ----------------
+@router.post("/mindmaps/{map_id}/record", response_model=IdeaOut)
+def record(map_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), state: AppState = Depends(get_state)):
+    """마인드맵을 기록하기 화면에 남긴다. 여러 번 불러도 기록은 하나다."""
+    idea = idea_for(db, state, user, root_of(own_map(db, user, map_id)))
+    db.commit()
+    return idea_out(db, idea)
 
 
 # ---------------- 더블 다이아몬드로 ----------------
@@ -370,14 +403,7 @@ def start(
     if body.to == "develop" and not hmw:
         raise HTTPException(400, "어떤 문제를 풀지 한 문장으로 적어 주세요")
 
-    idea = db.get(Idea, topic.idea_id) if topic.idea_id else None
-    if idea is None:
-        idea = Idea(user_id=user.id, raw_text=topic.text)
-        db.add(idea)
-        db.flush()
-        topic.idea_id = idea.id
-        if topic.source == "user":  # 직접 쓴 생각만 기록 리워드 (하루 상한은 그대로)
-            rewards.grant_for_idea(db, state.settings, user.id, idea.id)
+    idea = idea_for(db, state, user, topic)
     if idea.growing_since is None:
         idea.growing_since = datetime.now(timezone.utc)
 

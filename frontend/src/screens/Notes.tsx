@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import type { DueTest, Idea, Mission, Stage } from "../types";
+import type { DueTest, Idea, Mindmap, Mission, Stage } from "../types";
 import { STAGE_KO } from "../types";
 import { Focus } from "../components/Focus";
+import StartFromMap from "./StartFromMap";
 
 /** 메인: 앱을 열면 바로 빈 입력창. 불편함·아이디어를 자유롭게 쌓아 두고, 키우고 싶은 하나를 고른다. */
 export default function Notes({ onGrow, onMap }: { onGrow: (idea: Idea) => void; onMap: (mapId: number) => void }) {
@@ -10,6 +11,7 @@ export default function Notes({ onGrow, onMap }: { onGrow: (idea: Idea) => void;
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [starting, setStarting] = useState<number | null>(null);
+  const [mapStart, setMapStart] = useState<Mindmap | null>(null); // 마인드맵이 있는 기록을 키울 때: 어느 다이아부터 갈지 고르는 중
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const [due, setDue] = useState<DueTest[]>([]);
@@ -45,6 +47,7 @@ export default function Notes({ onGrow, onMap }: { onGrow: (idea: Idea) => void;
   async function grow(idea: Idea) {
     setStarting(idea.id);
     try {
+      if (!idea.growing_since && idea.map_id) return setMapStart(await api.mindmap(idea.map_id));
       onGrow(idea.growing_since ? idea : await api.grow(idea.id));
     } finally {
       setStarting(null);
@@ -60,6 +63,19 @@ export default function Notes({ onGrow, onMap }: { onGrow: (idea: Idea) => void;
       setStarting(null);
     }
   }
+
+  if (mapStart)
+    return (
+      <section>
+        <StartFromMap
+          map={mapStart}
+          topic={mapStart.nodes.find((n) => n.parent_id === null)!}
+          closeLabel="기록하기로"
+          onClose={() => setMapStart(null)}
+          onStart={onGrow}
+        />
+      </section>
+    );
 
   // 해 볼 일: 한 장씩
   const todos = [
@@ -149,6 +165,12 @@ export default function Notes({ onGrow, onMap }: { onGrow: (idea: Idea) => void;
                 ✨ "{i.origin_text}" {STAGE_KO[i.origin_stage as Stage] ?? ""} 중에 떠오름
               </p>
             )}
+            {i.map_id && (
+              <button className="note-map" disabled={starting === i.id} onClick={() => onMap(i.map_id!)}>
+                <span>마인드맵{i.map_branches ? ` · 가지 ${i.map_branches}개` : ""}</span>
+                <span aria-hidden>→</span>
+              </button>
+            )}
             <div className="note-foot">
               {i.growing_since ? (
                 <span className="badge">키우는 중</span>
@@ -160,12 +182,16 @@ export default function Notes({ onGrow, onMap }: { onGrow: (idea: Idea) => void;
                     setIdeas((xs) => xs.filter((x) => x.id !== i.id));
                   }}
                 >
-                  지우기
+                  {i.map_id ? "기록에서 빼기" : "지우기"}
                 </button>
               )}
               {i.growing_since ? (
                 <button className="ghost" disabled={starting === i.id} onClick={() => grow(i)}>
                   이어서 키우기
+                </button>
+              ) : i.map_id ? (
+                <button className="ghost" disabled={starting === i.id} onClick={() => grow(i)}>
+                  키우기
                 </button>
               ) : (
                 <span className="note-go">
