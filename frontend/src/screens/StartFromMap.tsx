@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../api";
-import type { Idea, MapNode, Mindmap } from "../types";
+import type { Idea, MapNode, MapProblem, Mindmap } from "../types";
 import { Choice, Focus } from "../components/Focus";
+import ProblemIdeas from "../components/ProblemIdeas";
 import MapPicker from "../components/MapPicker";
 import { CARRY_MAX, below, kidsOf } from "../mapfold";
 import { saveNow } from "../resume";
@@ -27,6 +28,8 @@ export default function StartFromMap({
   const [step, setStep] = useState<"pick" | "where" | "problem">(many ? "pick" : "where");
   const [hmw, setHmw] = useState("");
   const [who, setWho] = useState("");
+  const [before, setBefore] = useState<{ hmw: string; who: string } | null>(null); // 예시를 누르기 전에 직접 쓴 글
+  const typed = useRef(false); // 지금 글이 직접 쓰거나 고친 글인가
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -43,6 +46,14 @@ export default function StartFromMap({
       setError(e instanceof ApiError ? e.message : "시작하지 못했어요. 잠시 뒤 다시 해 주세요.");
       setBusy(false);
     }
+  }
+
+  /** 예시로 채운다. 직접 쓴 글이 있었으면 되돌릴 수 있게 남겨 둔다. */
+  function fill(p: MapProblem) {
+    if (typed.current && hmw.trim()) setBefore({ hmw, who });
+    typed.current = false;
+    setHmw(p.hmw);
+    setWho(p.who ?? "");
   }
 
   const back = (to: () => void, label: string) => (
@@ -98,15 +109,35 @@ export default function StartFromMap({
 
   return (
     <Focus
-      kicker={topic.text}
       title="어떤 문제를 풀고 싶나요?"
-      sub="해결책을 떠올릴 때 계속 보일 한 문장이에요. 문제 찾기는 나중에 언제든 돌아가서 할 수 있어요."
+      sub="누가, 어떤 때, 무엇이 불편한지 한 문장으로 적어요. 해결책을 떠올리는 동안 계속 보여요."
       links={back(() => setStep("where"), "뒤로")}
     >
-      <button type="button" className="example" onClick={() => setHmw(`어떻게 하면 "${topic.text}" 문제를 덜 수 있을까?`)}>
-        <span className="muted small">예시</span> 어떻게 하면 "{topic.text}" 문제를 덜 수 있을까?
-      </button>
-      <textarea rows={3} autoFocus value={hmw} maxLength={500} aria-label="풀고 싶은 문제" placeholder="어떻게 하면 …할 수 있을까?" onChange={(e) => setHmw(e.target.value)} />
+      <ProblemIdeas map={map} topic={topic} keep={keep} chosen={hmw} onPick={fill} />
+      <textarea
+        rows={3}
+        value={hmw}
+        maxLength={500}
+        aria-label="풀고 싶은 문제"
+        placeholder="어떻게 하면 …할 수 있을까?"
+        onChange={(e) => {
+          typed.current = true;
+          setHmw(e.target.value);
+        }}
+      />
+      {before && (
+        <button
+          className="link small"
+          onClick={() => {
+            typed.current = true;
+            setHmw(before.hmw);
+            setWho(before.who);
+            setBefore(null);
+          }}
+        >
+          내가 쓰던 글로 되돌리기
+        </button>
+      )}
       <input value={who} maxLength={200} aria-label="누구의 문제인지" placeholder="누구의 문제인가요? (비워도 돼요)" onChange={(e) => setWho(e.target.value)} />
       {err}
       <button className="primary wide" disabled={busy || !hmw.trim()} onClick={() => go("develop")}>

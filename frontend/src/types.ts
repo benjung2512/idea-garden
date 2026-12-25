@@ -244,6 +244,17 @@ export interface MapFocus {
   about: string | null;
   ids: string[];
 }
+/** 풀 문제 문장 후보 */
+export interface MapProblem {
+  hmw: string;
+  who: string | null;
+}
+export interface MapProblems {
+  /** 고른 생각이 어떤 내용인지 한두 문장 */
+  about: string | null;
+  problems: MapProblem[];
+  needs_ok: boolean;
+}
 export interface MindmapSummary {
   id: number;
   title: string;

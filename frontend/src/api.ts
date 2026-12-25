@@ -20,6 +20,7 @@ import type {
   IdeaMap,
   Lens,
   MapFocus,
+  MapProblems,
   Mindmap,
   MindmapSummary,
   Hint,
@@ -157,6 +158,9 @@ export const api = {
   returnToMap: (ideaId: number, node_ids: number[]) => req<IdeaMap>("POST", `/ideas/${ideaId}/map/return`, { node_ids }),
   /** 기록하기 화면에 남기기 */
   recordMindmap: (id: number) => req<Idea>("POST", `/mindmaps/${id}/record`),
+  /** 고른 주제 설명(about)과 "어떤 문제를 풀고 싶나요?"에 넣어 볼 문장. needs_ok면 외부 AI 없이 만든 맵이라 아직 보내지 않은 것 */
+  mapProblems: (id: number, b: { node_id: number; keep_ids: number[]; use_ai?: boolean }) =>
+    req<MapProblems>("POST", `/mindmaps/${id}/problems`, b),
   startFromMap: (id: number, b: { node_id: number; keep_ids: number[]; to: "discover" | "develop"; hmw_text?: string; who?: string }) =>
     req<{ idea: Idea; definition_id: number | null }>("POST", `/mindmaps/${id}/start`, b),
 
