@@ -14,7 +14,7 @@ from app.core.security import current_user
 from app.deps import AppState
 from app.models import User
 from app.schemas import ExtractOptions, ExtractOut
-from app.services.extract import MAX_BYTES, MB, ExtractError, kind_of
+from app.services.extract import MB, ExtractError, kind_of, max_bytes
 from app.services.extract.jobs import Job
 
 router = APIRouter(prefix="/extract", tags=["extract"])
@@ -52,7 +52,7 @@ async def upload(name: str, request: Request, user: User = Depends(current_user)
         raise HTTPException(503, NOT_YET[kind])
     if state.extract.busy(user.id):
         raise HTTPException(409, "앞서 넣은 파일을 아직 읽고 있어요. 끝나면 다시 넣어 주세요.")
-    limit = MAX_BYTES[kind]
+    limit = max_bytes(name)
     folder = Path(tempfile.mkdtemp(prefix="extract-"))
     try:
         path = folder / f"in{PurePath(name).suffix.lower()}"

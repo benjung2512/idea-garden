@@ -150,6 +150,9 @@ _BLOCK_START = re.compile(r"^\s*(#|[-*•·▪◦]\s|\d{1,2}[.)]\s|[가-하][.)]
 _SENTENCE_END = re.compile(r"[.!?。…:：][\"'”’)\]]?$")
 
 
+NEW_BLOCK = 9.0  # 다른 덩어리로 넘어갔다는 뜻의 줄 간격
+
+
 def reflow(lines: list[tuple[str, float, float]]) -> str:
     """(글, 오른쪽 끝, 앞줄과의 간격/글자 높이) → 문단. 종이 끝에 닿아 넘어간 줄만 앞줄에 잇는다."""
     if not lines:
@@ -175,32 +178,61 @@ def open_pdf(path: Path):
         raise ExtractError("PDF를 열지 못했어요. 암호가 걸렸거나 깨진 파일일 수 있어요.") from e
 
 
-def read_pdf(path: Path) -> str:
-    """글자 정보가 있는 PDF의 글. 스캔한 PDF면 빈 글에 가깝다."""
-    pages = []
-    pdf = open_pdf(path)
+def _pdf_lines(page) -> list[tuple[str, float, float]]:
+    """한 쪽에서 눈에 보이는 줄들: (글, 오른쪽 끝, 앞줄과의 간격/글자 높이).
+
+    피그마 같은 도구로 뽑은 PDF에는 화면 밖에 잘려 나간 글이 수만 자씩 숨어 있어, 쪽 안에 있는 글자만 쓴다.
+    """
+    import pypdfium2.raw as pdfium_c
+
+    left, bottom, right, top = page.get_cropbox()
+    tp = page.get_textpage()
     try:
-        for page in pdf:
-            tp = page.get_textpage()
-            lines, bottom = [], None
-            pos = 0
-            raw = tp.get_text_range()
-            for part in re.split(r"(\r?\n)", raw):
-                start, pos = pos, pos + len(part)
-                text = part.strip()
-                if not text:
-                    continue
-                first = start + len(part) - len(part.lstrip())
-                boxes = [tp.get_charbox(i) for i in range(first, min(first + len(text), tp.count_chars())) if not raw[i].isspace()]
-                if not boxes:
-                    continue
-                low, top = min(b[1] for b in boxes), max(b[3] for b in boxes)
-                gap = 0.0 if bottom is None else (bottom - top) / max(top - low, 1)
-                lines.append((text, max(b[2] for b in boxes), gap))
-                bottom = low
-            pages.append(reflow(lines))
-            tp.close()
-            page.close()
+        lines: list[tuple[str, float, float]] = []
+        prev = None  # 앞줄의 (왼쪽, 아래, 오른쪽, 위)
+        codes: list[int] = []
+        boxes: list[tuple] = []
+
+        def flush():
+            nonlocal prev
+            # 이모지처럼 두 칸으로 나뉘어 온 글자를 다시 붙인다
+            text = "".join(map(chr, codes)).encode("utf-16", "surrogatepass").decode("utf-16", "ignore").strip()
+            if text and boxes:
+                x0, y0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
+                x1, y1 = max(b[2] for b in boxes), max(b[3] for b in boxes)
+                gap = 0.0
+                if prev is not None:
+                    gap = (prev[1] - y1) / max(y1 - y0, 1)
+                    if y0 >= prev[3] or x0 > prev[2] or x1 < prev[0]:  # 위로 올라갔거나 옆 덩어리로 옮겨 감
+                        gap = NEW_BLOCK
+                lines.append((text, x1, gap))
+                prev = (x0, y0, x1, y1)
+            codes.clear()
+            boxes.clear()
+
+        for i in range(tp.count_chars()):
+            code = pdfium_c.FPDFText_GetUnicode(tp, i)
+            if code in (10, 13):
+                flush()
+                continue
+            if chr(code).isspace():
+                codes.append(32)
+                continue
+            box = tp.get_charbox(i)
+            x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+            if left <= x <= right and bottom <= y <= top:
+                codes.append(code)
+                boxes.append(box)
+        flush()
+        return lines
     finally:
-        pdf.close()
-    return tidy("\n\n".join(pages))
+        tp.close()
+
+
+def read_pdf(pdf, page_no: int) -> str:
+    """한 쪽의 글자 정보. 스캔하거나 손으로 쓴 쪽이면 빈 글에 가깝다."""
+    page = pdf[page_no]
+    try:
+        return tidy(reflow(_pdf_lines(page)))
+    finally:
+        page.close()

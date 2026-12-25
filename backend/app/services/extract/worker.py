@@ -11,24 +11,37 @@ from app.services.extract import MAX_SCAN_PAGES, ExtractError
 from app.services.extract import documents as docs
 
 
-def scan_pdf(path: Path, models: Path, progress) -> tuple[str, list[str], str | None]:
-    from app.services.extract.handwriting import MAX_SIDE, Reader
+MIN_CHARS = 20  # 한 쪽의 글자가 이보다 적으면 스캔하거나 손으로 쓴 쪽으로 본다
 
-    reader = Reader(models / "handwriting")
+
+def read_pdf(path: Path, models: Path, progress) -> tuple[str, list[str], str | None, bool]:
+    """(글, 확실하지 않은 줄, 알릴 말, 손글씨로 읽은 쪽이 있는지). 글자 정보가 없는 쪽만 그림으로 바꿔 읽는다."""
     pdf = docs.open_pdf(path)
-    texts, unsure = [], []
-    total = len(pdf)
-    n = min(total, MAX_SCAN_PAGES)
-    for i in range(n):
-        page = pdf[i]
-        img = page.render(scale=MAX_SIDE / max(page.get_size())).to_numpy()  # BGR
-        page.close()
-        t, u = reader.read(img[:, :, :3].copy())
-        texts.append(t)
-        unsure += u
-        progress((i + 1) / n)
-    note = f"{total}쪽 가운데 앞 {n}쪽만 읽었어요." if total > n else None
-    return docs.tidy("\n\n".join(texts)), unsure, note
+    texts = [docs.read_pdf(pdf, i) for i in range(len(pdf))]
+    blank = [i for i, t in enumerate(texts) if len("".join(t.split())) < MIN_CHARS]
+    unsure: list[str] = []
+    note = None
+    todo = blank[:MAX_SCAN_PAGES]
+    seen = False
+    if todo and (models / "handwriting" / "rec.onnx").exists():
+        from app.services.extract.handwriting import MAX_SIDE, Reader
+
+        reader = Reader(models / "handwriting")
+        for n, i in enumerate(todo, start=1):
+            page = pdf[i]
+            img = page.render(scale=MAX_SIDE / max(page.get_size())).to_numpy()  # BGR
+            page.close()
+            t, u = reader.read(img[:, :, :3].copy())
+            if len(t) > len(texts[i]):
+                texts[i] = t
+                unsure += u
+                seen = True
+            progress(n / len(todo))
+        if len(blank) > len(todo):
+            note = f"글자 정보가 없는 쪽이 {len(blank)}쪽이라 앞에서부터 {len(todo)}쪽만 읽었어요."
+    elif len(blank) == len(pdf) and not any(texts):
+        raise ExtractError("스캔하거나 손으로 쓴 PDF 같아요. 지금 서버에서는 글자를 고를 수 있는 PDF만 읽을 수 있어요.")
+    return docs.tidy("\n\n".join(texts)), unsure, note, seen
 
 
 def run(kind: str, path: Path, models: Path, progress) -> dict:
@@ -48,10 +61,10 @@ def run(kind: str, path: Path, models: Path, progress) -> dict:
         text, unsure = Reader(models / "handwriting").read(img)
     else:
         ext = path.suffix.lower()
-        text = {".docx": docs.read_docx, ".hwpx": docs.read_hwpx, ".pdf": docs.read_pdf}[ext](path)
-        if ext == ".pdf" and len("".join(text.split())) < 20 and (models / "handwriting" / "rec.onnx").exists():
-            text, unsure, note = scan_pdf(path, models, progress)
-            scanned = True
+        if ext == ".pdf":
+            text, unsure, note, scanned = read_pdf(path, models, progress)
+        else:
+            text = {".docx": docs.read_docx, ".hwpx": docs.read_hwpx}[ext](path)
     if not text:
         what = {"audio": "말소리를", "handwriting": "글씨를"}.get(kind, "글을")
         raise ExtractError(f"파일에서 {what} 찾지 못했어요.")

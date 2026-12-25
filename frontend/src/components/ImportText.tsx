@@ -9,7 +9,10 @@ const TEXT_FILE = /\.(txt|md|markdown)$/i;
 const PHOTO = /\.(jpe?g|png|webp|bmp|heic|heif)$/i;
 const AUDIO = /\.(m4a|mp3|wav|aac|ogg|oga|opus|webm|flac|amr|3gp|mp4)$/i;
 const ACCEPT = {
-  text: ".txt,.md,.markdown,text/plain,text/markdown,.docx,.pdf,.hwpx",
+  // 폰의 파일 고르기는 확장자보다 형식 이름을 보고 고를 수 있는 파일을 정해서 둘 다 적는다
+  text:
+    ".txt,.md,.markdown,text/plain,text/markdown,.pdf,application/pdf," +
+    ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.hwpx,application/hwp+zip,application/vnd.hancom.hwpx",
   photo: "image/*",
   audio: "audio/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.webm,.flac,.amr,.3gp",
 };
@@ -239,7 +242,7 @@ export default function ImportText({ onText }: { onText: (text: string, name: st
       </div>
     );
 
-  const kinds = ["메모 글", "AI와 나눈 대화 문서", options?.audio && "녹음", options?.handwriting && "손글씨 사진"].filter(Boolean).join(", ");
+  const kinds = ["메모 글(txt)", "문서(PDF, 워드, 한글 hwpx)", options?.audio && "녹음", options?.handwriting && "손글씨 사진"].filter(Boolean).join(", ");
   return (
     <>
       <p className="small muted">
