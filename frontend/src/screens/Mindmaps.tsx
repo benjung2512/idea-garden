@@ -18,18 +18,31 @@ export default function Mindmaps({
   const [topic, setTopic] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
   useEffect(() => {
     if (openId === null) api.mindmaps().then(setMaps);
   }, [openId]);
 
-  if (openId !== null) return <MindmapView key={openId} id={openId} onBack={() => onOpen(null)} onStart={onStart} />;
+  if (openId !== null)
+    return (
+      <>
+        {notice && (
+          <p className="small muted" role="status">
+            {notice}
+          </p>
+        )}
+        <MindmapView key={openId} id={openId} onBack={() => (setNotice(""), onOpen(null))} onStart={onStart} />
+      </>
+    );
 
-  async function run(label: string, make: () => Promise<{ id: number }>): Promise<boolean> {
+  async function run(label: string, make: () => Promise<{ id: number; notice?: string | null }>): Promise<boolean> {
     setBusy(label);
     setError("");
     try {
-      onOpen((await make()).id);
+      const made = await make();
+      setNotice(made.notice ?? "");
+      onOpen(made.id);
       setBusy(null); // 목록으로 돌아왔을 때 이 안내가 남아 있지 않게
       return true;
     } catch (e) {
@@ -39,8 +52,8 @@ export default function Mindmaps({
     }
   }
 
-  const fromText = (text: string, name?: string) =>
-    run("글을 읽고 가지를 나누는 중이에요. 길면 1분쯤 걸려요.", () => api.mindmapFromText(text, name));
+  const fromText = (text: string, name: string | undefined, useAi: boolean) =>
+    run("글을 읽고 가지를 나누는 중이에요. 길면 1분쯤 걸려요.", () => api.mindmapFromText(text, name, useAi));
 
   if (busy)
     return (

@@ -245,6 +245,8 @@ export interface MindmapSummary {
 export interface Mindmap extends MindmapSummary {
   file_name: string | null;
   nodes: MapNode[];
+  /** 글로 만들 때 한 번: AI가 키워드를 못 붙였을 때의 안내 */
+  notice?: string | null;
 }
 
 /** 이 서버가 읽을 수 있는 파일 종류 (글·문서는 늘 된다) */

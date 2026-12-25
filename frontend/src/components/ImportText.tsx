@@ -63,8 +63,9 @@ const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
  * 메모 글·녹음·AI 대화 문서·손글씨 사진을 글로 바꾸고, 확인하고 고친 글을 onText로 넘긴다.
  * onText가 true를 돌려주면 끝난 것으로 보고 확인하던 글을 지운다.
  */
-export default function ImportText({ onText }: { onText: (text: string, name?: string) => Promise<boolean> }) {
+export default function ImportText({ onText }: { onText: (text: string, name: string | undefined, useAi: boolean) => Promise<boolean> }) {
   const [draft, setDraft] = useSaved<Draft | null>("import-draft", null);
+  const [useAi, setUseAi] = useSaved("import-ai", true);
   const [options, setOptions] = useState<ExtractOptions | null>(null);
   const [pasting, setPasting] = useState(false);
   const [pasted, setPasted] = useState("");
@@ -87,7 +88,7 @@ export default function ImportText({ onText }: { onText: (text: string, name?: s
     if (text.length > MAX_CHARS) return setError(`글이 너무 길어요. ${MAX_CHARS / 10000}만 자까지 넣을 수 있어요. 나눠서 넣어 주세요.`);
     // 만드는 동안 이 화면이 내려가므로, 실패해도 글이 남게 먼저 적어 둔다
     saveNow("import-draft", { unsure: [], notes: [], hasAudio: false, ...draft, text, name });
-    if (await onText(text, name)) saveNow("import-draft", null);
+    if (await onText(text, name, useAi)) saveNow("import-draft", null);
   }
 
   async function extract(file: File, label: string): Promise<ExtractJob> {
@@ -170,6 +171,21 @@ export default function ImportText({ onText }: { onText: (text: string, name?: s
     </p>
   );
 
+  const aiChoice = (
+    <label className="check">
+      <input type="checkbox" checked={useAi} onChange={(e) => setUseAi(e.target.checked)} />
+      <span>
+        AI로 핵심 키워드만 뽑기
+        <br />
+        <span className="muted">
+          {useAi
+            ? "글에서 뽑은 문장 일부가 외부 AI(Google, OpenAI)로 가고, 서비스 개선에 쓰일 수 있어요. 공개 전 글이면 꺼 주세요."
+            : "외부 AI로 보내지 않아요. 가지는 원문에서 줄인 문장으로 나와요."}
+        </span>
+      </span>
+    </label>
+  );
+
   if (IS_DEMO) return <p className="small muted">체험판에서는 파일로 만들기를 쓸 수 없어요. 직접 펼치기만 돼요.</p>;
 
   if (status)
@@ -202,6 +218,7 @@ export default function ImportText({ onText }: { onText: (text: string, name?: s
             </ul>
           </details>
         )}
+        {aiChoice}
         {problem}
         <button className="primary wide" disabled={!draft.text.trim()} onClick={() => send(draft.text, draft.name)}>
           마인드맵으로 만들기
@@ -229,9 +246,10 @@ export default function ImportText({ onText }: { onText: (text: string, name?: s
   return (
     <>
       <p className="small muted">
-        {kinds}. 넣으면 글로 바꿔 가지로 나눠 드려요. 외부 AI로 보내지 않고, 원본 파일은 저장하지 않아요.
+        {kinds}. 넣으면 글로 바꿔 가지로 나눠 드려요. 원본 파일은 저장하지 않아요.
         {options && !options.audio && " 녹음은 이 서버에서 아직 읽을 수 없어요."}
       </p>
+      {aiChoice}
       {picker}
       <div className="row">
         <button className="ghost" onClick={() => fileRef.current?.click()}>

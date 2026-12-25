@@ -6,10 +6,13 @@
    - to=discover: 첫 번째 다이아부터
    - to=develop: 충분히 펼쳤다고 사용자가 느끼면 두 번째 다이아로 바로. 앱이 판단하거나 권하지 않는다.
 """
+import asyncio
+import logging
 from collections import defaultdict
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -18,7 +21,7 @@ from app.api.discover import idea_out
 from app.core.db import get_db
 from app.core.security import current_user
 from app.deps import AppState
-from app.models import Cluster, ClusterMember, Idea, Mindmap, MindmapNode, ProblemCard, ProblemDefinition, User
+from app.models import Cluster, ClusterMember, Idea, Mindmap, MindmapNode, ProblemCard, ProblemDefinition, QuestionLog, User
 from app.schemas import (
     NODE_TEXT_MAX,
     MindmapFileIn,
@@ -32,11 +35,15 @@ from app.schemas import (
     NodePatch,
 )
 from app.services import rewards
-from app.services.mindmap import Node, build_map
+from app.services.mindmap import Node, build_map, keywords
+from app.services.questions import generate_structured
 
 router = APIRouter(tags=["mindmap"])
 
+log = logging.getLogger("mindmap")
+
 MAX_NODES = 300
+NO_AI_NOTICE = "지금은 AI가 바빠서 핵심 키워드 대신 원문에서 줄인 문장으로 만들었어요. 잠시 뒤 다시 넣으면 키워드로 만들 수 있어요."
 DEFAULT_WHO = "이 불편을 겪는 사람"
 
 
@@ -104,22 +111,47 @@ def create_map(body: MindmapIn, db: Session = Depends(get_db), user: User = Depe
     return map_out(db, m)
 
 
+async def name_with_ai(db: Session, state: AppState, user: User, tree: Node) -> tuple[bool, QuestionLog | None]:
+    """묶어 둔 가지에 핵심 키워드를 붙인다. 실패해도 마인드맵은 원문에서 줄인 이름으로 만든다."""
+    try:
+        data, qlog = await asyncio.wait_for(
+            generate_structured(
+                db, state, user, "map_keywords", "mindmap", 0,
+                {"topic": keywords.hide_private(tree.title), "outline": keywords.outline(tree)},
+                f"가지 {len(keywords.branches(tree))}개",  # 넣은 글은 기록에 남기지 않는다
+                keywords.check,
+            ),
+            timeout=state.settings.mindmap_ai_wait_sec,
+        )
+        return bool(data) and keywords.apply(tree, data) > 0, qlog
+    except Exception as e:  # noqa: BLE001  시간 초과 등
+        log.warning("마인드맵 키워드 실패: %s", type(e).__name__)
+        db.rollback()
+        return False, None
+
+
 @router.post("/mindmaps/from-text", response_model=MindmapOut)
-def create_from_text(
+async def create_from_text(
     body: MindmapFileIn,
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
     state: AppState = Depends(get_state),
 ):
-    """글(다른 AI와의 대화 등) → 3단계 마인드맵. 서버 안의 작은 모델만 쓰고, 원본 글은 저장하지 않는다."""
+    """글(다른 AI와의 대화 등) → 3단계 마인드맵. 원본 글은 저장하지 않는다.
+
+    먼저 서버 안의 작은 임베딩 모델로 묶고, use_ai면 묶음마다 범용 AI가 핵심 키워드를 붙인다.
+    """
     if not body.text.strip():
         raise HTTPException(400, "글이 비어 있어요")
-    tree = build_map(body.text, body.file_name, state.map_embedder.embed)
+    tree = await run_in_threadpool(build_map, body.text, body.file_name, state.map_embedder.embed)
     if not tree.children:
         raise HTTPException(400, "마인드맵으로 만들 내용을 찾지 못했어요")
+    named, qlog = await name_with_ai(db, state, user, tree) if body.use_ai else (True, None)
     m = Mindmap(user_id=user.id, origin="file", file_name=body.file_name)
     db.add(m)
     db.flush()
+    if qlog is not None:
+        qlog.target_id = m.id
 
     def add(n: Node, parent_id: int | None, position: int):
         row = MindmapNode(
@@ -133,7 +165,9 @@ def create_from_text(
 
     add(tree, None, 0)
     db.commit()
-    return map_out(db, m)
+    out = map_out(db, m)
+    out.notice = None if named else NO_AI_NOTICE
+    return out
 
 
 # ---------------- 보기·고치기 ----------------

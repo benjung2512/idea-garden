@@ -185,3 +185,76 @@ def test_kinds_without_model_are_off(client, auth, settings):
     client.app.state.app_state.extract.model_dir = settings.extract_model_dir / "none"
     assert client.get("/api/extract/options", headers=auth).json() == {"audio": False, "handwriting": False}
     assert client.post("/api/extract", params={"name": "a.m4a"}, content=b"x", headers=auth).status_code == 503
+
+
+# ---------------- 표 ----------------
+def test_docx_table_is_read_by_rows(tmp_path):
+    def cell(t):
+        return f"<w:tc><w:p><w:r><w:t>{t}</w:t></w:r></w:p></w:tc>"
+
+    rows = "".join(f"<w:tr>{cell(a)}{cell(b)}</w:tr>" for a, b in [("항목", "내용"), ("수익 모델", "월 이용료")])
+    box = f"<w:tbl><w:tr>{cell('한 칸짜리 상자')}</w:tr></w:tbl>"
+    ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    f = tmp_path / "a.docx"
+    with zipfile.ZipFile(f, "w") as z:
+        z.writestr("word/document.xml", f"<w:document {ns}><w:body><w:tbl>{rows}</w:tbl>{box}</w:body></w:document>")
+    assert read_docx(f) == "| 항목 | 내용 |\n| 수익 모델 | 월 이용료 |\n\n한 칸짜리 상자"
+
+
+def test_hwpx_table_is_read_by_rows(tmp_path):
+    def cell(t):
+        return f"<hp:tc><hp:subList><hp:p><hp:run><hp:t>{t}</hp:t></hp:run></hp:p></hp:subList></hp:tc>"
+
+    rows = "".join(f"<hp:tr>{cell(a)}{cell(b)}</hp:tr>" for a, b in [("항목", "내용"), ("수익 모델", "월 이용료")])
+    f = tmp_path / "a.hwpx"
+    with zipfile.ZipFile(f, "w") as z:
+        z.writestr("Contents/section0.xml", f'<hs:sec xmlns:hs="s" xmlns:hp="p"><hp:p><hp:run><hp:t>앞 글</hp:t><hp:tbl>{rows}</hp:tbl></hp:run></hp:p></hs:sec>')
+    assert read_hwpx(f) == "앞 글\n\n| 항목 | 내용 |\n| 수익 모델 | 월 이용료 |"
+
+
+def drawn_pdf(path, ops):
+    """영문 글자와 선만 있는 한 쪽짜리 PDF."""
+    body = "\n".join(ops).encode()
+    objs = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        b"<< /Length %d >>\nstream\n%s\nendstream" % (len(body), body),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out, at = b"%PDF-1.4\n", []
+    for i, o in enumerate(objs, start=1):
+        at.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (i, o)
+    xref = len(out)
+    out += b"xref\n0 6\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % a for a in at)
+    path.write_bytes(out + b"trailer << /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF" % xref)
+
+
+def put(x, y, text, size=10):
+    return f"BT /F1 {size} Tf {x} {y} Td ({text}) Tj ET"
+
+
+@pytest.mark.parametrize("upright", [True, False], ids=["세로줄 있음", "가로줄만"])
+def test_pdf_table_and_big_titles(tmp_path, upright):
+    lines = [f"40 {y} m 360 {y} l S" for y in (340, 320, 280, 260)]
+    if upright:
+        lines += [f"{x} 340 m {x} 260 l S" for x in (40, 140, 360)]
+    f = tmp_path / "a.pdf"
+    drawn_pdf(f, [
+        *lines, put(40, 360, "Shop summary", 16),
+        put(50, 326, "Item"), put(150, 326, "Content"),
+        put(50, 296, "Revenue"), put(150, 304, "Monthly fee paid by"), put(150, 290, "nearby cafes"),
+        put(50, 266, "Name"), put(150, 266, "Dawn bakery"),
+        put(40, 230, "The shop opens before the first bus and closes at noon."),
+    ])
+    assert read_pdf(open_pdf(f), 0) == (
+        "## Shop summary\n\n| Item | Content |\n| Revenue | Monthly fee paid by nearby cafes |\n| Name | Dawn bakery |\n\n"
+        "The shop opens before the first bus and closes at noon."
+    )
+
+
+def test_pdf_rules_between_paragraphs_are_not_a_table(tmp_path):
+    f = tmp_path / "a.pdf"
+    drawn_pdf(f, [*(f"40 {y} m 360 {y} l S" for y in (340, 300, 260)), put(40, 315, "First part of the note."), put(40, 275, "Second part of the note.")])
+    assert "|" not in read_pdf(open_pdf(f), 0)

@@ -137,7 +137,8 @@ export const api = {
   mindmap: (id: number) => req<Mindmap>("GET", `/mindmaps/${id}`),
   createMindmap: (b: { text: string } | { idea_id: number }) => req<Mindmap>("POST", "/mindmaps", b),
   /** 글(다른 AI와의 대화 등)에서 자동으로 만들기 */
-  mindmapFromText: (text: string, file_name?: string) => req<Mindmap>("POST", "/mindmaps/from-text", { text, file_name }),
+  mindmapFromText: (text: string, file_name: string | undefined, use_ai: boolean) =>
+    req<Mindmap>("POST", "/mindmaps/from-text", { text, file_name, use_ai }),
   deleteMindmap: (id: number) => req<void>("DELETE", `/mindmaps/${id}`),
   addNode: (id: number, parent_id: number, text: string) => req<Mindmap>("POST", `/mindmaps/${id}/nodes`, { parent_id, text }),
   editNode: (nodeId: number, b: { text?: string; parent_id?: number }) => req<Mindmap>("PATCH", `/mindmap-nodes/${nodeId}`, b),

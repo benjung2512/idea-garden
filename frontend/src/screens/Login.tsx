@@ -43,7 +43,7 @@ export default function Login({ onLogin }: { onLogin: (nickname: string) => void
       <label className="check">
         <input type="checkbox" checked={consentAi} onChange={(e) => setConsentAi(e.target.checked)} />
         <span>
-          (필수) 질문을 만들기 위해 내가 쓴 문장이 외부 AI 제공사(Google, OpenAI)로 전송되는 것에 동의해요.
+          (필수) 질문과 키워드를 만들기 위해 내가 쓴 문장이 외부 AI 제공사(Google, OpenAI)로 전송되는 것에 동의해요.
           이름·연락처는 보내지 않아요.
         </span>
       </label>
