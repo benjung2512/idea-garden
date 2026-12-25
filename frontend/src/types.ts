@@ -52,6 +52,9 @@ export interface Idea {
   origin_idea_id?: number | null;
   origin_stage?: Stage | null;
   origin_text?: string | null;
+  /** 이 기록을 중심에 둔 마인드맵과 그 가지 수 */
+  map_id?: number | null;
+  map_branches?: number;
   created_at: string;
 }
 

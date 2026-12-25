@@ -11,10 +11,12 @@ export default function Mindmaps({
   openId,
   onOpen,
   onStart,
+  onRecord,
 }: {
   openId: number | null;
   onOpen: (id: number | null) => void;
   onStart: (idea: Idea) => void;
+  onRecord: () => void;
 }) {
   const [maps, setMaps] = useState<MindmapSummary[] | null>(null);
   const [topic, setTopic] = useState("");
@@ -34,7 +36,7 @@ export default function Mindmaps({
             {notice}
           </p>
         )}
-        <MindmapView key={openId} id={openId} onBack={() => (setNotice(""), onOpen(null))} onStart={onStart} />
+        <MindmapView key={openId} id={openId} onBack={() => (setNotice(""), onOpen(null))} onStart={onStart} onRecord={onRecord} />
       </>
     );
 

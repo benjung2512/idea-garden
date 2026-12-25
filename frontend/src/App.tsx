@@ -113,6 +113,10 @@ export default function App() {
               setTab("grow");
               window.scrollTo({ top: 0 });
             }}
+            onRecord={() => {
+              setTab("notes");
+              window.scrollTo({ top: 0 });
+            }}
           />
         )}
         {tab === "grow" && <Journeys key={growing?.id ?? 0} open={growing} onOpen={setGrowing} onStage={setStage} memoRev={memoRev} />}

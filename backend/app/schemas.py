@@ -45,6 +45,8 @@ class IdeaOut(BaseModel):
     origin_idea_id: int | None = None
     origin_stage: str | None = None
     origin_text: str | None = None  # 떠오른 곳(주제)의 원문
+    map_id: int | None = None  # 이 기록을 중심에 둔 마인드맵
+    map_branches: int = 0  # 그 맵의 가지 수 (중심 주제는 빼고)
     created_at: datetime
 
 
