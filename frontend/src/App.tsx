@@ -5,7 +5,7 @@ import Notes from "./screens/Notes";
 import Journeys from "./screens/Journeys";
 import Mindmaps from "./screens/Mindmaps";
 import SparkButton from "./components/SparkButton";
-import { clearSaved, useSaved } from "./resume";
+import { clearSaved } from "./resume";
 import type { Idea, Stage } from "./types";
 
 type Tab = "notes" | "map" | "grow";
@@ -15,7 +15,7 @@ export default function App() {
   const [checking, setChecking] = useState(!!auth.token);
   const [tab, setTab] = useState<Tab>("notes");
   const [growing, setGrowing] = useState<Idea | null>(null); // 키우기 탭에서 열어 둔 기록
-  const [mapId, setMapId] = useSaved<number | null>("open-map", null); // 마인드맵 탭에서 열어 둔 지도
+  const [mapId, setMapId] = useState<number | null>(null); // 마인드맵 탭에서 연 맵. 기기에 남기지 않아 탭은 늘 첫 화면부터 연다
   const [stage, setStage] = useState<Stage | null>(null); // 키우는 주제의 지금 단계 (떠오른 아이디어 출처)
   const [limitHit, setLimitHit] = useState(false); // 체험판: 하루 질문 한도에 닿음
   const [memoRev, setMemoRev] = useState(0); // 생각 메모가 바뀔 때마다 올려, 열린 단계의 카드를 다시 읽는다
@@ -128,8 +128,9 @@ export default function App() {
         <button
           className={tab === "map" ? "on" : ""}
           onClick={() => {
-            if (tab === "map") setMapId(null); // 다시 누르면 목록으로
+            setMapId(null); // 보던 맵이 있어도 첫 화면부터. 맵은 "내 마인드맵"에서 다시 연다
             setTab("map");
+            window.scrollTo({ top: 0 });
           }}
         >
           마인드맵
