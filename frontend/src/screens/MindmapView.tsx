@@ -3,6 +3,7 @@ import { api, ApiError } from "../api";
 import type { Idea, MapNode, Mindmap } from "../types";
 import { Loading } from "../components/Focus";
 import NodeDetails from "../components/NodeDetails";
+import NoteText from "../components/NoteText";
 import { below, foldDeep, foldedKey, kidsOf } from "../mapfold";
 import { hasSaved, saveNow, useSaved } from "../resume";
 import StartFromMap from "./StartFromMap";
@@ -219,7 +220,7 @@ export default function MindmapView({
             {node.note && (
               <details className="mm-note" key={node.id}>
                 <summary className="small muted">{node.source === "ai" ? "AI가 한 말 보기" : "세부 내용 보기"}</summary>
-                <NodeDetails node={node} from={origin} sorting={sorting} />
+                {node.detail ? <NodeDetails note={node.note} detail={node.detail} from={origin} sorting={sorting} /> : <NoteText note={node.note} />}
               </details>
             )}
             <form

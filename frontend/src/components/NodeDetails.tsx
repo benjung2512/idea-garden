@@ -1,11 +1,8 @@
-import type { MapNode } from "../types";
+import type { NodeDetail } from "../types";
 import NoteText from "./NoteText";
 
-/** 가지의 세부 내용: 핵심 내용, 세부 아이디어, 바탕이 된 원문 한 마디. 원문 전체는 눌러서 펼친다. */
-export default function NodeDetails({ node, from, sorting }: { node: MapNode; from: string; sorting: boolean }) {
-  const d = node.detail;
-  const whole = node.note && <NoteText note={node.note} />;
-  if (!d) return <div className="node-details small">{whole}</div>;
+/** 마지막 위계의 가지를 골랐을 때 나오는 세부 내용: 핵심 내용, 세부 아이디어, 바탕이 된 원문 한 마디. 원문 전체는 눌러서 펼친다. */
+export default function NodeDetails({ note, detail: d, from, sorting }: { note: string; detail: NodeDetail; from: string; sorting: boolean }) {
   return (
     <div className="node-details small">
       {d.core && (
@@ -38,7 +35,7 @@ export default function NodeDetails({ node, from, sorting }: { node: MapNode; fr
         )}
         <details>
           <summary className="muted">{from} 전체 보기</summary>
-          {whole}
+          <NoteText note={note} />
         </details>
       </div>
     </div>

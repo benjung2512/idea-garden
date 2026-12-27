@@ -502,7 +502,7 @@ class NodePatch(BaseModel):
 
 
 class NodeDetail(BaseModel):
-    """가지를 눌렀을 때 보여 줄 것."""
+    """마지막 위계의 가지를 눌렀을 때 보여 줄 것."""
 
     core: str | None
     points: list[str]

@@ -988,7 +988,18 @@ def test_details_stay_when_ai_fails(client, auth, monkeypatch):
 def test_details_survive_undo_of_a_deleted_branch(client, auth):
     m = from_text(client, auth, use_ai=True)
     m = client.post(f"/api/mindmaps/{m['id']}/details", headers=auth).json()
-    n = next(n for n in m["nodes"] if n["detail"] and n["parent_id"] == m["nodes"][0]["id"])
+    n = next(n for n in m["nodes"] if n["detail"])
     client.delete(f"/api/mindmap-nodes/{n['id']}", headers=auth)
     m = undo(client, auth, m)
     assert next(x for x in m["nodes"] if x["id"] == n["id"])["detail"] == n["detail"] and not m["details_todo"]
+
+
+def test_only_the_last_level_has_tidied_details(client, auth):
+    m = from_text(client, auth, use_ai=True)
+    m = client.post(f"/api/mindmaps/{m['id']}/details", headers=auth).json()
+    root = m["nodes"][0]["id"]
+    parents = {n["parent_id"] for n in m["nodes"]}
+    upper = [n for n in m["nodes"] if n["id"] == root or n["parent_id"] == root and n["id"] in parents]
+    assert len(upper) > 1 and not any(n["detail"] for n in upper)
+    assert any(n["note"] for n in upper)  # 위쪽 가지는 원래 글을 그대로 보여 준다
+    assert all(n["detail"] for n in m["nodes"] if n not in upper and n["note"])

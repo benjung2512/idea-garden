@@ -229,7 +229,7 @@ export interface FeedItem {
 }
 
 /** 마인드맵 가지. source: user(앱에서 씀) | me(대화에서 내가 한 말) | ai(대화에서 AI가 한 말) | file(그 밖의 글) */
-/** 가지를 눌렀을 때 보여 줄 세부 내용 */
+/** 마지막 위계의 가지를 눌렀을 때 보여 줄 세부 내용. 위쪽 가지는 null */
 export interface NodeDetail {
   core: string | null;
   points: string[];

@@ -120,23 +120,33 @@ def detail_of(n: MindmapNode, note: str | None) -> NodeDetail | None:
     return NodeDetail(core=core or None, points=points, quote=details.quote(note, core, points))
 
 
+def last_level(m: Mindmap, hidden: set[int]) -> set[int]:
+    """세부 내용을 정리해 보여 줄 가지: 세 번째 층부터, 그리고 아래 가지가 없는 큰 가지."""
+    root = root_of(m).id
+    mains = {n.id for n in m.nodes if n.parent_id == root}
+    parents = {n.parent_id for n in m.nodes if n.id not in hidden}
+    return {n.id for n in m.nodes if n.id != root and n.id not in hidden and (n.id not in mains or n.id not in parents)}
+
+
 def undetailed(m: Mindmap) -> list[tuple[MindmapNode, str]]:
     """AI가 세부 내용을 정리할 가지들과 그 글."""
     if m.origin != "file":
         return []
     hidden, more = packed(m)
-    return [(n, note) for n in m.nodes if n.id not in hidden and n.parent_id is not None and n.core is None and (note := full_note(n, more))]
+    last = last_level(m, hidden)
+    return [(n, note) for n in m.nodes if n.id in last and n.core is None and (note := full_note(n, more))]
 
 
 def map_out(db: Session, m: Mindmap) -> MindmapOut:
     db.refresh(m)
     hidden, more = packed(m)
+    last = last_level(m, hidden)
     nodes = []
     for n in m.nodes:
         if n.id not in hidden:
             note = full_note(n, more)
             nodes.append(NodeOut(
-                id=n.id, parent_id=n.parent_id, text=n.text, note=note, detail=detail_of(n, note), source=n.source, idea_id=n.idea_id, card_id=n.card_id,
+                id=n.id, parent_id=n.parent_id, text=n.text, note=note, detail=detail_of(n, note) if n.id in last else None, source=n.source, idea_id=n.idea_id, card_id=n.card_id,
             ))
     return MindmapOut(
         id=m.id, title=root_of(m).text, origin=m.origin, file_name=m.file_name, node_count=len(nodes),
