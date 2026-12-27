@@ -47,6 +47,9 @@ class FakeProvider(Provider):
         elif pid == "map_shorten":
             found = re.findall(r"^\s*\[([\d-]+)\] (.+)$", prompt.user, re.MULTILINE)
             out = {"branches": [{"id": k, "keyword": " ".join(t.split()[:2])[:20]} for k, t in found]}
+        elif pid == "map_details":
+            found = re.findall(r"^\[(\d+)\] (.+)$", prompt.user, re.MULTILINE)
+            out = {"branches": [{"id": k, "core": f"{t.split(' / ')[-1][:60]}", "points": [x[:40] for x in t.split(" / ")[1:4]]} for k, t in found]}
         elif pid == "map_problems":
             names = [t.split(" / ")[0] for t in re.findall(r"^- (.+)$", prompt.user, re.MULTILINE)][:3]
             out = {"about": f"(가짜) {names[0][:60]} 이야기예요." if names else "", "problems": [{"hmw": f"어떻게 하면 (가짜) {n[:40]} 때문에 겪는 어려움을 줄일 수 있을까?", "who": ""} for n in names]}

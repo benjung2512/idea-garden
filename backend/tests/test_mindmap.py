@@ -10,7 +10,7 @@ from app.llm.client import AllProvidersFailed
 from app.ml.embedder import FakeEmbedder
 from app.models import MindmapNode, QuestionLog
 from app.services.extract import spoken
-from app.services.mindmap import build_map, keywords, problems, words
+from app.services.mindmap import build_map, details, keywords, problems, words
 from app.services.mindmap.build import segment
 from app.services.mindmap.parse import Node, condense, mark_headings, mend_lines, name_of, sentences, split_turns
 from app.services.mindmap.words import join_lines, split_spoken
@@ -934,3 +934,80 @@ def test_second_try_runs_only_with_ai_and_may_fail(client, auth, monkeypatch):
     assert not sent
     m = from_text(client, auth, use_ai=True)
     assert sent == ["map_keywords", "map_shorten"] and m["notice"] is None and m["node_count"] > 3
+
+
+# ---------------- 세부 내용 ----------------
+def patch_node(client, auth, nid, **body):
+    r = client.patch(f"/api/mindmap-nodes/{nid}", json=body, headers=auth)
+    assert r.status_code == 200, r.text
+    m = r.json()
+    return m, next(n for n in m["nodes"] if n["id"] == nid)
+
+
+def test_details_come_from_the_note_without_ai():
+    note = "남는 빵 이야기\n저녁이면 구운 빵이 남는다. 그대로 버리는 날이 많다.\n- 식빵\n  식빵이 가장 많이 남는다.\n- 단팥빵"
+    core, points = details.from_note("버리는 빵", note)
+    assert core == "저녁이면 구운 빵이 남는다." and points == ["식빵", "단팥빵"]
+    assert details.quote(note, core, points) is None  # 핵심이 원문 그대로면 되풀이하지 않는다
+    assert details.quote(note, "식빵을 가장 많이 남긴다", []) == "식빵이 가장 많이 남는다."
+    assert details.from_note("새벽 손님", None) == (None, [])
+
+
+def test_ai_details_must_come_from_the_note():
+    node = ("버리는 빵", "저녁이면 구운 빵이 남는다. 그대로 버리는 날이 많다.")
+    good = {"id": "1", "core": "저녁에 남은 빵을 그대로 버린다.", "points": ["저녁마다 남는 빵", "우주 비행사 식단", "빵 300개 버림"]}
+    assert details.tidy({"branches": [good]}, [node]) == [("저녁에 남은 빵을 그대로 버린다.", ["저녁마다 남는 빵"])]
+    core, points = details.tidy({"branches": [{"id": "1", "core": "시장 잠재력이 매우 크다", "points": None}]}, [node])[0]
+    assert core == "저녁이면 구운 빵이 남는다." and points  # 못 쓸 답이면 원문에서 고른다
+
+
+def test_details_are_made_once_and_only_when_allowed(client, auth, monkeypatch):
+    plain, named = from_text(client, auth), from_text(client, auth, use_ai=True)
+    assert not plain["details_todo"] and named["details_todo"]
+    sent = []
+    llm = client.app.state.app_state.llm
+    real = llm.generate
+
+    async def spy(prompt, *a):
+        sent.append(prompt.prompt_id)
+        return await real(prompt, *a)
+
+    monkeypatch.setattr(llm, "generate", spy)
+    client.post(f"/api/mindmaps/{plain['id']}/details", headers=auth)
+    assert not sent
+    for _ in range(2):
+        m = client.post(f"/api/mindmaps/{named['id']}/details", headers=auth).json()
+        assert not m["details_todo"]
+    assert sent == ["map_details"] and any(n["detail"] and n["detail"]["core"] for n in m["nodes"])
+
+
+def test_details_stay_when_ai_fails(client, auth, monkeypatch):
+    m = from_text(client, auth, use_ai=True)
+
+    async def fail(*a, **k):
+        raise AllProvidersFailed(["429"])
+
+    monkeypatch.setattr(client.app.state.app_state.llm, "generate", fail)
+    after = client.post(f"/api/mindmaps/{m['id']}/details", headers=auth).json()
+    assert after["details_todo"] and [n["detail"] for n in after["nodes"]] == [n["detail"] for n in m["nodes"]]
+
+
+def test_add_and_drop_details(client, auth):
+    m = from_text(client, auth, use_ai=True)
+    n = next(n for n in m["nodes"] if n["note"] and n["parent_id"])
+    m, after = patch_node(client, auth, n["id"], add_point="  내가 더한   생각 ")
+    assert after["detail"]["points"][-1] == {"text": "내가 더한 생각", "mine": True} and m["undo"] == "detail"
+    m = client.post(f"/api/mindmaps/{m['id']}/details", headers=auth).json()  # AI가 정리해도 직접 더한 것은 남는다
+    seen = next(x for x in m["nodes"] if x["id"] == n["id"])["detail"]["points"]
+    assert seen[-1]["mine"] and len(seen) > 1
+    _, after = patch_node(client, auth, n["id"], drop_point=seen[0]["text"])
+    assert after["detail"]["points"] == seen[1:]
+    m = undo(client, auth, m)
+    assert next(x for x in m["nodes"] if x["id"] == n["id"])["detail"]["points"] == seen
+
+
+def test_plain_branch_can_have_details(client, auth):
+    m = make(client, auth, "골목 빵집")
+    nid = add(client, auth, m, m["nodes"][0]["id"], "새벽 손님")
+    _, n = patch_node(client, auth, nid, add_point="첫차 시간에 맞추기")
+    assert n["detail"] == {"core": None, "points": [{"text": "첫차 시간에 맞추기", "mine": True}], "quote": None}

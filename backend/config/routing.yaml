@@ -12,6 +12,10 @@ routes:
     stage: mindmap
     tier: cheap
     prompt: map_shorten
+  map_details:       # 가지를 눌렀을 때 보여 줄 핵심 내용·세부 아이디어. 맵 하나에 한 번 부르고 저장한다
+    stage: mindmap
+    tier: cheap
+    prompt: map_details
   map_focus:         # 만들기 전에 고를 중점 몇 개. 글 하나에 한 번 부른다
     stage: mindmap
     tier: cheap

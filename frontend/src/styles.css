@@ -1780,12 +1780,88 @@ main {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.mm-note {
+/* 고른 가지의 세부 내용 */
+.with-card {
+  padding-bottom: 440px;
+}
+.mm-node {
+  scroll-margin: 72px 0 calc(56vh + 61px);
+}
+.node-card {
   margin-bottom: var(--s-2);
+  padding: var(--s-3) var(--s-4) 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--paper);
+}
+.node-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-2);
+}
+.node-head h3 {
+  margin: 0;
+  color: var(--ink);
+  font-weight: 700;
+  font-size: 1.0625rem;
+  line-height: 1.4;
+}
+.node-wide {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: -10px -14px 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+}
+.node-body {
+  max-height: 32vh;
+  overflow-y: auto;
+  font-size: var(--t-small);
+  line-height: 1.55;
+}
+.node-body h4 {
+  margin: var(--s-2) 0 2px;
+  font-size: var(--t-small);
+  font-weight: 700;
+}
+.node-body p,
+.node-body blockquote {
+  margin: 0;
+}
+.node-body ul {
+  margin: 0;
+  padding-left: 1.2em;
+}
+.node-body li > .x {
+  min-width: 44px;
+  min-height: 32px;
+}
+.node-origin {
+  margin-top: var(--s-3);
+  padding-top: var(--s-2);
+  border-top: 1px solid var(--line);
+}
+.node-origin blockquote {
+  font-style: italic;
+}
+.node-add {
+  min-height: 44px;
+  padding-left: 0;
+}
+.mm-panel.wide {
+  top: calc(61px + env(safe-area-inset-top));
+  overflow-y: auto;
+}
+.mm-panel.wide .node-body {
+  max-height: none;
 }
 .note-text {
-  max-height: 30vh;
-  overflow-y: auto;
   margin-top: var(--s-2);
 }
 .note-text p {
@@ -1795,15 +1871,14 @@ main {
   margin-top: var(--s-2);
   font-weight: 600;
 }
-.mm-note summary {
-  cursor: pointer;
-  min-height: 32px;
-}
 .mm-tools {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   margin-top: var(--s-2);
+}
+.mm-tools .link {
+  padding: 0 6px;
 }
 .mm-start {
   margin-left: auto;

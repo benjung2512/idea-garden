@@ -2,12 +2,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../api";
 import type { Idea, MapNode, Mindmap } from "../types";
 import { Loading } from "../components/Focus";
-import NoteText from "../components/NoteText";
+import NodeCard from "../components/NodeCard";
 import { below, foldDeep, foldedKey, kidsOf } from "../mapfold";
 import { hasSaved, saveNow, useSaved } from "../resume";
 import StartFromMap from "./StartFromMap";
 
-const UNDO = { add: "더하기 되돌리기", edit: "고치기 되돌리기", move: "옮기기 되돌리기", delete: "지우기 되돌리기" };
+const UNDO = { add: "더하기 되돌리기", edit: "고치기 되돌리기", move: "옮기기 되돌리기", delete: "지우기 되돌리기", detail: "세부 내용 되돌리기" };
 
 const MANY = 30; // 가지가 이보다 많으면 깊은 곳은 접어서 연다
 
@@ -29,8 +29,11 @@ export default function MindmapView({
   const [foldedIds, setFoldedIds] = useSaved<number[]>(foldedKey(id), []);
   const folded = useMemo(() => new Set(foldedIds), [foldedIds]);
   const setFolded = (next: (f: Set<number>) => Set<number>) => setFoldedIds((f) => [...next(new Set(f))]);
-  const [mode, setMode] = useState<"add" | "edit" | "move">("add");
+  const [mode, setMode] = useState<"add" | "edit" | "move" | "point">("add");
   const [text, setText] = useState("");
+  const [writing, setWriting] = useState(false); // 세부 내용이 있는 가지는 누르기 전까지 적는 칸을 접어 둔다
+  const [wide, setWide] = useState(false);
+  const [sorting, setSorting] = useState(false);
   const [starting, setStarting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -42,6 +45,17 @@ export default function MindmapView({
         setMap(m);
         if (first && m.nodes.length > MANY) setFoldedIds(foldDeep(m.nodes));
         setPicked(m.nodes.find((n) => n.parent_id === null)!.id);
+        if (!m.details_todo) return;
+        setSorting(true);
+        api
+          .fillDetails(id)
+          .then((r) => {
+            // 기다리는 동안 고친 것을 덮지 않게 세부 내용만 옮긴다
+            const got = new Map(r.nodes.map((n) => [n.id, n.detail]));
+            setMap((now) => now && { ...now, nodes: now.nodes.map((n) => ({ ...n, detail: got.get(n.id) ?? n.detail })) });
+          })
+          .catch(() => {}) // 원문에서 고른 것을 그대로 보여 준다
+          .finally(() => setSorting(false));
       },
       () => onBack(), // 지워진 마인드맵이면 목록으로
     );
@@ -76,15 +90,24 @@ export default function MindmapView({
     setMode("add");
     setText("");
     setError("");
+    setWriting(false);
   }
 
   async function submit() {
     const t = text.trim();
     if (!t || busy) return;
+    if (mode === "point") {
+      if (await act(() => api.editNode(node.id, { add_point: t }))) {
+        setText("");
+        inputRef.current?.focus();
+      }
+      return;
+    }
     if (mode === "edit") {
       if (await act(() => api.editNode(node.id, { text: t }))) {
         setMode("add");
         setText("");
+        setWriting(false);
       }
     } else if (await act(() => api.addNode(map!.id, node.id, t))) {
       setText("");
@@ -134,13 +157,28 @@ export default function MindmapView({
 
   if (starting) return <StartFromMap map={map} topic={node} closeLabel="마인드맵으로" onClose={() => setStarting(false)} onStart={onStart} />;
 
+  /** 아래 칸을 열고 바로 적게 한다 */
+  function write(next: "add" | "edit" | "point") {
+    setMode(next);
+    setText(next === "edit" ? node.text : "");
+    setWriting(true);
+    setTimeout(() => inputRef.current?.focus());
+  }
+  const card = !!node.detail || !!node.note;
+  const label = { add: "가지 더하기", edit: "가지 고치기", point: "내용 추가", move: "" }[mode];
+
   const branch = (n: MapNode, depth: number) => {
     const cs = kids.get(n.id) ?? [];
     const shut = folded.has(n.id);
     return (
       <li key={n.id} className={`mm-branch d${Math.min(depth, 3)}`}>
         <div className="mm-cell">
-          <button className={`mm-node${n.id === node.id ? " on" : ""}${n.source === "ai" ? " ai" : ""}`} aria-pressed={n.id === node.id} onClick={() => pick(n)}>
+          <button className={`mm-node${n.id === node.id ? " on" : ""}${n.source === "ai" ? " ai" : ""}`} aria-pressed={n.id === node.id} onClick={(e) => {
+              pick(n);
+              const at = e.currentTarget;
+              setTimeout(() => at.scrollIntoView({ block: "nearest", behavior: "smooth" })); // 아래 칸에 가리지 않게
+            }}
+          >
             {n.text}
             {n.idea_id && n.card_id && <span className="mm-tag">키우는 중</span>}
           </button>
@@ -160,7 +198,7 @@ export default function MindmapView({
   };
 
   return (
-    <section className="mm-screen">
+    <section className={`mm-screen${card ? " with-card" : ""}`}>
       <div className="mm-bar">
         <button className="link" onClick={onBack}>
           ← 마인드맵 목록
@@ -189,7 +227,7 @@ export default function MindmapView({
         <ul className="mm-tree">{branch(root, 0)}</ul>
       </div>
 
-      <div className="mm-panel">
+      <div className={`mm-panel${wide && card ? " wide" : ""}`}>
         {mode === "move" ? (
           <>
             <p className="small">
@@ -201,14 +239,22 @@ export default function MindmapView({
           </>
         ) : (
           <>
-            <p className="mm-picked">{node.text}</p>
-            {node.note && (
-              <details className="mm-note" key={node.id}>
-                <summary className="small muted">{node.source === "ai" ? "AI가 한 말 보기" : "세부 내용 보기"}</summary>
-                <NoteText note={node.note} />
-              </details>
+            {card ? (
+              <NodeCard
+                key={node.id}
+                node={node}
+                from={node.source === "ai" ? "AI가 한 말" : map.nodes.some((n) => n.source === "ai" || n.source === "me") ? "원본 대화" : "원본 글"}
+                sorting={sorting}
+                wide={wide}
+                busy={busy}
+                onWide={() => setWide(!wide)}
+                onAdd={() => write("point")}
+                onDrop={(p) => act(() => api.editNode(node.id, { drop_point: p }))}
+              />
+            ) : (
+              <p className="mm-picked">{node.text}</p>
             )}
-            <form
+            {(writing || !card) && <form
               className="composer"
               onSubmit={(e) => {
                 e.preventDefault();
@@ -219,41 +265,48 @@ export default function MindmapView({
                 ref={inputRef}
                 value={text}
                 maxLength={200}
-                aria-label={mode === "edit" ? "가지 고치기" : "가지 더하기"}
-                placeholder={mode === "edit" ? "가지 고치기" : "여기서 떠오르는 생각"}
+                aria-label={label}
+                placeholder={mode === "edit" ? "가지 고치기" : mode === "point" ? "이 가지에 더할 내용" : "여기서 떠오르는 생각"}
                 onChange={(e) => setText(e.target.value)}
               />
               <button className="ghost" disabled={busy || !text.trim()}>
-                {mode === "edit" ? "고치기" : "가지 더하기"}
+                {mode === "edit" ? "고치기" : mode === "point" ? "추가" : "가지 더하기"}
               </button>
-            </form>
+            </form>}
             {error && (
               <p className="error" role="alert">
                 {error}
               </p>
             )}
             <div className="mm-tools">
-              {mode === "edit" ? (
+              {mode === "edit" || mode === "point" ? (
                 <button
                   className="link small"
                   onClick={() => {
                     setMode("add");
                     setText("");
+                    setWriting(false);
                   }}
                 >
-                  고치지 않기
+                  {mode === "edit" ? "고치지 않기" : "그만 적기"}
                 </button>
               ) : (
-                <button
-                  className="link small"
-                  onClick={() => {
-                    setMode("edit");
-                    setText(node.text);
-                    inputRef.current?.focus();
-                  }}
-                >
-                  고치기
-                </button>
+                <>
+                  {card ? (
+                    !writing && (
+                      <button className="link small" onClick={() => write("add")}>
+                        가지 더하기
+                      </button>
+                    )
+                  ) : (
+                    <button className="link small" onClick={() => write("point")}>
+                      내용 추가
+                    </button>
+                  )}
+                  <button className="link small" onClick={() => write("edit")}>
+                    고치기
+                  </button>
+                </>
               )}
               {node.id !== root.id && (
                 <>
