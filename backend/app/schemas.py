@@ -501,6 +501,14 @@ class NodePatch(BaseModel):
     parent_id: int | None = None  # 다른 가지 아래로 옮기기
 
 
+class NodeDetail(BaseModel):
+    """마지막 위계의 가지를 눌렀을 때 보여 줄 것."""
+
+    core: str | None
+    points: list[str]
+    quote: str | None  # 바탕이 된 원문 한 마디
+
+
 class NodeOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -508,6 +516,7 @@ class NodeOut(BaseModel):
     parent_id: int | None
     text: str
     note: str | None
+    detail: NodeDetail | None = None
     source: str
     idea_id: int | None
     card_id: int | None
@@ -525,6 +534,7 @@ class MindmapOut(MindmapSummary):
     file_name: str | None
     nodes: list[NodeOut]
     undo: Literal["add", "edit", "move", "delete"] | None = None  # 되돌리기를 누르면 취소될 일. 없으면 되돌릴 것이 없다
+    details_todo: bool = False  # AI가 아직 세부 내용을 정리하지 않은 가지가 있다 → POST /mindmaps/{id}/details
     notice: str | None = None  # 글로 만들 때 한 번: AI가 키워드를 못 붙였을 때의 안내
 
 

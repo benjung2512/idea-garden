@@ -5,6 +5,7 @@ AI에는 원문 전체가 아니라 가지마다 줄인 문장 몇 개만 보낸
 """
 import re
 
+from app.services.mindmap.build import pack
 from app.services.mindmap.parse import Node, condense, is_empty_name, name_of
 from app.services.mindmap.words import ends_like_sentence
 
@@ -90,10 +91,11 @@ def branches(root: Node) -> dict[str, Node]:
     return out
 
 
-def outline(root: Node) -> str:
+def outline(root: Node, only: set[str] | None = None) -> str:
     return "\n".join(
         f"{'  ' * key.count('-')}[{key}] " + " / ".join(gist(n, MAIN_LINES if n.children else GIST_LINES))
         for key, n in branches(root).items()
+        if only is None or key in only
     )
 
 
@@ -118,9 +120,10 @@ def _everything(n: Node) -> list[str]:
     return [n.title, *_lines(n), *(t for c in n.children for t in _everything(c))]
 
 
-def _usable(keyword: object, n: Node, most: int = KEYWORD_MAX, heard: str = "") -> str | None:
+def _usable(keyword: object, n: Node, most: int = KEYWORD_MAX, heard: str = "", by_word: bool = False) -> str | None:
     """짧고, 원문에 있는 말로 된 키워드만 받는다.
 
+    by_word: 문장을 이름말로 바꾸면 말끝이 달라지므로("버려진다" → "버리는") 낱말의 앞머리로 견준다.
     heard: 녹음을 옮긴 글 전체. 잘못 들은 낱말을 바로잡으면 원문과 글자가 달라지므로 덜 엄하게 견준다.
     """
     if not isinstance(keyword, str):
@@ -134,6 +137,9 @@ def _usable(keyword: object, n: Node, most: int = KEYWORD_MAX, heard: str = "") 
     source, words = _bigrams(text), _bigrams(k)
     if words & _bigrams(heard):
         return k
+    if by_word:
+        heads = [w[:2] for w in k.split()]
+        return k if sum(h in text for h in heads) * 2 >= len(heads) else None
     return k if words and len(words & source) * 2 >= len(words) else None
 
 
@@ -203,7 +209,8 @@ def _fold(main: Node, gone: list[Node]) -> None:
 
 
 def gather(root: Node, themes: list[tuple[str, list[str]]]) -> bool:
-    """중점들을 큰 가지로 세우고, 거기에 드는 장을 그 아래에 넣는다. 장의 작은 가지는 한 층 더 아래에 남는다.
+    """중점들을 큰 가지로 세우고, 거기에 드는 장을 그 아래에 넣는다. 장의 작은 가지는 장의 세부 내용이 된다.
+    그래서 맵은 늘 중심 주제 / 큰 중점 / 장의 세 층이다.
 
     요약처럼 어느 중점에도 안 든 것은 중심 주제의 근거로 옮긴다. 묶을 것이 없으면 그대로 두고 False.
     """
@@ -218,6 +225,9 @@ def gather(root: Node, themes: list[tuple[str, list[str]]]) -> bool:
             only.title = label
             mains.append(only)
         elif part:
+            for n in part:
+                pack(n)
+                n.units = ["\n".join(n.units)] if n.units else []
             mains.append(Node(label, children=part, who=part[0].who))
     if len(mains) < 2:
         return False
@@ -252,7 +262,34 @@ def apply(root: Node, data: dict, themed: bool = False, spoken: bool = False) ->
             n.title = keyword
             renamed += 1
     for n in by_key.values():
-        gone = [c for c in n.children if id(c) in minor and not c.children]
+        gone = [c for c in n.children if id(c) in minor and not c.children and not c.packed]  # 장 하나를 통째로 접지는 않는다
         if len(n.children) - len(gone) >= KEEP_MIN:
             _fold(n, gone)
     return renamed
+
+
+def wordy(root: Node, themed: bool = False) -> set[str]:
+    """이름이 아직 문장이거나 너무 긴 가지의 번호. 중점 이름은 사용자가 이미 보고 고른 것이라 뺀다."""
+    return {
+        key for key, n in branches(root).items()
+        if not (themed and "-" not in key) and (len(n.title) > KEYWORD_MAX or n.title.endswith("…") or ends_like_sentence(n.title))
+    }
+
+
+def shorten(root: Node, data: dict, only: set[str], spoken: bool = False) -> int:
+    """문장으로 남은 가지만 키워드로 바꾼다. 원래 문장은 세부 내용의 첫 줄로 남긴다. 바꾼 수를 돌려준다."""
+    heard = "\n".join(_everything(root)) if spoken else ""
+    by_key = branches(root)
+    used = {n.title for n in by_key.values()}
+    done = 0
+    for item in data["branches"]:
+        key = str(item.get("id", "")) if isinstance(item, dict) else ""
+        n = by_key.get(key) if key in only else None
+        if n is None or not (keyword := _usable(item.get("keyword"), n, heard=heard, by_word=True)) or keyword in used:
+            continue
+        used.add(keyword)
+        if not any(n.title in line for line in _lines(n)):
+            n.units = ["\n".join([n.title, *n.units])]
+        n.title = keyword
+        done += 1
+    return done
