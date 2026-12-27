@@ -402,7 +402,7 @@ class MindmapNode(Base):
     position: Mapped[int] = mapped_column(Integer, default=0)
     text: Mapped[str] = mapped_column(Text)
     note: Mapped[str | None] = mapped_column(Text)
-    # 세부 내용. core가 None이면 아직 정리하지 않은 것이라 note에서 골라 보여 준다. points: [{"text", "mine"}] (mine: 사용자가 더함)
+    # 세부 내용. core가 None이면 아직 정리하지 않은 것이라 note에서 골라 보여 준다. points: 세부 아이디어 글 목록
     core: Mapped[str | None] = mapped_column(Text)
     points: Mapped[list | None] = mapped_column(JSON)
     # user(앱에서 직접 씀) | me(대화에서 내가 한 말) | ai(대화에서 AI가 한 말) | file(그 밖의 글)
@@ -422,7 +422,7 @@ class MindmapEdit(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     mindmap_id: Mapped[int] = mapped_column(ForeignKey("mindmaps.id", ondelete="CASCADE"), index=True)
-    kind: Mapped[str] = mapped_column(String(10))  # add | edit | move | delete | detail
+    kind: Mapped[str] = mapped_column(String(10))  # add | edit | move | delete
     # add면 [{"id"}], edit·move면 바꾸기 전 가지 하나, delete면 지운 가지 전부(위 가지가 먼저)
     nodes: Mapped[list] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

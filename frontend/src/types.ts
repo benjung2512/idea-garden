@@ -232,8 +232,7 @@ export interface FeedItem {
 /** 가지를 눌렀을 때 보여 줄 세부 내용 */
 export interface NodeDetail {
   core: string | null;
-  /** mine: 사용자가 직접 더한 것 */
-  points: { text: string; mine: boolean }[];
+  points: string[];
   /** 바탕이 된 원문 한 마디 */
   quote: string | null;
 }
@@ -275,7 +274,7 @@ export interface Mindmap extends MindmapSummary {
   file_name: string | null;
   nodes: MapNode[];
   /** 되돌리기를 누르면 취소될 일 */
-  undo: "add" | "edit" | "move" | "delete" | "detail" | null;
+  undo: "add" | "edit" | "move" | "delete" | null;
   /** AI가 아직 세부 내용을 정리하지 않은 가지가 있다 */
   details_todo: boolean;
   /** 글로 만들 때 한 번: AI가 키워드를 못 붙였을 때의 안내 */

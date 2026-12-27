@@ -499,20 +499,13 @@ class NodeIn(BaseModel):
 class NodePatch(BaseModel):
     text: str | None = Field(default=None, min_length=1, max_length=NODE_TEXT_MAX)
     parent_id: int | None = None  # 다른 가지 아래로 옮기기
-    add_point: str | None = Field(default=None, max_length=NODE_TEXT_MAX)  # 세부 내용에 한 줄 더하기
-    drop_point: str | None = None  # 세부 내용에서 그 줄 빼기
-
-
-class NodePoint(BaseModel):
-    text: str
-    mine: bool = False  # 사용자가 직접 더한 것
 
 
 class NodeDetail(BaseModel):
     """가지를 눌렀을 때 보여 줄 것."""
 
     core: str | None
-    points: list[NodePoint]
+    points: list[str]
     quote: str | None  # 바탕이 된 원문 한 마디
 
 
@@ -540,7 +533,7 @@ class MindmapSummary(BaseModel):
 class MindmapOut(MindmapSummary):
     file_name: str | None
     nodes: list[NodeOut]
-    undo: Literal["add", "edit", "move", "delete", "detail"] | None = None  # 되돌리기를 누르면 취소될 일. 없으면 되돌릴 것이 없다
+    undo: Literal["add", "edit", "move", "delete"] | None = None  # 되돌리기를 누르면 취소될 일. 없으면 되돌릴 것이 없다
     details_todo: bool = False  # AI가 아직 세부 내용을 정리하지 않은 가지가 있다 → POST /mindmaps/{id}/details
     notice: str | None = None  # 글로 만들 때 한 번: AI가 키워드를 못 붙였을 때의 안내
 

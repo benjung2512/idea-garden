@@ -147,7 +147,7 @@ export const api = {
     req<Mindmap>("POST", "/mindmaps/from-text", { text, file_name, use_ai, spoken, focus: focus?.label, focuses }),
   deleteMindmap: (id: number) => req<void>("DELETE", `/mindmaps/${id}`),
   addNode: (id: number, parent_id: number, text: string) => req<Mindmap>("POST", `/mindmaps/${id}/nodes`, { parent_id, text }),
-  editNode: (nodeId: number, b: { text?: string; parent_id?: number; add_point?: string; drop_point?: string }) => req<Mindmap>("PATCH", `/mindmap-nodes/${nodeId}`, b),
+  editNode: (nodeId: number, b: { text?: string; parent_id?: number }) => req<Mindmap>("PATCH", `/mindmap-nodes/${nodeId}`, b),
   deleteNode: (nodeId: number) => req<Mindmap>("DELETE", `/mindmap-nodes/${nodeId}`),
   /** 가지마다 핵심 내용과 세부 아이디어를 AI로 정리한다. 맵 하나에 한 번 */
   fillDetails: (id: number) => req<Mindmap>("POST", `/mindmaps/${id}/details`),

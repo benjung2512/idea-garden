@@ -435,12 +435,6 @@ on("PATCH", "/mindmap-nodes/:id", (m, b, db, uid) => {
     mapRetitle(db, n, b.text.trim());
     n.text = b.text.trim();
   }
-  if (b.add_point || b.drop_point) {
-    mapRemember(x, "detail");
-    const points = (n.detail?.points ?? []).filter((p: Json) => p.text !== (b.drop_point ?? b.add_point.trim()));
-    if (b.add_point) points.push({ text: b.add_point.trim(), mine: true });
-    n.detail = points.length ? { core: null, points, quote: null } : null;
-  }
   if (b.parent_id && b.parent_id !== n.parent_id) {
     if (n.parent_id === null) throw new DemoError(400, "중심 주제는 옮길 수 없어요");
     if (mapSubtree(x, n.id).includes(b.parent_id)) throw new DemoError(400, "그 자리로는 옮길 수 없어요");

@@ -55,7 +55,6 @@ recent = RecentTrees()
 
 MAX_NODES = 300
 PROBLEM_IDEAS = 10  # 문제 문장을 뽑을 때 AI에게 보여 줄 가지 수
-MAX_POINTS = 30  # 가지 하나의 세부 아이디어 수
 DETAIL_NODES = 40  # 세부 내용을 한 번에 정리할 가지 수. 넘으면 다음에 열 때 이어서 한다
 MAX_UNDO = 20  # 맵마다 되돌릴 수 있는 횟수
 NO_AI_NOTICE = "지금은 AI가 바빠서 핵심 키워드 대신 원문에서 줄인 문장으로 만들었어요. 잠시 뒤 다시 넣으면 키워드로 만들 수 있어요."
@@ -113,18 +112,12 @@ def full_note(n: MindmapNode, more: dict[int, str]) -> str | None:
     return "\n".join(t for t in (n.note, more.get(n.id)) if t) or None
 
 
-def points_of(n: MindmapNode, note: str | None) -> list[dict]:
-    """화면에 보이는 세부 아이디어. 정리하기 전이면 원문에서 고른 것 뒤에 직접 더한 것을 붙인다."""
-    own = n.points or []
-    return own if n.core is not None else [{"text": p, "mine": False} for p in details.from_note(n.text, note)[1]] + own
-
-
 def detail_of(n: MindmapNode, note: str | None) -> NodeDetail | None:
-    points = points_of(n, note)
-    core = n.core or details.from_note(n.text, note)[0]
+    """AI가 정리해 둔 것, 없으면 원문에서 고른 것."""
+    core, points = (n.core, n.points or []) if n.core is not None else details.from_note(n.text, note)
     if not core and not points:
         return None
-    return NodeDetail(core=core, points=points, quote=details.quote(note, core, [p["text"] for p in points if not p["mine"]]))
+    return NodeDetail(core=core or None, points=points, quote=details.quote(note, core, points))
 
 
 def undetailed(m: Mindmap) -> list[tuple[MindmapNode, str]]:
@@ -426,20 +419,6 @@ def edit_node(node_id: int, body: NodePatch, db: Session = Depends(get_db), user
     if snapshot(n) != before:
         retitle_record(db, n, before["text"])
         remember(n.mindmap, "edit" if n.text != before["text"] else "move", [before])
-    add, gone = " ".join((body.add_point or "").split()), body.drop_point
-    if add or gone:
-        before = snapshot(n)
-        note = full_note(n, packed(n.mindmap)[1])
-        if gone:
-            n.points = [p for p in points_of(n, note) if p["text"] != gone]
-            n.core = n.core or ""  # 이제 보이는 그대로가 이 가지의 세부 내용이다
-        if add:
-            if len(n.points or []) >= MAX_POINTS:
-                raise HTTPException(400, f"세부 내용은 {MAX_POINTS}개까지 더할 수 있어요")
-            if add not in [p["text"] for p in points_of(n, note)]:
-                n.points = [*(n.points or []), {"text": add, "mine": True}]
-        if snapshot(n) != before:
-            remember(n.mindmap, "detail", [before])
     db.commit()
     return map_out(db, n.mindmap)
 
@@ -476,8 +455,7 @@ def undo(map_id: int, db: Session = Depends(get_db), user: User = Depends(curren
         old = last.nodes[0]
         n = db.get(MindmapNode, old["id"])
         text = n.text
-        # 그사이 시작한 주제와 AI가 정리한 세부 내용은 그대로 둔다
-        for key in ("core", "points") if last.kind == "detail" else ("text", "source", "parent_id", "position"):
+        for key in ("text", "source", "parent_id", "position"):  # 그사이 시작한 주제는 그대로 둔다
             setattr(n, key, old[key])
         retitle_record(db, n, text)
     m.edits.remove(last)
@@ -517,7 +495,7 @@ async def fill_details(
             if n is not None:
                 db.refresh(n)
                 if n.core is None:
-                    n.core, n.points = core, [*({"text": p, "mine": False} for p in points), *(n.points or [])]
+                    n.core, n.points = core, points
         db.commit()
     return map_out(db, m)
 
@@ -557,8 +535,7 @@ async def suggest_problems(
         return MapProblemsOut(problems=[], needs_ok=True)
     # 주제만 가져가면 위쪽 가지부터 몇 개를 본다
     chosen = ([n for n in rest if n.id in set(body.keep_ids)] or rest or [topic])[:PROBLEM_IDEAS]
-    mine = {n.id: "\n".join(p["text"] for p in n.points or [] if p["mine"]) for n in chosen}
-    outline = problems.outline([(n.text, "\n".join(t for t in (mine[n.id], full_note(n, more)) if t) or None) for n in chosen])
+    outline = problems.outline([(n.text, full_note(n, more)) for n in chosen])
     title = keywords.hide_private(topic.text)
     mains = " / ".join(keywords.hide_private(n.text) for n in rest if n.parent_id == topic.id)
     try:

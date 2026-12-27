@@ -937,13 +937,6 @@ def test_second_try_runs_only_with_ai_and_may_fail(client, auth, monkeypatch):
 
 
 # ---------------- 세부 내용 ----------------
-def patch_node(client, auth, nid, **body):
-    r = client.patch(f"/api/mindmap-nodes/{nid}", json=body, headers=auth)
-    assert r.status_code == 200, r.text
-    m = r.json()
-    return m, next(n for n in m["nodes"] if n["id"] == nid)
-
-
 def test_details_come_from_the_note_without_ai():
     note = "남는 빵 이야기\n저녁이면 구운 빵이 남는다. 그대로 버리는 날이 많다.\n- 식빵\n  식빵이 가장 많이 남는다.\n- 단팥빵"
     core, points = details.from_note("버리는 빵", note)
@@ -992,22 +985,10 @@ def test_details_stay_when_ai_fails(client, auth, monkeypatch):
     assert after["details_todo"] and [n["detail"] for n in after["nodes"]] == [n["detail"] for n in m["nodes"]]
 
 
-def test_add_and_drop_details(client, auth):
+def test_details_survive_undo_of_a_deleted_branch(client, auth):
     m = from_text(client, auth, use_ai=True)
-    n = next(n for n in m["nodes"] if n["note"] and n["parent_id"])
-    m, after = patch_node(client, auth, n["id"], add_point="  내가 더한   생각 ")
-    assert after["detail"]["points"][-1] == {"text": "내가 더한 생각", "mine": True} and m["undo"] == "detail"
-    m = client.post(f"/api/mindmaps/{m['id']}/details", headers=auth).json()  # AI가 정리해도 직접 더한 것은 남는다
-    seen = next(x for x in m["nodes"] if x["id"] == n["id"])["detail"]["points"]
-    assert seen[-1]["mine"] and len(seen) > 1
-    _, after = patch_node(client, auth, n["id"], drop_point=seen[0]["text"])
-    assert after["detail"]["points"] == seen[1:]
+    m = client.post(f"/api/mindmaps/{m['id']}/details", headers=auth).json()
+    n = next(n for n in m["nodes"] if n["detail"] and n["parent_id"] == m["nodes"][0]["id"])
+    client.delete(f"/api/mindmap-nodes/{n['id']}", headers=auth)
     m = undo(client, auth, m)
-    assert next(x for x in m["nodes"] if x["id"] == n["id"])["detail"]["points"] == seen
-
-
-def test_plain_branch_can_have_details(client, auth):
-    m = make(client, auth, "골목 빵집")
-    nid = add(client, auth, m, m["nodes"][0]["id"], "새벽 손님")
-    _, n = patch_node(client, auth, nid, add_point="첫차 시간에 맞추기")
-    assert n["detail"] == {"core": None, "points": [{"text": "첫차 시간에 맞추기", "mine": True}], "quote": None}
+    assert next(x for x in m["nodes"] if x["id"] == n["id"])["detail"] == n["detail"] and not m["details_todo"]
