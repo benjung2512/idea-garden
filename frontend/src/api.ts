@@ -233,8 +233,6 @@ export const api = {
   scamperList: (did: number) => req<Question[]>("GET", `/definitions/${did}/scamper`),
   /** 생각 넓히기 질문 10개 (문제 정의에 맞게 다시 쓴 것, 정의마다 한 번 만들고 저장) */
   widenQuestions: (did: number) => req<Question[]>("POST", `/definitions/${did}/widen`),
-  /** 해결책을 쓰다 막혔을 때 질문 하나. raw_output.kind: follow(적은 방향 잇기) | far(다른 쪽 보기) */
-  nudge: (did: number) => req<Question>("POST", `/definitions/${did}/nudge`),
   scamperCards: (did: number, count = 4) => req<Question[]>("POST", `/definitions/${did}/scamper`, { count }),
   groupSolutions: (did: number) =>
     req<{ group_id: number; solutions: Solution[] }[]>("POST", `/definitions/${did}/solutions/group`),

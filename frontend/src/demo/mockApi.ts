@@ -196,15 +196,7 @@ const WIDEN: Record<string, string> = {
   million: "백만 명이 동시에 겪는다면, 어떤 방식이어야 할까요?",
   who_pays: "이 문제를 풀어서 돈을 버는 쪽은 누구일 수 있을까요?",
 };
-const STAGE: Record<string, string> = { discover: "discover", concrete: "discover", revert: "discover", "5whys": "define", paradox: "define", link: "define", scamper: "develop", widen: "develop", nudge: "develop" };
-// 막혔을 때 질문 (backend/prompts/nudge.yaml fixed_questions와 같은 내용)
-const NUDGE = [
-  "방금 적은 방법을 그 사람이 처음 만나는 순간은 언제, 어디일까요?",
-  "방금 적은 방법을 더 쉽게 쓰게 하려면 무엇을 덜어 낼 수 있을까요?",
-  "방금 적은 방법을 쓰고 난 바로 다음에는 무엇이 이어지면 좋을까요?",
-  "방금 적은 방법을 곁에서 함께해 줄 사람이 있다면 누구일까요?",
-  "방금 적은 방법을 다른 장소나 시간에 쓴다면 어떤 모습이 될까요?",
-];
+const STAGE: Record<string, string> = { discover: "discover", concrete: "discover", revert: "discover", "5whys": "define", paradox: "define", link: "define", scamper: "develop", widen: "develop" };
 
 function pickFixed(type: string, prev: string[], index: number) {
   const list = FIXED[type];
@@ -810,18 +802,6 @@ on("POST", "/definitions/:id/widen", (m, _b, db, uid) => {
   if (saved.length) return saved.map(qOut);
   checkLimit(db, uid);
   return Object.entries(WIDEN).map(([t, text], index) => qOut(newQuestion(db, uid, "widen", "definition", d.id, text, { type: t, index })));
-});
-// 막혔을 때 질문 하나: 실제 앱은 AI가 적은 해결책을 보고 묻는다. 네 번에 한 번은 다른 쪽 (backend/app/api/develop.py FAR_EVERY)
-on("POST", "/definitions/:id/nudge", (m, _b, db, uid) => {
-  const d = own(db.defs, uid, +m[1], "풀 문제");
-  if (!solsOf(db, d.id).length) throw new DemoError(400, "해결책을 하나 이상 적은 뒤에 받을 수 있어요");
-  checkLimit(db, uid);
-  const prev = db.questions.filter((q) => q.question_type === "nudge" && q.target_id === d.id).map((q) => q.question_text);
-  const far = prev.length % 4 === 3;
-  const pool = far ? Object.values(WIDEN) : NUDGE;
-  const fresh = pool.filter((q) => !prev.includes(q));
-  const from = fresh.length ? fresh : pool;
-  return qOut(newQuestion(db, uid, "nudge", "definition", d.id, from[Math.floor(Math.random() * from.length)], { kind: far ? "far" : "follow" }));
 });
 on("POST", "/definitions/:id/solutions/group", (m, _b, db, uid) => {
   own(db.defs, uid, +m[1], "풀 문제");

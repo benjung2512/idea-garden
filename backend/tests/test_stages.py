@@ -183,44 +183,6 @@ def test_widen_falls_back_to_fixed_map(client, auth, definition, monkeypatch):
         assert q["question_text"] == spec.fixed_map[q["raw_output"]["type"]]
 
 
-def _nudge(client, auth, d):
-    return client.post(f"/api/definitions/{d}/nudge", headers=auth)
-
-
-def test_nudge_follows_own_solutions_and_sometimes_goes_far(client, auth, definition):
-    # 적은 해결책이 없으면 이을 방향이 없다
-    assert _nudge(client, auth, definition).status_code == 400
-    client.post(f"/api/definitions/{definition}/solutions", json={"text": "버스 도착 3분 전 진동 알림"}, headers=auth)
-    qs = [_nudge(client, auth, definition).json() for _ in range(8)]
-    assert [q["raw_output"]["kind"] for q in qs] == ["follow", "follow", "follow", "far"] * 2
-    assert len({q["question_text"] for q in qs}) == 8
-
-    db = next(get_db())
-    try:
-        log = db.get(QuestionLog, qs[0]["id"])
-        assert "버스 도착 3분 전 진동 알림" in log.context_summary and log.stage == "develop"
-    finally:
-        db.close()
-
-    s = client.post(f"/api/definitions/{definition}/solutions",
-                    json={"text": "알림을 가족에게도 보내기", "question_log_id": qs[0]["id"]}, headers=auth).json()
-    assert s["question_log_id"] == qs[0]["id"] and s["scamper_type"] is None
-
-
-def test_nudge_falls_back_to_fixed_questions(client, auth, definition, monkeypatch):
-    state = client.app.state.app_state
-
-    async def boom(*a, **k):
-        raise AllProvidersFailed(["테스트"])
-
-    monkeypatch.setattr(state.llm, "generate", boom)
-    client.post(f"/api/definitions/{definition}/solutions", json={"text": "진동 알림"}, headers=auth)
-    qs = [_nudge(client, auth, definition).json() for _ in range(4)]
-    follow = state.prompts.get("nudge").fixed_questions
-    assert all(q["question_text"] in follow for q in qs[:3]) and len({q["question_text"] for q in qs[:3]}) == 3
-    assert qs[3]["question_text"] in state.prompts.get("widen").fixed_map.values()
-
-
 def test_group_solutions_unit():
     def s(i, v):
         return Solution(id=i, definition_id=1, user_id=1, text=str(i), embedding=v)
@@ -290,7 +252,6 @@ def test_other_user_cannot_access_definition(client, auth, definition):
     h = {"Authorization": f"Bearer {other['token']}"}
     assert client.get(f"/api/definitions/{definition}/solutions", headers=h).status_code == 404
     assert client.post(f"/api/definitions/{definition}/scamper", json={}, headers=h).status_code == 404
-    assert client.post(f"/api/definitions/{definition}/nudge", headers=h).status_code == 404
 
 
 def test_discover_openers_random_first_question(client, auth):
