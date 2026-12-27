@@ -1783,11 +1783,17 @@ main {
 .mm-note {
   margin-bottom: var(--s-2);
 }
-.mm-note p {
-  white-space: pre-wrap;
+.note-text {
   max-height: 30vh;
   overflow-y: auto;
   margin-top: var(--s-2);
+}
+.note-text p {
+  margin: 0 0 var(--s-1);
+}
+.note-text .note-name {
+  margin-top: var(--s-2);
+  font-weight: 600;
 }
 .mm-note summary {
   cursor: pointer;

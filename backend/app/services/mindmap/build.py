@@ -77,12 +77,19 @@ def _all_text(n: Node) -> str:
     return " ".join([n.title, *n.units, *(_all_text(c) for c in n.children)])
 
 
-def _outline_text(n: Node, depth: int = 0) -> list[str]:
+def outline_text(n: Node, depth: int = 0) -> list[str]:
     pad = "  " * depth
-    lines = [f"{pad}- {n.title}", *(f"{pad}  {u}" for u in n.units if u != n.title)]
+    lines = [f"{pad}- {n.title}", *(f"{pad}  {line}" for u in n.units if u != n.title for line in u.split("\n"))]
     for c in n.children:
-        lines += _outline_text(c, depth + 1)
+        lines += outline_text(c, depth + 1)
     return lines
+
+
+def pack(n: Node) -> None:
+    """아래 가지들을 이 가지의 세부 내용으로 접어 넣는다."""
+    if n.children:
+        n.units = [*n.units, *(line for c in n.children for line in outline_text(c))]
+        n.children, n.packed = [], True
 
 
 def _remember(embed: Embed) -> Embed:
@@ -240,10 +247,8 @@ def fit_levels(root: Node, embed: Embed) -> Node:
                         c.title = name_of(c.units[1])
         if len(m.children) > SUB[1]:
             m.children = _group(m.children, embed, *SUB)
-        for sub in m.children:  # 3층 아래는 근거로 접는다
-            if sub.children:
-                sub.units += [line for c in sub.children for line in _outline_text(c)]
-                sub.children = []
+        for sub in m.children:  # 3층 아래는 세부 내용으로 접는다
+            pack(sub)
     root.children = mains
     return root
 

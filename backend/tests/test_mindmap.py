@@ -8,7 +8,7 @@ from sqlalchemy import select
 from app.core.db import get_db
 from app.llm.client import AllProvidersFailed
 from app.ml.embedder import FakeEmbedder
-from app.models import QuestionLog
+from app.models import MindmapNode, QuestionLog
 from app.services.extract import spoken
 from app.services.mindmap import build_map, keywords, problems, words
 from app.services.mindmap.build import segment
@@ -496,7 +496,8 @@ def test_ai_is_called_only_when_chosen(client, auth, monkeypatch):
     plain = from_text(client, auth)
     assert not sent and plain["notice"] is None
     named = from_text(client, auth, use_ai=True)
-    assert len(sent) == 1 and named["notice"] is None  # 가지가 몇 개든 한 번만 부른다
+    # 가지가 몇 개든 한 번, 문장으로 남은 가지가 있으면 그것만 한 번 더
+    assert [p.prompt_id for p in sent] == ["map_keywords", "map_shorten"] and named["notice"] is None
     mains = [n for n in named["nodes"] if n["parent_id"] == named["nodes"][0]["id"]]
     assert all(len(n["text"]) <= 20 and n["note"] for n in mains)
 
@@ -641,12 +642,13 @@ def test_chapters_go_under_themes_with_their_contents():
     assert [f["ids"] for f in found] == [["2", "3", "4"], ["5", "6", "7"], ["8", "9"]]  # 요약은 빼고, 빠뜨린 7은 6 곁으로
     assert keywords.gather(root, [(f["label"], f["ids"]) for f in found])
     assert titles(root) == ["빵과 기술", "손님과 경쟁", "앞으로"]
-    assert titles(root.children[0]) == ["해결", "시제품", "기술"] and titles(root.children[0].children[0]) == ["해결 가", "해결 나"]
+    assert titles(root.children[0]) == ["해결", "시제품", "기술"] and depth(root) == 3
+    assert "- 해결 가" in root.children[0].children[0].units[0] and "- 해결 나" in root.children[0].children[0].units[0]  # 네 번째 층은 세부 내용으로
     assert "가게 요약" in root.units[0]
-    data = {"branches": [{"id": "1", "keyword": "시제품", "important": True}, {"id": "1-1-1", "keyword": "가의 이야기", "important": True}]}
+    data = {"branches": [{"id": "1", "keyword": "시제품", "important": True}, {"id": "1-1", "keyword": "해결 가의 이야기", "important": False}]}
     keywords.apply(root, data, themed=True)
     assert root.children[0].title == "빵과 기술"  # 사용자가 본 이름은 그대로
-    assert root.children[0].children[0].children[0].title == "가의 이야기"
+    assert titles(root.children[0]) == ["해결 가의 이야기", "시제품", "기술"]  # 덜 중요하다고 해도 장을 통째로 접지 않는다
 
 
 def test_theme_of_one_chapter_adds_no_level():
@@ -874,3 +876,61 @@ def test_only_grounded_problem_sentences_are_shown(hmw, ok):
 def test_topic_is_explained_in_words_from_the_map(text, ok):
     source = problems.outline([("새벽 손님", "문 연 가게를 못 찾아 헤맨다")])
     assert bool(problems.about({"about": text}, source)) is ok
+
+
+# ---------------- 세 층, 문장 가지 ----------------
+def test_old_fourth_level_is_shown_as_details(client, auth):
+    m = from_text(client, auth)
+    root = m["nodes"][0]["id"]
+    third = next(n for n in m["nodes"] if n["parent_id"] not in (None, root))
+    db = next(get_db())
+    try:
+        old = [MindmapNode(mindmap_id=m["id"], parent_id=third["id"], position=i, text=f"옛 넷째 {i}", note=f"옛 원문 {i}", source="file") for i in (1, 2)]
+        db.add_all(old)
+        db.flush()
+        db.add(MindmapNode(mindmap_id=m["id"], parent_id=old[0].id, position=1, text="다섯째", source="file"))
+        db.commit()
+        kept = old[1].id
+    finally:
+        db.close()
+    seen = client.get(f"/api/mindmaps/{m['id']}", headers=auth).json()
+    assert seen["node_count"] == m["node_count"] == client.get("/api/mindmaps", headers=auth).json()[0]["node_count"]
+    note = next(n["note"] for n in seen["nodes"] if n["id"] == third["id"])
+    assert all(t in note for t in ("- 옛 넷째 1", "옛 원문 2", "다섯째"))
+    # 직접 고치거나 더한 가지는 네 번째 층이어도 맵에 보인다
+    seen = client.patch(f"/api/mindmap-nodes/{kept}", json={"text": "내가 고친 말"}, headers=auth).json()
+    assert "내가 고친 말" in [n["text"] for n in seen["nodes"]] and "옛 넷째 1" not in [n["text"] for n in seen["nodes"]]
+    mine = client.post(f"/api/mindmaps/{m['id']}/nodes", json={"parent_id": third["id"], "text": "내 생각"}, headers=auth).json()
+    assert "내 생각" in [n["text"] for n in mine["nodes"]]
+
+
+def test_sentence_names_get_a_second_try():
+    said = "저녁이면 구운 빵이 그대로 남아 버려진다"
+    root = Node("빵집", children=[Node("남는 빵", children=[Node(said), Node("새벽 손님")]), Node("줄을 오래 선다")])
+    assert keywords.wordy(root) == {"1-1", "2"} and keywords.wordy(root, themed=True) == {"1-1"}
+    assert "새벽 손님" not in keywords.outline(root, {"1-1"})
+    data = {"branches": [{"id": "1-1", "keyword": "저녁마다 버리는 빵"}, {"id": "1-2", "keyword": "빵"}, {"id": "2", "keyword": "우주 비행사"}]}
+    assert keywords.shorten(root, data, {"1-1", "2"}) == 1
+    first = root.children[0].children[0]
+    assert first.title == "저녁마다 버리는 빵" and first.units == [said]  # 원래 문장은 남긴다
+    assert root.children[0].children[1].title == "새벽 손님" and root.children[1].title == "줄을 오래 선다"
+
+
+def test_second_try_runs_only_with_ai_and_may_fail(client, auth, monkeypatch):
+    llm = client.app.state.app_state.llm
+    real, sent = llm.generate, []
+
+    async def lazy(prompt, *a):
+        """첫 번째에는 한 가지만 이름을 짓고, 두 번째는 실패한다."""
+        sent.append(prompt.prompt_id)
+        if prompt.prompt_id == "map_shorten":
+            raise AllProvidersFailed(["429"])
+        res = await real(prompt, *a)
+        res.data["branches"] = res.data["branches"][:1]
+        return res
+
+    monkeypatch.setattr(llm, "generate", lazy)
+    from_text(client, auth)
+    assert not sent
+    m = from_text(client, auth, use_ai=True)
+    assert sent == ["map_keywords", "map_shorten"] and m["notice"] is None and m["node_count"] > 3
