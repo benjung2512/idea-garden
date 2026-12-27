@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../api";
 import type { Idea, MapNode, Mindmap } from "../types";
 import { Loading } from "../components/Focus";
+import NoteText from "../components/NoteText";
 import { below, foldDeep, foldedKey, kidsOf } from "../mapfold";
 import { hasSaved, saveNow, useSaved } from "../resume";
 import StartFromMap from "./StartFromMap";
@@ -203,8 +204,8 @@ export default function MindmapView({
             <p className="mm-picked">{node.text}</p>
             {node.note && (
               <details className="mm-note" key={node.id}>
-                <summary className="small muted">{node.source === "ai" ? "AI가 한 말 보기" : "원래 글 보기"}</summary>
-                <p className="small">{node.note}</p>
+                <summary className="small muted">{node.source === "ai" ? "AI가 한 말 보기" : "세부 내용 보기"}</summary>
+                <NoteText note={node.note} />
               </details>
             )}
             <form

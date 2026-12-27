@@ -77,11 +77,46 @@ def root_of(m: Mindmap) -> MindmapNode:
     return next(n for n in m.nodes if n.parent_id is None)
 
 
+def packed(m: Mindmap) -> tuple[set[int], dict[int, str]]:
+    """예전에 글로 만든 맵의 네 번째 층: (맵에 그리지 않을 가지들, 세 번째 가지 → 세부 내용에 이어 붙일 글).
+
+    저장된 가지는 그대로 두고 보여 줄 때만 접는다. 직접 쓰거나 고친 가지, 주제나 카드로 이어진 가지와 그 위 가지는 접지 않는다.
+    """
+    if m.origin != "file":
+        return set(), {}
+    kids = defaultdict(list)
+    for n in m.nodes:
+        kids[n.parent_id].append(n)
+
+    def plain(n: MindmapNode) -> bool:
+        return n.source != "user" and not n.idea_id and not n.card_id and all(plain(c) for c in kids[n.id])
+
+    def lines(n: MindmapNode, pad: str = "") -> list[str]:
+        note = [f"{pad}  {line}" for line in (n.note or "").split("\n") if line.strip()]
+        return [f"{pad}- {n.text}", *note, *(line for c in kids[n.id] for line in lines(c, pad + "  "))]
+
+    hidden: set[int] = set()
+    more: dict[int, str] = {}
+    third = [c for root in kids[None] for main in kids[root.id] for c in kids[main.id]]
+    for n in third:
+        fold = [c for c in kids[n.id] if plain(c)]
+        if fold:
+            hidden |= {x.id for c in fold for x in subtree(m, c.id)}
+            more[n.id] = "\n".join(line for c in fold for line in lines(c))
+    return hidden, more
+
+
+def full_note(n: MindmapNode, more: dict[int, str]) -> str | None:
+    return "\n".join(t for t in (n.note, more.get(n.id)) if t) or None
+
+
 def map_out(db: Session, m: Mindmap) -> MindmapOut:
     db.refresh(m)
+    hidden, more = packed(m)
+    nodes = [NodeOut.model_validate(n).model_copy(update={"note": full_note(n, more)}) for n in m.nodes if n.id not in hidden]
     return MindmapOut(
-        id=m.id, title=root_of(m).text, origin=m.origin, file_name=m.file_name, node_count=len(m.nodes),
-        created_at=m.created_at, nodes=[NodeOut.model_validate(n) for n in m.nodes],
+        id=m.id, title=root_of(m).text, origin=m.origin, file_name=m.file_name, node_count=len(nodes),
+        created_at=m.created_at, nodes=nodes,
         undo=m.edits[-1].kind if m.edits else None,
     )
 
@@ -163,7 +198,7 @@ def create_map(body: MindmapIn, db: Session = Depends(get_db), user: User = Depe
     return map_out(db, m)
 
 
-async def name_with_ai(db: Session, state: AppState, user: User, tree: Node, focus: str, themed: bool, spoken: bool) -> tuple[bool, QuestionLog | None]:
+async def name_with_ai(db: Session, state: AppState, user: User, tree: Node, focus: str, themed: bool, spoken: bool) -> tuple[bool, list[QuestionLog]]:
     """묶어 둔 가지에 핵심 키워드를 붙인다. 실패해도 마인드맵은 원문에서 줄인 이름으로 만든다."""
     try:
         data, qlog = await asyncio.wait_for(
@@ -180,11 +215,41 @@ async def name_with_ai(db: Session, state: AppState, user: User, tree: Node, foc
             ),
             timeout=state.settings.mindmap_ai_wait_sec,
         )
-        return bool(data) and keywords.apply(tree, data, themed, spoken) > 0, qlog
+        if not data or not keywords.apply(tree, data, themed, spoken):
+            return False, [qlog] if qlog else []
     except Exception as e:  # noqa: BLE001  시간 초과 등
         log.warning("마인드맵 키워드 실패: %s", type(e).__name__)
         db.rollback()
-        return False, None
+        return False, []
+    return True, [q for q in (qlog, await shorten_with_ai(db, state, user, tree, themed, spoken)) if q]
+
+
+async def shorten_with_ai(db: Session, state: AppState, user: User, tree: Node, themed: bool, spoken: bool) -> QuestionLog | None:
+    """그러고도 문장으로 남은 가지만 모아 한 번 더 키워드로 줄인다. 실패하면 문장 그대로 둔다."""
+    left = keywords.wordy(tree, themed)
+    if not left:
+        return None
+    try:
+        data, qlog = await asyncio.wait_for(
+            generate_structured(
+                db, state, user, "map_shorten", "mindmap", 0,
+                {
+                    "topic": keywords.hide_private(tree.title),
+                    "origin": "녹음을 받아 적은 글" if spoken else "적은 글",
+                    "used": keywords.hide_private(" / ".join(n.title for k, n in keywords.branches(tree).items() if k not in left)) or "(없음)",
+                    "outline": keywords.outline(tree, left),
+                },
+                f"가지 {len(left)}개", keywords.check,
+            ),
+            timeout=state.settings.mindmap_shorten_wait_sec,
+        )
+        if data:
+            keywords.shorten(tree, data, left, spoken)
+        return qlog
+    except Exception as e:  # noqa: BLE001  시간 초과 등
+        log.warning("문장 가지 줄이기 실패: %s", type(e).__name__)
+        db.rollback()
+        return None
 
 
 async def read_text(body: MindmapFileIn, user: User, state: AppState) -> Node:
@@ -238,18 +303,18 @@ async def create_from_text(
 ):
     """글(다른 AI와의 대화 등) → 마인드맵. 원본 글은 저장하지 않는다.
 
-    중심 주제 / 큰 가지 / 작은 가지. 장이 많은 문서는 중심 주제 / 큰 중점 / 장 / 장의 내용.
+    중심 주제 / 큰 가지 / 작은 가지. 장이 많은 문서는 중심 주제 / 큰 중점 / 장이고, 장의 내용은 장의 세부 내용이 된다.
 
     먼저 서버 안의 작은 임베딩 모델로 묶고, use_ai면 묶음마다 범용 AI가 핵심 키워드를 붙인다.
     """
     tree = await read_text(body, user, state)
     themed = keywords.gather(tree, [(" ".join(f.label.split()), f.ids) for f in body.focuses if f.label.strip()])
     focus = " ".join((body.focus or "").split())
-    named, qlog = await name_with_ai(db, state, user, tree, focus, themed, body.spoken) if body.use_ai else (True, None)
+    named, qlogs = await name_with_ai(db, state, user, tree, focus, themed, body.spoken) if body.use_ai else (True, [])
     m = Mindmap(user_id=user.id, origin="file", file_name=body.file_name)
     db.add(m)
     db.flush()
-    if qlog is not None:
+    for qlog in qlogs:
         qlog.target_id = m.id
 
     def add(n: Node, parent_id: int | None, position: int):
@@ -272,14 +337,13 @@ async def create_from_text(
 # ---------------- 보기·고치기 ----------------
 @router.get("/mindmaps", response_model=list[MindmapSummary])
 def list_maps(db: Session = Depends(get_db), user: User = Depends(current_user)):
-    count = select(func.count(MindmapNode.id)).where(MindmapNode.mindmap_id == Mindmap.id).correlate(Mindmap).scalar_subquery()
     rows = db.execute(
-        select(Mindmap, MindmapNode.text, count)
+        select(Mindmap, MindmapNode.text)
         .join(MindmapNode, (MindmapNode.mindmap_id == Mindmap.id) & MindmapNode.parent_id.is_(None))
         .where(Mindmap.user_id == user.id)
         .order_by(Mindmap.id.desc())
     ).all()
-    return [MindmapSummary(id=m.id, title=t, origin=m.origin, node_count=c, created_at=m.created_at) for m, t, c in rows]
+    return [MindmapSummary(id=m.id, title=t, origin=m.origin, node_count=len(m.nodes) - len(packed(m)[0]), created_at=m.created_at) for m, t in rows]
 
 
 @router.get("/mindmaps/{map_id}", response_model=MindmapOut)
@@ -403,12 +467,13 @@ async def suggest_problems(
     below = subtree(m, body.node_id)
     if not below:
         raise HTTPException(400, "이 마인드맵의 가지가 아니에요")
-    topic, rest = below[0], below[1:]
+    hidden, more = packed(m)
+    topic, rest = below[0], [n for n in below[1:] if n.id not in hidden]
     if not body.use_ai and not ai_was_ok(db, m):
         return MapProblemsOut(problems=[], needs_ok=True)
     # 주제만 가져가면 위쪽 가지부터 몇 개를 본다
     chosen = ([n for n in rest if n.id in set(body.keep_ids)] or rest or [topic])[:PROBLEM_IDEAS]
-    outline = problems.outline([(n.text, n.note) for n in chosen])
+    outline = problems.outline([(n.text, full_note(n, more)) for n in chosen])
     title = keywords.hide_private(topic.text)
     mains = " / ".join(keywords.hide_private(n.text) for n in rest if n.parent_id == topic.id)
     try:

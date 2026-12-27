@@ -20,6 +20,7 @@ class Node:
     units: list[str] = field(default_factory=list)  # 이 가지에 바로 딸린 문장들 (원문)
     children: list["Node"] = field(default_factory=list)
     who: str = "file"
+    packed: bool = False  # 아래 가지들을 세부 내용으로 접어 넣은 가지인가
     guessed: bool = False  # 글에 제목이 없어 짐작한 중심 주제인가
 
 

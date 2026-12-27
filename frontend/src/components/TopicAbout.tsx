@@ -2,10 +2,11 @@ import type { MapNode, Mindmap } from "../types";
 
 const FIRST = 3; // 설명 문장이 없을 때 바로 보여 줄 생각 수
 
-/** 가지에 딸린 원문에서 이름을 되풀이하지 않는 첫 줄 */
+/** 가지에 딸린 글에서 문장인 첫 줄. 없으면 이름을 되풀이하지 않는 첫 줄 */
 function detail(n: MapNode): string {
   const lines = (n.note ?? "").split("\n").map((x) => x.replace(/^[\s\-*•]+/, "").trim());
-  return lines.find((x) => x && x !== n.text) ?? "";
+  const said = lines.filter((x) => x && x !== n.text);
+  return said.find((x) => /[다요까][.!?]?$/.test(x)) ?? said[0] ?? "";
 }
 
 /** 문제를 적기 전에, 고른 주제가 어떤 내용이었는지 맵에 있는 말로 떠올리게 한다. */
