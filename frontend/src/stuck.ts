@@ -31,14 +31,14 @@ export const DEFINE_TOOLS = (go: { whys: () => void; eval: () => void; draft: ()
   { key: "draft", label: "그래도 막혀요 → 신선의 초안 보기", onPick: go.draft },
 ];
 
-/** 발전 단계에서 막혔을 때: SCAMPER 한 장, 비슷한 문제를 푼 사례 두 가지만 (2026-12-16 사용자 결정) */
+/** 발전 단계에서 질문으로도 안 풀릴 때: SCAMPER 한 장, 비슷한 문제를 푼 사례 두 가지만 (2026-12-16 사용자 결정) */
 export const DEVELOP_TOOLS = (onScamper: () => void, onSimilar: () => void): StuckTool[] => [
   { key: "scamper", label: "안 떠올라요 → SCAMPER 한 장 뽑기", onPick: onScamper },
   { key: "similar", label: "힌트가 필요해요 → 비슷한 문제를 푼 사례", onPick: onSimilar },
 ];
 
 /**
- * 발전: 해결책 쓰기 화면의 "생각 넓히기" 질문. 내 생각의 틀을 벗어나게 조건을 바꿔 묻는다.
+ * 발전: 아직 해결책을 하나도 안 적고 막혔을 때의 "생각 넓히기" 질문. 조건을 바꿔 묻는다.
  * 보통은 서버가 문제 정의에 맞게 다시 쓴 질문(POST /definitions/{id}/widen)을 쓰고,
  * 이 고정 문구는 서버에서 받지 못했을 때만 쓴다 (backend/prompts/widen.yaml fixed_map과 같은 내용).
  */

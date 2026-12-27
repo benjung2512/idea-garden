@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, ApiError, type RewardInfo } from "../api";
 import Scale from "../components/Scale";
 import OneLine from "../components/OneLine";
@@ -190,8 +190,17 @@ const MET = [
 ] as const;
 const MET_KO = { yes: "기준 넘음", no: "기준 못 미침", unclear: "애매함" } as const;
 
+/** 막혔을 때 받은 질문. follow=내가 적은 방향 잇기, far=다른 쪽 보기, open=아직 적은 해결책이 없을 때 */
+type Nudge = { text: string; id?: number; kind: "follow" | "far" | "open" };
+const NUDGE_KO: Record<Nudge["kind"], string> = {
+  follow: "적은 방향 이어 가기",
+  far: "완전히 다른 쪽에서 보기",
+  open: "첫 해결책 떠올리기",
+};
+
 type Screen =
   | { s: "write" }
+  | { s: "nudge"; q: Nudge | null }
   | { s: "stuck" }
   | { s: "scamper" }
   | { s: "borrowSimilar" }
@@ -210,7 +219,7 @@ type Screen =
   | { s: "planted"; card: OneLineCard }
   | { s: "story" };
 
-const DEVELOP_SCREENS = ["write", "stuck", "scamper", "borrowSimilar", "list"];
+const DEVELOP_SCREENS = ["write", "nudge", "stuck", "scamper", "borrowSimilar", "list"];
 
 /** 남겨 둔 화면을 지금 서버 내용에 맞춘다. 가리키던 해결책·테스트가 사라졌으면 버린다. */
 function restoreScreen(saved: Screen | undefined, ss: Solution[], ts: SolutionTest[]): Screen | null {
@@ -235,17 +244,11 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
   // 전달 질문에 적던 칸·고른 해결책도 남겨 두어, 다시 열면 이어서 쓴다
   const [draft, setDraft] = useSaved<TestDraft>(`def-${def.id}-draft`, EMPTY_DRAFT);
   const [picked, setPicked] = useSaved<number | null>(`def-${def.id}-picked`, null);
-  const [widen, setWiden] = useState(() => Math.floor(Math.random() * WIDEN_QUESTIONS.length)); // 생각 넓히기 질문 번호
-  // 생각 넓히기 질문: 이 문제 정의에 맞게 다시 쓴 것. 받지 못하면 고정 문구(id 없음)
-  const [widenQs, setWidenQs] = useState<{ text: string; id?: number }[] | null>(null);
+  // 해결책 칸에 쓰다 만 글: 막혀서 질문을 보러 가도 그대로 가져간다
+  const [half, setHalf] = useSaved(`def-${def.id}-half`, "");
 
   // 처음 열 때: 마지막으로 보던 화면으로. 처음이면 결과를 적을 테스트부터, 아니면 해결책 쓰기
   useEffect(() => {
-    const fixed = WIDEN_QUESTIONS.map((text) => ({ text }));
-    api
-      .widenQuestions(def.id)
-      .then((qs) => setWidenQs(qs.length ? qs.map((q) => ({ text: q.question_text, id: q.id })) : fixed))
-      .catch(() => setWidenQs(fixed));
     api.solutions(def.id).then(async (ss) => {
       setSolutions(ss);
       const ts = (await Promise.all(ss.map((x) => api.tests(x.id)))).flat();
@@ -264,8 +267,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
     if (screen) nav.onStep(DEVELOP_SCREENS.includes(screen.s) ? "develop" : "deliver");
   }, [screen?.s]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!solutions || !screen || !widenQs) return <Loading text="불러오는 중…" />;
-  const widenQ = widenQs[widen % widenQs.length];
+  if (!solutions || !screen) return <Loading text="불러오는 중…" />;
 
   const sol = (id: number) => solutions.find((x) => x.id === id);
   async function add(text: string, qid?: number, type?: string) {
@@ -301,16 +303,10 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
         <Focus
           note={note}
           kicker={`해결책 만들기 · 해결책 ${solutions.length}개`}
-          title={widenQ.text}
-          sub={`풀 문제: ${def.hmw_text}`}
+          title={def.hmw_text}
+          sub={solutions.length ? "더 떠오르는 대로 적어 보세요." : "떠오르는 해결책부터 자유롭게 적어 보세요."}
           links={
             <>
-              <button className="link small" onClick={() => setWiden((w) => w + 1)}>
-                다른 질문
-              </button>
-              <button className="link small" onClick={() => setScreen({ s: "stuck" })}>
-                막혔어요
-              </button>
               {solutions.length > 0 && (
                 <button className="link small" onClick={() => setScreen({ s: "list" })}>
                   심은 해결책 {solutions.length}개
@@ -336,15 +332,45 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
           }
         >
           <Answer
-            placeholder="이 질문으로 떠오른 해결책 하나 (엉뚱해도, 앱이 아니어도 괜찮아요)"
+            initial={half}
+            onText={setHalf}
+            placeholder="해결책 하나 (엉뚱해도, 앱이 아니어도 괜찮아요)"
             button="심기"
-            onSubmit={async (t) => {
-              if (looksStuck(t)) return setScreen({ s: "stuck" });
-              await add(t, widenQ.id);
-              setWiden((w) => w + 1); // 하나 심으면 다음 질문으로 생각을 넓힌다
+            onSubmit={(t) => {
+              if (!looksStuck(t)) return add(t);
+              setHalf("");
+              setScreen({ s: "nudge", q: null });
             }}
           />
+          <button className="ghost wide" onClick={() => setScreen({ s: "nudge", q: null })}>
+            막혔어요 → 질문 받기
+          </button>
         </Focus>
+      );
+
+    case "nudge":
+      return (
+        <NudgeFocus
+          def={def}
+          hasSolutions={solutions.length > 0}
+          q={screen.q}
+          setQ={(q) => setScreen({ s: "nudge", q })}
+          half={half}
+          onHalf={setHalf}
+          onUse={async (t, qid) => {
+            await add(t, qid);
+            setHalf("");
+            setScreen({ s: "write" }); // 다시 내 생각부터. 또 막히면 그때 질문을 받는다
+          }}
+          links={
+            <>
+              <button className="link small" onClick={() => setScreen({ s: "stuck" })}>
+                다른 도구 보기
+              </button>
+              {toWrite}
+            </>
+          }
+        />
       );
 
     case "stuck":
@@ -868,6 +894,80 @@ function Story({ def, links }: { def: Definition; links: React.ReactNode }) {
         }}
       >
         {busy ? "정리하는 중…" : `리워드 ${info.story_cost} 쓰고 정리하기`}
+      </button>
+    </Focus>
+  );
+}
+
+/**
+ * 막혔을 때 질문 하나. 내가 적은 해결책의 방향을 잇고, 네 번에 한 번은 완전히 다른 쪽을 묻는다 (서버가 정한다).
+ * 아직 적은 해결책이 없으면 '생각 넓히기' 질문을, 서버에서 받지 못하면 고정 문구를 쓴다.
+ */
+function NudgeFocus({
+  def,
+  hasSolutions,
+  q,
+  setQ,
+  half,
+  onHalf,
+  onUse,
+  links,
+}: {
+  def: Definition;
+  hasSolutions: boolean;
+  q: Nudge | null;
+  setQ: (q: Nudge) => void;
+  half: string;
+  onHalf: (t: string) => void;
+  onUse: (t: string, qid?: number) => Promise<void>;
+  links: React.ReactNode;
+}) {
+  const [busy, setBusy] = useState(false);
+
+  async function next() {
+    setBusy(true);
+    const pick = <T,>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];
+    try {
+      if (q?.id) await api.feedback(q.id, "skip"); // 넘긴 질문: 좋은 질문 판별 재료
+      if (hasSolutions) {
+        const n = await api.nudge(def.id);
+        setQ({ text: n.question_text, id: n.id, kind: n.raw_output?.kind === "far" ? "far" : "follow" });
+      } else {
+        const all = (await api.widenQuestions(def.id)).filter((x) => x.id !== q?.id);
+        const fresh = all.filter((x) => !x.answer_text && x.feedback !== "skip");
+        const n = pick(fresh.length ? fresh : all);
+        setQ({ text: n.question_text, id: n.id, kind: "open" });
+      }
+    } catch {
+      setQ({ text: pick(WIDEN_QUESTIONS.filter((x) => x !== q?.text)), kind: hasSolutions ? "far" : "open" });
+    } finally {
+      setBusy(false);
+    }
+  }
+  const asked = useRef(false); // 개발 모드에서 효과가 두 번 돌아도 질문은 한 번만 받는다
+  useEffect(() => {
+    if (q || asked.current) return;
+    asked.current = true;
+    next();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!q || busy) return <Loading text="질문을 고르는 중…" />;
+  return (
+    <Focus kicker={`해결책 만들기 · ${NUDGE_KO[q.kind]}`} title={q.text} sub={`풀 문제: ${def.hmw_text}`} links={links}>
+      <Answer
+        key={q.id ?? q.text}
+        initial={half}
+        onText={onHalf}
+        placeholder="이 질문으로 떠오른 해결책 하나"
+        button="심기"
+        onSubmit={(t) => {
+          if (!looksStuck(t)) return onUse(t, q.id);
+          onHalf("");
+          return next();
+        }}
+      />
+      <button className="ghost wide" onClick={next}>
+        다른 질문 받기
       </button>
     </Focus>
   );

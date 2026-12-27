@@ -61,6 +61,7 @@ export function Answer({
   button,
   onSubmit,
   initial = "",
+  onText,
   allowEmpty = false,
   examples,
 }: {
@@ -68,11 +69,17 @@ export function Answer({
   button: string;
   onSubmit: (text: string) => Promise<void> | void;
   initial?: string;
+  /** 쓰는 동안의 글 (쓰다 만 글을 다른 화면으로 가져갈 때). 넘기고 나면 빈 글을 준다 */
+  onText?: (text: string) => void;
   allowEmpty?: boolean;
   /** 누르면 바로 입력칸에 채워지는 예시 (고쳐 쓰면 된다) */
   examples?: string[];
 }) {
-  const [text, setText] = useState(initial);
+  const [text, setLocal] = useState(initial);
+  const setText = (t: string) => {
+    setLocal(t);
+    onText?.(t);
+  };
   const [busy, setBusy] = useState(false);
   async function go() {
     if (!allowEmpty && !text.trim()) return;
