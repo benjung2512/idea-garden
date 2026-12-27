@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../api";
 import type { Idea, MapNode, Mindmap } from "../types";
 import { Loading } from "../components/Focus";
+import NodeDetails from "../components/NodeDetails";
 import NoteText from "../components/NoteText";
 import { below, foldDeep, foldedKey, kidsOf } from "../mapfold";
 import { hasSaved, saveNow, useSaved } from "../resume";
@@ -31,6 +32,7 @@ export default function MindmapView({
   const setFolded = (next: (f: Set<number>) => Set<number>) => setFoldedIds((f) => [...next(new Set(f))]);
   const [mode, setMode] = useState<"add" | "edit" | "move">("add");
   const [text, setText] = useState("");
+  const [sorting, setSorting] = useState(false); // AI가 세부 내용을 정리하는 중
   const [starting, setStarting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -42,6 +44,17 @@ export default function MindmapView({
         setMap(m);
         if (first && m.nodes.length > MANY) setFoldedIds(foldDeep(m.nodes));
         setPicked(m.nodes.find((n) => n.parent_id === null)!.id);
+        if (!m.details_todo) return;
+        setSorting(true);
+        api
+          .fillDetails(id)
+          .then((r) => {
+            // 기다리는 동안 고친 것을 덮지 않게 세부 내용만 옮긴다
+            const got = new Map(r.nodes.map((n) => [n.id, n.detail]));
+            setMap((now) => now && { ...now, nodes: now.nodes.map((n) => ({ ...n, detail: got.get(n.id) ?? n.detail })) });
+          })
+          .catch(() => {}) // 원문에서 고른 것을 그대로 보여 준다
+          .finally(() => setSorting(false));
       },
       () => onBack(), // 지워진 마인드맵이면 목록으로
     );
@@ -134,6 +147,8 @@ export default function MindmapView({
 
   if (starting) return <StartFromMap map={map} topic={node} closeLabel="마인드맵으로" onClose={() => setStarting(false)} onStart={onStart} />;
 
+  const origin = node.source === "ai" ? "AI가 한 말" : map.nodes.some((n) => n.source === "ai" || n.source === "me") ? "원본 대화" : "원본 글";
+
   const branch = (n: MapNode, depth: number) => {
     const cs = kids.get(n.id) ?? [];
     const shut = folded.has(n.id);
@@ -205,7 +220,7 @@ export default function MindmapView({
             {node.note && (
               <details className="mm-note" key={node.id}>
                 <summary className="small muted">{node.source === "ai" ? "AI가 한 말 보기" : "세부 내용 보기"}</summary>
-                <NoteText note={node.note} />
+                {node.detail ? <NodeDetails note={node.note} detail={node.detail} from={origin} sorting={sorting} /> : <NoteText note={node.note} />}
               </details>
             )}
             <form

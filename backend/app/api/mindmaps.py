@@ -28,6 +28,7 @@ from app.schemas import (
     IdeaOut,
     MapReturnIn,
     NODE_TEXT_MAX,
+    NodeDetail,
     MapFocusesOut,
     MapProblemsIn,
     MapProblemsOut,
@@ -42,7 +43,7 @@ from app.schemas import (
     NodePatch,
 )
 from app.services import rewards
-from app.services.mindmap import Node, build_map, keywords, near_mains, problems
+from app.services.mindmap import Node, build_map, details, keywords, near_mains, problems
 from app.services.mindmap.recent import RecentTrees
 from app.services.questions import generate_structured
 
@@ -54,6 +55,7 @@ recent = RecentTrees()
 
 MAX_NODES = 300
 PROBLEM_IDEAS = 10  # 문제 문장을 뽑을 때 AI에게 보여 줄 가지 수
+DETAIL_NODES = 40  # 세부 내용을 한 번에 정리할 가지 수. 넘으면 다음에 열 때 이어서 한다
 MAX_UNDO = 20  # 맵마다 되돌릴 수 있는 횟수
 NO_AI_NOTICE = "지금은 AI가 바빠서 핵심 키워드 대신 원문에서 줄인 문장으로 만들었어요. 잠시 뒤 다시 넣으면 키워드로 만들 수 있어요."
 DEFAULT_WHO = "이 불편을 겪는 사람"
@@ -110,14 +112,47 @@ def full_note(n: MindmapNode, more: dict[int, str]) -> str | None:
     return "\n".join(t for t in (n.note, more.get(n.id)) if t) or None
 
 
+def detail_of(n: MindmapNode, note: str | None) -> NodeDetail | None:
+    """AI가 정리해 둔 것, 없으면 원문에서 고른 것."""
+    core, points = (n.core, n.points or []) if n.core is not None else details.from_note(n.text, note)
+    if not core and not points:
+        return None
+    return NodeDetail(core=core or None, points=points, quote=details.quote(note, core, points))
+
+
+def last_level(m: Mindmap, hidden: set[int]) -> set[int]:
+    """세부 내용을 정리해 보여 줄 가지: 세 번째 층부터, 그리고 아래 가지가 없는 큰 가지."""
+    root = root_of(m).id
+    mains = {n.id for n in m.nodes if n.parent_id == root}
+    parents = {n.parent_id for n in m.nodes if n.id not in hidden}
+    return {n.id for n in m.nodes if n.id != root and n.id not in hidden and (n.id not in mains or n.id not in parents)}
+
+
+def undetailed(m: Mindmap) -> list[tuple[MindmapNode, str]]:
+    """AI가 세부 내용을 정리할 가지들과 그 글."""
+    if m.origin != "file":
+        return []
+    hidden, more = packed(m)
+    last = last_level(m, hidden)
+    return [(n, note) for n in m.nodes if n.id in last and n.core is None and (note := full_note(n, more))]
+
+
 def map_out(db: Session, m: Mindmap) -> MindmapOut:
     db.refresh(m)
     hidden, more = packed(m)
-    nodes = [NodeOut.model_validate(n).model_copy(update={"note": full_note(n, more)}) for n in m.nodes if n.id not in hidden]
+    last = last_level(m, hidden)
+    nodes = []
+    for n in m.nodes:
+        if n.id not in hidden:
+            note = full_note(n, more)
+            nodes.append(NodeOut(
+                id=n.id, parent_id=n.parent_id, text=n.text, note=note, detail=detail_of(n, note) if n.id in last else None, source=n.source, idea_id=n.idea_id, card_id=n.card_id,
+            ))
     return MindmapOut(
         id=m.id, title=root_of(m).text, origin=m.origin, file_name=m.file_name, node_count=len(nodes),
         created_at=m.created_at, nodes=nodes,
         undo=m.edits[-1].kind if m.edits else None,
+        details_todo=bool(undetailed(m)) and ai_was_ok(db, m),
     )
 
 
@@ -144,7 +179,7 @@ def drop(m: Mindmap, node_id: int) -> None:
 def snapshot(n: MindmapNode) -> dict:
     return {
         "id": n.id, "parent_id": n.parent_id, "position": n.position, "text": n.text, "note": n.note,
-        "source": n.source, "idea_id": n.idea_id, "card_id": n.card_id,
+        "source": n.source, "idea_id": n.idea_id, "card_id": n.card_id, "core": n.core, "points": n.points,
     }
 
 
@@ -435,6 +470,43 @@ def undo(map_id: int, db: Session = Depends(get_db), user: User = Depends(curren
         retitle_record(db, n, text)
     m.edits.remove(last)
     db.commit()
+    return map_out(db, m)
+
+
+@router.post("/mindmaps/{map_id}/details", response_model=MindmapOut)
+async def fill_details(
+    map_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), state: AppState = Depends(get_state),
+):
+    """가지마다 핵심 내용과 세부 아이디어를 AI로 정리해 저장한다. 맵 하나에 한 번이면 되고, 실패하면 아무것도 바꾸지 않는다."""
+    m = own_map(db, user, map_id)
+    todo = undetailed(m)[:DETAIL_NODES] if ai_was_ok(db, m) else []
+    if not todo:
+        return map_out(db, m)
+    ids, texts = [n.id for n, _ in todo], [(n.text, note) for n, note in todo]
+    try:
+        data, _ = await asyncio.wait_for(
+            generate_structured(
+                db, state, user, "map_details", "mindmap", m.id,
+                {"topic": keywords.hide_private(root_of(m).text), "outline": details.outline(texts)},
+                f"가지 {len(todo)}개", details.check,
+            ),
+            timeout=state.settings.mindmap_details_wait_sec,
+        )
+    except Exception as e:  # noqa: BLE001  시간 초과 등
+        log.warning("세부 내용 정리 실패: %s", type(e).__name__)
+        db.rollback()
+        data = None
+    m = own_map(db, user, map_id)
+    db.refresh(m)
+    if data:
+        now = {n.id: n for n in m.nodes}  # 기다리는 동안 지우거나 고쳤을 수 있다
+        for i, (core, points) in zip(ids, details.tidy(data, texts)):
+            n = now.get(i)
+            if n is not None:
+                db.refresh(n)
+                if n.core is None:
+                    n.core, n.points = core, points
+        db.commit()
     return map_out(db, m)
 
 

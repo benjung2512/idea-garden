@@ -10,7 +10,7 @@ from app.llm.client import AllProvidersFailed
 from app.ml.embedder import FakeEmbedder
 from app.models import MindmapNode, QuestionLog
 from app.services.extract import spoken
-from app.services.mindmap import build_map, keywords, problems, words
+from app.services.mindmap import build_map, details, keywords, problems, words
 from app.services.mindmap.build import segment
 from app.services.mindmap.parse import Node, condense, mark_headings, mend_lines, name_of, sentences, split_turns
 from app.services.mindmap.words import join_lines, split_spoken
@@ -934,3 +934,72 @@ def test_second_try_runs_only_with_ai_and_may_fail(client, auth, monkeypatch):
     assert not sent
     m = from_text(client, auth, use_ai=True)
     assert sent == ["map_keywords", "map_shorten"] and m["notice"] is None and m["node_count"] > 3
+
+
+# ---------------- 세부 내용 ----------------
+def test_details_come_from_the_note_without_ai():
+    note = "남는 빵 이야기\n저녁이면 구운 빵이 남는다. 그대로 버리는 날이 많다.\n- 식빵\n  식빵이 가장 많이 남는다.\n- 단팥빵"
+    core, points = details.from_note("버리는 빵", note)
+    assert core == "저녁이면 구운 빵이 남는다." and points == ["식빵", "단팥빵"]
+    assert details.quote(note, core, points) is None  # 핵심이 원문 그대로면 되풀이하지 않는다
+    assert details.quote(note, "식빵을 가장 많이 남긴다", []) == "식빵이 가장 많이 남는다."
+    assert details.from_note("새벽 손님", None) == (None, [])
+
+
+def test_ai_details_must_come_from_the_note():
+    node = ("버리는 빵", "저녁이면 구운 빵이 남는다. 그대로 버리는 날이 많다.")
+    good = {"id": "1", "core": "저녁에 남은 빵을 그대로 버린다.", "points": ["저녁마다 남는 빵", "우주 비행사 식단", "빵 300개 버림"]}
+    assert details.tidy({"branches": [good]}, [node]) == [("저녁에 남은 빵을 그대로 버린다.", ["저녁마다 남는 빵"])]
+    core, points = details.tidy({"branches": [{"id": "1", "core": "시장 잠재력이 매우 크다", "points": None}]}, [node])[0]
+    assert core == "저녁이면 구운 빵이 남는다." and points  # 못 쓸 답이면 원문에서 고른다
+
+
+def test_details_are_made_once_and_only_when_allowed(client, auth, monkeypatch):
+    plain, named = from_text(client, auth), from_text(client, auth, use_ai=True)
+    assert not plain["details_todo"] and named["details_todo"]
+    sent = []
+    llm = client.app.state.app_state.llm
+    real = llm.generate
+
+    async def spy(prompt, *a):
+        sent.append(prompt.prompt_id)
+        return await real(prompt, *a)
+
+    monkeypatch.setattr(llm, "generate", spy)
+    client.post(f"/api/mindmaps/{plain['id']}/details", headers=auth)
+    assert not sent
+    for _ in range(2):
+        m = client.post(f"/api/mindmaps/{named['id']}/details", headers=auth).json()
+        assert not m["details_todo"]
+    assert sent == ["map_details"] and any(n["detail"] and n["detail"]["core"] for n in m["nodes"])
+
+
+def test_details_stay_when_ai_fails(client, auth, monkeypatch):
+    m = from_text(client, auth, use_ai=True)
+
+    async def fail(*a, **k):
+        raise AllProvidersFailed(["429"])
+
+    monkeypatch.setattr(client.app.state.app_state.llm, "generate", fail)
+    after = client.post(f"/api/mindmaps/{m['id']}/details", headers=auth).json()
+    assert after["details_todo"] and [n["detail"] for n in after["nodes"]] == [n["detail"] for n in m["nodes"]]
+
+
+def test_details_survive_undo_of_a_deleted_branch(client, auth):
+    m = from_text(client, auth, use_ai=True)
+    m = client.post(f"/api/mindmaps/{m['id']}/details", headers=auth).json()
+    n = next(n for n in m["nodes"] if n["detail"])
+    client.delete(f"/api/mindmap-nodes/{n['id']}", headers=auth)
+    m = undo(client, auth, m)
+    assert next(x for x in m["nodes"] if x["id"] == n["id"])["detail"] == n["detail"] and not m["details_todo"]
+
+
+def test_only_the_last_level_has_tidied_details(client, auth):
+    m = from_text(client, auth, use_ai=True)
+    m = client.post(f"/api/mindmaps/{m['id']}/details", headers=auth).json()
+    root = m["nodes"][0]["id"]
+    parents = {n["parent_id"] for n in m["nodes"]}
+    upper = [n for n in m["nodes"] if n["id"] == root or n["parent_id"] == root and n["id"] in parents]
+    assert len(upper) > 1 and not any(n["detail"] for n in upper)
+    assert any(n["note"] for n in upper)  # 위쪽 가지는 원래 글을 그대로 보여 준다
+    assert all(n["detail"] for n in m["nodes"] if n not in upper and n["note"])

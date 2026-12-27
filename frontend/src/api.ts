@@ -149,6 +149,8 @@ export const api = {
   addNode: (id: number, parent_id: number, text: string) => req<Mindmap>("POST", `/mindmaps/${id}/nodes`, { parent_id, text }),
   editNode: (nodeId: number, b: { text?: string; parent_id?: number }) => req<Mindmap>("PATCH", `/mindmap-nodes/${nodeId}`, b),
   deleteNode: (nodeId: number) => req<Mindmap>("DELETE", `/mindmap-nodes/${nodeId}`),
+  /** 가지마다 핵심 내용과 세부 아이디어를 AI로 정리한다. 맵 하나에 한 번 */
+  fillDetails: (id: number) => req<Mindmap>("POST", `/mindmaps/${id}/details`),
   /** 가장 최근에 바꾼 것 하나를 되돌린다 */
   undoMindmap: (id: number) => req<Mindmap>("POST", `/mindmaps/${id}/undo`),
   /** 더블 다이아몬드로. to "develop"이면 첫 번째 다이아를 건너뛴다 */

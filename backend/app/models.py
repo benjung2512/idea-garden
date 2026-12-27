@@ -402,6 +402,9 @@ class MindmapNode(Base):
     position: Mapped[int] = mapped_column(Integer, default=0)
     text: Mapped[str] = mapped_column(Text)
     note: Mapped[str | None] = mapped_column(Text)
+    # 세부 내용. core가 None이면 아직 정리하지 않은 것이라 note에서 골라 보여 준다. points: 세부 아이디어 글 목록
+    core: Mapped[str | None] = mapped_column(Text)
+    points: Mapped[list | None] = mapped_column(JSON)
     # user(앱에서 직접 씀) | me(대화에서 내가 한 말) | ai(대화에서 AI가 한 말) | file(그 밖의 글)
     source: Mapped[str] = mapped_column(String(10), default="user")
     # 이 가지에서 시작한 주제, 이 가지에서 가져간 발견 카드

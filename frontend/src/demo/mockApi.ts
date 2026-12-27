@@ -380,10 +380,10 @@ on("POST", "/ideas/:id/grow", (m, _b, db, uid) => {
 // ---------------- 마인드맵 (backend/app/api/mindmaps.py 와 같은 규칙, 글에서 만들기는 서버에서만) ----------------
 const mapRoot = (m: Json) => m.nodes.find((n: Json) => n.parent_id === null);
 const mapSummary = (m: Json) => ({ id: m.id, title: mapRoot(m).text, origin: "user", node_count: m.nodes.length, created_at: m.created_at });
-const mapOut = (m: Json) => ({ ...mapSummary(m), file_name: null, nodes: m.nodes, undo: m.edits?.at(-1)?.kind ?? null });
+const mapOut = (m: Json) => ({ ...mapSummary(m), file_name: null, nodes: m.nodes, undo: m.edits?.at(-1)?.kind ?? null, details_todo: false });
 /** 되돌리기: 바꾸기 전 가지들을 통째로 남긴다 */
 const mapRemember = (m: Json, kind: string) => (m.edits = [...(m.edits ?? []), { kind, nodes: m.nodes.map((n: Json) => ({ ...n })) }].slice(-20));
-const mapNode = (db: DB, parent_id: number | null, text: string, idea_id: number | null = null) => ({ id: id(db), parent_id, text: text.trim(), note: null, source: "user", idea_id, card_id: null });
+const mapNode = (db: DB, parent_id: number | null, text: string, idea_id: number | null = null) => ({ id: id(db), parent_id, text: text.trim(), note: null, detail: null, source: "user", idea_id, card_id: null });
 const mapSubtree = (m: Json, nid: number): number[] => [nid, ...m.nodes.filter((n: Json) => n.parent_id === nid).flatMap((n: Json) => mapSubtree(m, n.id))];
 /** 이 가지에 이어진 기록. 없으면 하나 남긴다 */
 function mapIdea(db: DB, uid: number, n: Json): Json {
