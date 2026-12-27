@@ -190,17 +190,12 @@ const MET = [
 ] as const;
 const MET_KO = { yes: "기준 넘음", no: "기준 못 미침", unclear: "애매함" } as const;
 
-/** 막혔을 때 받은 질문. follow=내가 적은 방향 잇기, far=다른 쪽 보기, open=아직 적은 해결책이 없을 때 */
-type Nudge = { text: string; id?: number; kind: "follow" | "far" | "open" };
-const NUDGE_KO: Record<Nudge["kind"], string> = {
-  follow: "적은 방향 이어 가기",
-  far: "완전히 다른 쪽에서 보기",
-  open: "첫 해결책 떠올리기",
-};
+/** 막혔을 때 받은 '생각 넓히기' 질문. id가 없으면 서버에서 받지 못해 보여 주는 고정 문구 */
+type WidenQ = { text: string; id?: number };
 
 type Screen =
   | { s: "write" }
-  | { s: "nudge"; q: Nudge | null }
+  | { s: "widen"; q: WidenQ | null }
   | { s: "stuck" }
   | { s: "scamper" }
   | { s: "borrowSimilar" }
@@ -219,11 +214,12 @@ type Screen =
   | { s: "planted"; card: OneLineCard }
   | { s: "story" };
 
-const DEVELOP_SCREENS = ["write", "nudge", "stuck", "scamper", "borrowSimilar", "list"];
+const DEVELOP_SCREENS = ["write", "widen", "stuck", "scamper", "borrowSimilar", "list"];
 
 /** 남겨 둔 화면을 지금 서버 내용에 맞춘다. 가리키던 해결책·테스트가 사라졌으면 버린다. */
 function restoreScreen(saved: Screen | undefined, ss: Solution[], ts: SolutionTest[]): Screen | null {
   if (!saved || typeof saved !== "object" || !("s" in saved)) return null;
+  if ((saved.s as string) === "nudge") return { s: "write" }; // 없앤 "적은 방향 이어 가기" 화면에서 멈춘 경우
   if ("sid" in saved && !ss.some((x) => x.id === saved.sid)) return null;
   if ("t" in saved) {
     const t = ts.find((x) => x.id === saved.t.id);
@@ -339,22 +335,21 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
             onSubmit={(t) => {
               if (!looksStuck(t)) return add(t);
               setHalf("");
-              setScreen({ s: "nudge", q: null });
+              setScreen({ s: "widen", q: null });
             }}
           />
-          <button className="ghost wide" onClick={() => setScreen({ s: "nudge", q: null })}>
+          <button className="ghost wide" onClick={() => setScreen({ s: "widen", q: null })}>
             막혔어요 → 질문 받기
           </button>
         </Focus>
       );
 
-    case "nudge":
+    case "widen":
       return (
-        <NudgeFocus
+        <WidenFocus
           def={def}
-          hasSolutions={solutions.length > 0}
           q={screen.q}
-          setQ={(q) => setScreen({ s: "nudge", q })}
+          setQ={(q) => setScreen({ s: "widen", q })}
           half={half}
           onHalf={setHalf}
           onUse={async (t, qid) => {
@@ -900,12 +895,11 @@ function Story({ def, links }: { def: Definition; links: React.ReactNode }) {
 }
 
 /**
- * 막혔을 때 질문 하나. 내가 적은 해결책의 방향을 잇고, 네 번에 한 번은 완전히 다른 쪽을 묻는다 (서버가 정한다).
- * 아직 적은 해결책이 없으면 '생각 넓히기' 질문을, 서버에서 받지 못하면 고정 문구를 쓴다.
+ * 막혔을 때 '생각 넓히기' 질문 하나. 풀 문제에 맞춘 질문이고, 이미 적은 해결책에는 이어 붙이지 않는다 (2026-12-27 사용자 결정).
+ * 서버에서 받지 못하면 고정 문구를 쓴다.
  */
-function NudgeFocus({
+function WidenFocus({
   def,
-  hasSolutions,
   q,
   setQ,
   half,
@@ -914,9 +908,8 @@ function NudgeFocus({
   links,
 }: {
   def: Definition;
-  hasSolutions: boolean;
-  q: Nudge | null;
-  setQ: (q: Nudge) => void;
+  q: WidenQ | null;
+  setQ: (q: WidenQ) => void;
   half: string;
   onHalf: (t: string) => void;
   onUse: (t: string, qid?: number) => Promise<void>;
@@ -929,17 +922,12 @@ function NudgeFocus({
     const pick = <T,>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];
     try {
       if (q?.id) await api.feedback(q.id, "skip"); // 넘긴 질문: 좋은 질문 판별 재료
-      if (hasSolutions) {
-        const n = await api.nudge(def.id);
-        setQ({ text: n.question_text, id: n.id, kind: n.raw_output?.kind === "far" ? "far" : "follow" });
-      } else {
-        const all = (await api.widenQuestions(def.id)).filter((x) => x.id !== q?.id);
-        const fresh = all.filter((x) => !x.answer_text && x.feedback !== "skip");
-        const n = pick(fresh.length ? fresh : all);
-        setQ({ text: n.question_text, id: n.id, kind: "open" });
-      }
+      const all = (await api.widenQuestions(def.id)).filter((x) => x.id !== q?.id);
+      const fresh = all.filter((x) => !x.answer_text && x.feedback !== "skip");
+      const n = pick(fresh.length ? fresh : all);
+      setQ({ text: n.question_text, id: n.id });
     } catch {
-      setQ({ text: pick(WIDEN_QUESTIONS.filter((x) => x !== q?.text)), kind: hasSolutions ? "far" : "open" });
+      setQ({ text: pick(WIDEN_QUESTIONS.filter((x) => x !== q?.text)) });
     } finally {
       setBusy(false);
     }
@@ -953,7 +941,7 @@ function NudgeFocus({
 
   if (!q || busy) return <Loading text="질문을 고르는 중…" />;
   return (
-    <Focus kicker={`해결책 만들기 · ${NUDGE_KO[q.kind]}`} title={q.text} sub={`풀 문제: ${def.hmw_text}`} links={links}>
+    <Focus kicker="해결책 만들기 · 생각 넓히기" title={q.text} sub={`풀 문제: ${def.hmw_text}`} links={links}>
       <Answer
         key={q.id ?? q.text}
         initial={half}
