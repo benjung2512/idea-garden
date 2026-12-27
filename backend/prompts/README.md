@@ -26,6 +26,7 @@ fixed_questions:        # AI가 모두 실패하거나 비용 상한일 때 순�
 | map_details.yaml | `topic`, `outline` (가지마다 이름과 줄인 문장 몇 개) |
 | map_problems.yaml | `topic`, `mains` (맵의 큰 가지 이름), `outline` (고른 가지마다 이름과 줄인 문장 두엇) |
 | concrete.yaml, revert.yaml, solution_detect.yaml | `card_text` |
+| nudge.yaml | `definition`, `hmw`, `solutions`, `asked`, `kind` ("이어 가기" 또는 "다른 쪽 보기") |
 | fivewhys.yaml | `cluster_name`, `statement`, `cards`, `history`, `depth` |
 
 ## 시험

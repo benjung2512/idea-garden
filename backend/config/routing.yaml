@@ -80,6 +80,10 @@ routes:
     stage: develop
     tier: cheap
     prompt: widen
+  nudge:             # 해결책을 쓰다 막혔을 때 질문 하나: 적은 방향 이어 가기, 가끔 완전히 다른 쪽
+    stage: develop
+    tier: cheap
+    prompt: nudge
   solution_group:    # 중복 해결책 정리 (임베딩 군집)
     stage: develop
     tier: light

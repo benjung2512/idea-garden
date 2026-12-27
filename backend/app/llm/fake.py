@@ -38,6 +38,9 @@ class FakeProvider(Provider):
         elif pid == "widen":
             keys = [line.split(":", 1)[0].lstrip("- ").strip() for line in prompt.user.split("기본 질문:", 1)[-1].strip().splitlines()]
             out = {"cards": [{"type": k, "question": f"(가짜 {k}) 이 상황이라면 어떻게 풀 수 있을까요?"} for k in keys]}
+        elif pid == "nudge":
+            kind = prompt.user.rsplit("이번 질문의 종류:", 1)[-1].strip()
+            out = {"question": f"(가짜 {kind}) 여기서 무엇을 더 떠올릴 수 있을까요? #{random.randint(1, 9999)}", "reason": "가짜 응답"}
         elif pid == "map_focus":
             ids = re.findall(r"^\[(\d+)\] ", prompt.user, re.MULTILINE)
             out = {"focuses": [{"label": f"가짜 중점 {n}", "ids": part} for n, part in enumerate((ids[::2], ids[1::2]), start=1)]}

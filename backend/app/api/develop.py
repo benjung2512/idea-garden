@@ -1,4 +1,4 @@
-"""Develop: 사용자가 해결책을 직접 쓰고, 원하면 SCAMPER 카드로 질문을 받는다. 중복 해결책은 임베딩으로 묶는다."""
+"""Develop: 사용자가 해결책을 먼저 직접 쓰고, 막히면 쓴 방향을 잇는 질문이나 SCAMPER 카드를 받는다. 중복 해결책은 임베딩으로 묶는다."""
 import random
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -20,7 +20,7 @@ from app.schemas import (
     SolutionOut,
     SolutionPatch,
 )
-from app.services.questions import SCAMPER_TYPES, ask_scamper, ask_widen
+from app.services.questions import SCAMPER_TYPES, ask, ask_scamper, ask_widen
 
 router = APIRouter(tags=["develop"])
 
@@ -72,7 +72,7 @@ def add_solution(
     scamper_type = body.scamper_type
     if body.question_log_id:
         q = own_question(db, user, body.question_log_id)
-        if q.question_type not in ("scamper", "widen") or q.target_type != "definition" or q.target_id != d.id:
+        if q.question_type not in ("scamper", "widen", "nudge") or q.target_type != "definition" or q.target_id != d.id:
             raise HTTPException(400, "이 문제의 질문이 아니에요")
         if q.question_type == "scamper":
             scamper_type = scamper_type or (q.raw_output or {}).get("type")
@@ -190,6 +190,59 @@ async def widen_questions(
     variables = {"definition": definition_text(d), "hmw": d.hmw_text}
     summary = f"[정의] {variables['definition']}\n[HMW] {d.hmw_text}"
     return await ask_widen(db, state, user, d.id, variables, summary)
+
+
+# ---------------- 막혔을 때 질문 하나 ----------------
+
+FAR_EVERY = 4  # 네 번에 한 번은 완전히 다른 쪽을 묻는다. 나머지는 사용자가 적은 방향을 잇는다
+
+
+@router.post("/definitions/{definition_id}/nudge", response_model=QuestionOut)
+async def nudge(
+    definition_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+    state: AppState = Depends(get_state),
+):
+    """해결책을 쓰다 막혔을 때 질문 하나. raw_output.kind = follow(적은 방향 잇기) | far(다른 쪽 보기).
+
+    적은 해결책이 있어야 방향을 이을 수 있다. 하나도 없으면 화면이 '생각 넓히기' 질문(widen)을 쓴다.
+    """
+    d = own_definition(db, user, definition_id)
+    sols = _solutions(db, d.id)
+    if not sols:
+        raise HTTPException(400, "해결책을 하나 이상 적은 뒤에 받을 수 있어요")
+    check_daily_limit(db, user.id, state.settings.daily_ai_question_limit)
+    previous = list(
+        db.scalars(
+            select(QuestionLog.question_text)
+            .where(
+                QuestionLog.question_type == "nudge",
+                QuestionLog.target_type == "definition",
+                QuestionLog.target_id == d.id,
+            )
+            .order_by(QuestionLog.id)
+        ).all()
+    )
+    far = len(previous) % FAR_EVERY == FAR_EVERY - 1
+    sol_text = "\n".join(f"- {s.text}" for s in sols[-10:])
+    kind = "다른 쪽 보기" if far else "이어 가기"
+    variables = {
+        "definition": definition_text(d),
+        "hmw": d.hmw_text,
+        "solutions": sol_text,
+        "asked": "\n".join(f"- {q}" for q in previous[-8:]) or "(없음)",
+        "kind": kind,
+    }
+    summary = f"[정의] {variables['definition']}\n[HMW] {d.hmw_text}\n[해결책]\n{sol_text}\n[종류] {kind}"
+    asked = await ask(
+        db, state, user, "nudge", "definition", d.id, variables, summary,
+        previous_questions=previous,
+        fixed_pool=list(state.prompts.get("widen").fixed_map.values()) if far else None,
+    )
+    asked.log.raw_output = {**asked.log.raw_output, "kind": "far" if far else "follow"}
+    db.commit()
+    return asked.log
 
 
 # ---------------- 중복 해결책 정리 (light) ----------------
