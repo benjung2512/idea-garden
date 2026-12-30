@@ -24,6 +24,7 @@ from app.schemas import (
     AnsweredOut,
     CarryIn,
     ItemStartIn,
+    ItemOption,
     LeftItemOut,
     LeftoversOut,
     MeetingIn,
@@ -49,6 +50,7 @@ log = logging.getLogger("meeting")
 
 TIER = "meeting"
 NO_AI = "회의 내용을 읽을 AI를 쓸 수 없었어요. 잠시 뒤 다시 하거나, AI 없이 직접 정리할 수 있어요."
+NO_CREDIT_OPTIONS = "충전해 둔 AI 사용 금액을 다 써서 추천을 받을 수 없어요. 직접 적어 주세요."
 NO_CREDIT = "충전해 둔 AI 사용 금액을 다 썼어요. 더 충전하기 전까지는 AI 없이 직접 정리할 수 있어요."
 
 
@@ -277,9 +279,9 @@ def carry(meeting_id: int, body: CarryIn, db: Session = Depends(get_db), user: U
     else:
         if body.to == "decided" and not text:
             raise HTTPException(400, "어떻게 정했는지 적어 주세요")
-        new = MeetingItem(meeting_id=m.id, kind="open", text=old.text, status="ok", source="carry", from_item_id=old.id)
+        new = MeetingItem(meeting_id=m.id, kind="open", text=old.text, options=old.options, status="ok", source="carry", from_item_id=old.id)
         if body.to == "decided":
-            new.kind, new.text = "decided", text
+            new.kind, new.text, new.asked = "decided", text, old.text
         elif body.to == "closed":
             new.status = "dropped"
         else:  # 키우던 생각이면 그대로 이어서 키운다
@@ -325,6 +327,10 @@ def add_item(meeting_id: int, body: MeetingItemIn, db: Session = Depends(get_db)
 @router.patch("/meeting-items/{item_id}", response_model=MeetingOut)
 def edit_item(item_id: int, body: MeetingItemPatch, db: Session = Depends(get_db), user: User = Depends(current_user)):
     m, item = own_item(db, user, item_id)
+    if body.kind == "decided" and item.kind == "open":
+        item.asked = item.text
+    elif body.kind == "open" and item.asked:  # 잘못 골랐으면 못 정한 것으로 되돌린다
+        item.text, item.asked = item.asked, None
     if body.text is not None and body.text.strip() and body.text.strip() != item.text:
         item.text, item.source = body.text.strip(), "user"
     if body.kind is not None and body.kind != item.kind:
@@ -333,6 +339,49 @@ def edit_item(item_id: int, body: MeetingItemPatch, db: Session = Depends(get_db
         item.status = body.status
     db.commit()
     return meeting_out(db, m)
+
+
+@router.post("/meeting-items/{item_id}/options", response_model=list[ItemOption])
+async def suggest(
+    item_id: int, more: bool = False, db: Session = Depends(get_db), user: User = Depends(current_user), state: AppState = Depends(get_state),
+):
+    """못 정한 것 하나에 고를 수 있는 답 3개. 한 번 받은 것은 남겨 두고, more일 때만 새로 받는다."""
+    m, item = own_item(db, user, item_id)
+    if item.kind not in ("open", "idea"):
+        raise HTTPException(400, "못 정한 것에만 추천을 받을 수 있어요")
+    if item.options and not more:
+        return item.options
+    if not available(state):
+        raise HTTPException(503, "이 서버에서는 추천을 받을 수 없어요.")
+    if state.llm.credit()[2] == "out":
+        raise HTTPException(503, {"code": "no_credit", "message": NO_CREDIT_OPTIONS})
+    shown = [o["text"] for o in item.options]
+    data = None
+    try:
+        data, _ = await asyncio.wait_for(
+            generate_structured(
+                db, state, user, "meeting_options", "meeting", m.id,
+                {
+                    "title": m.title,
+                    "item": keywords.hide_private(item.text),
+                    "quote": keywords.hide_private(item.quote or "(없음)"),
+                    "decided": keywords.hide_private("\n".join(f"- {i.text}" for i in m.items if i.kind == "decided" and i.status != "dropped") or "(없음)"),
+                    "shown": "\n".join(f"- {s}" for s in shown) or "(없음)",
+                },
+                "못 정한 것 1개",  # 회의에서 나온 말은 기록에 남기지 않는다
+                lambda d: None if len(service.options(d, shown)) >= 2 else "고를 추천이 모자람",
+                tier=TIER, keep_output=False,
+            ),
+            timeout=state.settings.meeting_ai_wait_sec,
+        )
+    except Exception as e:  # noqa: BLE001  시간 초과 등
+        log.warning("회의 추천 실패: %s", type(e).__name__)
+        db.rollback()
+    if data is None:
+        raise HTTPException(503, {"code": "ai_failed", "message": "추천을 받지 못했어요. 직접 적거나 잠시 뒤 다시 해 주세요."})
+    item.options = service.options(data, shown)
+    db.commit()
+    return item.options
 
 
 def branch_for(made: Mindmap, item: MeetingItem) -> MindmapNode:

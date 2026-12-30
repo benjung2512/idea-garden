@@ -261,3 +261,36 @@ def test_deleted_found_todo_stays_away(client, auth):
     client.delete(f"/api/todos/{m['todos'][0]['id']}", headers=auth)
     m = client.get(f"/api/meetings/{m['id']}", headers=auth).json()
     assert m["todos"] == [] and of(m, "todo")[0]["status"] == "dropped"
+
+
+def test_options_for_undecided(client, auth, logs):
+    m = make(client, auth).json()
+    item = of(m, "open")[0]
+    url = f"/api/meeting-items/{item['id']}/options"
+    first = client.post(url, headers=auth).json()
+    assert len(first) == 3 and {o["kind"] for o in first} == {"decide", "do"}
+    assert client.post(url, headers=auth).json() == first  # 다시 열어도 새로 부르지 않는다
+    assert sum(q.question_type == "meeting_options" for q in logs()) == 1
+    q = logs()[-1]
+    assert "meeting→" in q.route_reason and q.raw_output is None and "홍보" not in q.context_summary
+    more = client.post(f"{url}?more=true", headers=auth).json()
+    assert not {o["text"] for o in more} & {o["text"] for o in first}
+
+    # 고르면 정한 것이 되고, 잘못 골랐으면 원래 글로 돌아간다
+    m = client.patch(f"/api/meeting-items/{item['id']}", json={"kind": "decided", "text": more[0]["text"]}, headers=auth).json()
+    got = next(i for i in m["items"] if i["id"] == item["id"])
+    assert (got["kind"], got["text"], got["asked"]) == ("decided", more[0]["text"], item["text"])
+    assert client.post(url, headers=auth).status_code == 400
+    m = client.patch(f"/api/meeting-items/{item['id']}", json={"kind": "open"}, headers=auth).json()
+    got = next(i for i in m["items"] if i["id"] == item["id"])
+    assert (got["kind"], got["text"], got["asked"]) == ("open", item["text"], None)
+
+    llm = client.app.state.app_state.llm
+    llm.spent_total = lambda _p: 5.0
+    assert client.post(f"{url}?more=true", headers=auth).status_code == 503
+    assert client.post(url, headers=auth).status_code == 200  # 받아 둔 추천은 그대로 보인다
+
+
+def test_options_filter():
+    data = {"options": [{"kind": "decide", "text": "단톡방부터!", "why": ""}, {"kind": "x", "text": "ㄱ"}, {"kind": "do", "text": "물어본다", "why": None}, {"kind": "do", "text": "물어 본다", "why": ""}]}
+    assert [o["text"] for o in service.options(data, ["단톡방 부터"])] == ["물어본다"]

@@ -25,6 +25,7 @@ import type {
   MindmapSummary,
   Meeting,
   MeetingItem,
+  ItemOption,
   Leftovers,
   MeetingOptions,
   MeetingSummary,
@@ -187,6 +188,8 @@ export const api = {
   addMeetingItem: (id: number, kind: ItemKind, text: string) => req<Meeting>("POST", `/meetings/${id}/items`, { kind, text }),
   editMeetingItem: (itemId: number, b: { kind?: ItemKind; text?: string; status?: "new" | "ok" | "dropped" | "checked" | "skipped" }) =>
     req<Meeting>("PATCH", `/meeting-items/${itemId}`, b),
+  /** 못 정한 것에 고를 수 있는 답 3개. more면 새로 받는다 */
+  suggestOptions: (itemId: number, more = false) => req<ItemOption[]>("POST", `/meeting-items/${itemId}/options${more ? "?more=true" : ""}`),
   startMeetingItem: (itemId: number, b: { to: "discover" | "develop"; hmw_text?: string }) =>
     req<{ idea: Idea; definition_id: number | null }>("POST", `/meeting-items/${itemId}/start`, b),
   addTodo: (id: number, b: { text: string; who?: string | null; due_on?: string | null; item_id?: number }) => req<Meeting>("POST", `/meetings/${id}/todos`, b),

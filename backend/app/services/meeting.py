@@ -90,6 +90,21 @@ def pick(data: dict, lines: list[str], held_on: date, people: list[str]) -> list
     return out
 
 
+def options(data: dict, shown: list[str]) -> list[dict]:
+    """고를 수 있는 추천만. 이미 보여 준 것과 같은 말은 뺀다."""
+    out, seen = [], {re.sub(r"\W", "", s) for s in shown}
+    for o in data.get("options") or []:
+        if not isinstance(o, dict) or o.get("kind") not in ("decide", "do") or not isinstance(o.get("text"), str):
+            continue
+        text = " ".join(o["text"].split())[:TEXT_MAX]
+        same = re.sub(r"\W", "", text)
+        if not same or same in seen:
+            continue
+        seen.add(same)
+        out.append({"kind": o["kind"], "text": text, "why": " ".join(str(o.get("why") or "").split())[:100]})
+    return out[:3]
+
+
 def check(data: dict, lines: list[str], held_on: date, people: list[str]) -> str | None:
     if not isinstance(data.get("items"), list):
         return "items 없음"

@@ -1975,6 +1975,18 @@ main {
   gap: var(--s-3);
   padding-bottom: var(--s-4);
 }
+.meet-options {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-2);
+}
+.meet-options .choice {
+  width: 100%;
+}
+.meet-options p {
+  margin: 0;
+}
 .meet-pick {
   display: flex;
   flex-wrap: wrap;

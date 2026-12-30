@@ -471,6 +471,8 @@ class MeetingItem(Base):
     status: Mapped[str] = mapped_column(String(10), default="new")
     source: Mapped[str] = mapped_column(String(10), default="user")  # ai | user(직접 쓰거나 고침) | carry(지난 회의에서 넘어옴)
     idea_id: Mapped[int | None] = mapped_column(ForeignKey("ideas.id", ondelete="SET NULL"), nullable=True)
+    asked: Mapped[str | None] = mapped_column(Text)  # 정한 것이면, 정하기 전에 못 정한 것으로 적혀 있던 글
+    options: Mapped[list] = mapped_column(JSON, default=list)  # 못 정한 것에 AI가 낸 추천 [{kind, text, why}]
     # 지난 회의의 못 정한 것에 답한 항목이면 그 항목
     from_item_id: Mapped[int | None] = mapped_column(ForeignKey("meeting_items.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

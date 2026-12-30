@@ -40,6 +40,8 @@ def upgrade() -> None:
         sa.Column('status', sa.String(length=10), nullable=False),
         sa.Column('source', sa.String(length=10), nullable=False),
         sa.Column('idea_id', sa.Integer(), sa.ForeignKey('ideas.id', ondelete='SET NULL'), nullable=True),
+        sa.Column('asked', sa.Text(), nullable=True),
+        sa.Column('options', sa.JSON(), nullable=False),
         sa.Column('from_item_id', sa.Integer(), sa.ForeignKey('meeting_items.id', ondelete='SET NULL'), nullable=True),
         sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
     )

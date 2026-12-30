@@ -625,6 +625,12 @@ class MeetingItemPatch(BaseModel):
     status: ItemStatus | None = None
 
 
+class ItemOption(BaseModel):
+    kind: Literal["decide", "do"]  # 정한 것으로 / 정하기 전에 할 일로
+    text: str
+    why: str
+
+
 class MeetingItemOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -638,6 +644,8 @@ class MeetingItemOut(BaseModel):
     source: str
     idea_id: int | None
     from_item_id: int | None
+    asked: str | None
+    options: list[ItemOption]
 
 
 class TodoIn(BaseModel):

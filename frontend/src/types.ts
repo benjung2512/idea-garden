@@ -310,6 +310,12 @@ export interface ExtractJob {
 
 // ---------------- 회의 ----------------
 export type ItemKind = "decided" | "open" | "assumption" | "todo" | "idea";
+/** 못 정한 것에 AI가 낸 추천: 고르면 정한 것(decide)이나 할 일(do)이 된다 */
+export interface ItemOption {
+  kind: "decide" | "do";
+  text: string;
+  why: string;
+}
 export interface MeetingItem {
   id: number;
   kind: ItemKind;
@@ -322,6 +328,9 @@ export interface MeetingItem {
   source: "ai" | "user" | "carry";
   idea_id: number | null;
   from_item_id: number | null;
+  /** 정한 것이면, 정하기 전에 못 정한 것으로 적혀 있던 글 */
+  asked: string | null;
+  options: ItemOption[];
 }
 export interface Todo {
   id: number;

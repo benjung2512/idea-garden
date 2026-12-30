@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { api, ApiError } from "../api";
 import { Focus, Loading } from "../components/Focus";
 import { saveNow } from "../resume";
-import type { Idea, ItemKind, Leftovers, Meeting, MeetingItem, Todo } from "../types";
+import type { Idea, ItemKind, ItemOption, Leftovers, Meeting, MeetingItem, Todo } from "../types";
 
 export const day = (iso: string) => {
   const [, m, d] = iso.split("-").map(Number);
@@ -29,6 +29,7 @@ export default function MeetingView({
   const [open, setOpen] = useState<string | null>(null); // 펼친 줄은 하나만
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [asking, setAsking] = useState<Record<number, string>>({}); // 추천: "wait"이면 받는 중, 아니면 실패한 이유
   const [copied, setCopied] = useState(false);
   const [removing, setRemoving] = useState(false);
 
@@ -50,6 +51,19 @@ export default function MeetingView({
       return false;
     } finally {
       setBusy(false);
+    }
+  }
+
+  /** 추천 3개 받기. 줄을 접거나 다른 일을 해도 그 항목에만 붙는다 */
+  async function suggest(i: MeetingItem, more = false) {
+    if (asking[i.id] === "wait") return;
+    setAsking((a) => ({ ...a, [i.id]: "wait" }));
+    try {
+      const options = await api.suggestOptions(i.id, more);
+      setM((now) => now && { ...now, items: now.items.map((x) => (x.id === i.id ? { ...x, options } : x)) });
+      setAsking(({ [i.id]: _, ...rest }) => rest);
+    } catch (e) {
+      setAsking((a) => ({ ...a, [i.id]: e instanceof ApiError ? e.message : "연결이 끊겼어요. 잠시 뒤 다시 해 주세요." }));
     }
   }
 
@@ -85,6 +99,8 @@ export default function MeetingView({
   }
 
   const alive = (kind: ItemKind) => m.items.filter((i) => i.kind === kind && i.status !== "dropped");
+  const withAi = m.items.some((i) => i.source === "ai"); // AI 없이 넣은 회의는 누를 때만 보낸다
+  const undecided = (i: MeetingItem) => ["new", "ok", "skipped"].includes(i.status);
   const opens = [...alive("open"), ...alive("idea")];
   const assumptions = alive("assumption");
   const decided = alive("decided");
@@ -116,30 +132,48 @@ export default function MeetingView({
         <h3>못 정한 것 {opens.length}</h3>
         <ul className="meet-rows">
           {opens.map((i) => (
-            <Row key={i.id} {...row(`i${i.id}`)} text={i.text} hint={[i.kind === "idea" && "더 볼 아이디어", state[i.status]].filter(Boolean).join(" · ")}>
+            <Row
+              key={i.id}
+              {...row(`i${i.id}`)}
+              onToggle={() => {
+                row(`i${i.id}`).onToggle();
+                if (open !== `i${i.id}` && withAi && undecided(i) && !i.options.length) suggest(i);
+              }}
+              text={i.text}
+              hint={[i.kind === "idea" && "더 볼 아이디어", state[i.status]].filter(Boolean).join(" · ")}
+            >
               <Quote item={i} />
-              <div className="meet-pick">
+              {undecided(i) && (
+                <Options
+                  item={i}
+                  busy={busy}
+                  asking={asking[i.id]}
+                  onAsk={() => suggest(i, i.options.length > 0)}
+                  onPick={(o) => run(() => (o.kind === "decide" ? api.editMeetingItem(i.id, { kind: "decided", text: o.text }) : api.addTodo(m.id, { text: o.text, item_id: i.id })))}
+                />
+              )}
+              <Add label="직접 적기" button="정했어요" busy={busy} onAdd={(t) => run(() => api.editMeetingItem(i.id, { kind: "decided", text: t }))} />
+              <div className="meet-acts">
                 {i.idea_id ? (
-                  <button className="ghost" disabled={busy} onClick={() => start(i, "discover")}>
+                  <button className="link small" disabled={busy} onClick={() => start(i, "discover")}>
                     이어서 키우기
                   </button>
                 ) : (
                   <>
-                    <button className="ghost" disabled={busy} onClick={() => start(i, "discover")}>
-                      무엇이 문제인지 찾기
-                    </button>
-                    <button className="ghost" disabled={busy} onClick={() => start(i, "develop")}>
-                      해결책 떠올리기
-                    </button>
                     {i.status !== "todo" && (
-                      <button className="ghost" disabled={busy} onClick={() => run(() => api.addTodo(m.id, { text: `정하기: ${i.text}`, item_id: i.id }))}>
-                        나중에 정하게 할 일로
+                      <button className="link small" disabled={busy} onClick={() => run(() => api.addTodo(m.id, { text: `정하기: ${i.text}`, item_id: i.id }))}>
+                        나중에 정하기
                       </button>
                     )}
+                    <button className="link small" disabled={busy} onClick={() => start(i, "discover")}>
+                      문제부터 깊이 풀기
+                    </button>
+                    <button className="link small" disabled={busy} onClick={() => start(i, "develop")}>
+                      해결책 넓혀 보기
+                    </button>
                   </>
                 )}
               </div>
-              <Add label="정해졌으면 여기에 적기" button="정했어요" busy={busy} onAdd={(t) => run(() => api.editMeetingItem(i.id, { kind: "decided", text: t }))} />
               {itemEdit(i)}
             </Row>
           ))}
@@ -186,7 +220,7 @@ export default function MeetingView({
         <h3>정한 것 {decided.length}</h3>
         <ul className="meet-rows">
           {decided.map((i) => (
-            <Row key={i.id} {...row(`i${i.id}`)} text={i.text}>
+            <Row key={i.id} {...row(`i${i.id}`)} text={i.text} hint={i.asked && i.asked !== i.text ? `못 정했던 것: ${i.asked}` : undefined}>
               <Quote item={i} />
               <div className="meet-pick">
                 <button className="ghost" disabled={busy} onClick={() => run(() => api.editMeetingItem(i.id, { kind: "open" }))}>
@@ -327,6 +361,38 @@ function Quote({ item }: { item?: MeetingItem }) {
         <p key={i}>{q}</p>
       ))}
     </blockquote>
+  );
+}
+
+/** 못 정한 것에 AI가 낸 추천. 고르면 정한 것이나 할 일이 된다. */
+function Options({ item, busy, asking, onAsk, onPick }: { item: MeetingItem; busy: boolean; asking?: string; onAsk: () => void; onPick: (o: ItemOption) => void }) {
+  if (asking === "wait")
+    return (
+      <p className="small muted" role="status">
+        고를 만한 답을 찾는 중이에요…
+      </p>
+    );
+  return (
+    <div className="meet-options">
+      {item.options.length > 0 && <p className="small muted">AI가 낸 추천이에요. 회의에서 나온 말은 아니에요.</p>}
+      {item.options.map((o) => (
+        <button key={o.text} className="choice" disabled={busy} onClick={() => onPick(o)}>
+          <span>{o.text}</span>
+          <span className="choice-hint">
+            {o.kind === "do" ? "할 일로" : "이걸로 정하기"}
+            {o.why && ` · ${o.why}`}
+          </span>
+        </button>
+      ))}
+      {asking && (
+        <p className="error" role="alert">
+          {asking}
+        </p>
+      )}
+      <button className="link small" disabled={busy} onClick={onAsk}>
+        {item.options.length ? "다른 추천 보기" : "AI 추천 받기"}
+      </button>
+    </div>
   );
 }
 

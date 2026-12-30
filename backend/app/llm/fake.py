@@ -61,6 +61,9 @@ class FakeProvider(Provider):
                 kind = next((k for k, words in marks if any(w in t for w in words)), None)
                 if kind:
                     out["items"].append({"kind": kind, "text": t[:80], "lines": [int(n)], "who": "", "due_on": ""})
+        elif pid == "meeting_options":
+            n = random.randint(1, 999)
+            out = {"options": [{"kind": k, "text": f"(가짜 {n}) {t}", "why": "가짜 응답"} for k, t in (("decide", "동아리 단톡방부터 알린다"), ("decide", "포스터를 붙인다"), ("do", "다른 팀은 어떻게 했는지 물어본다"))]}
         elif pid == "assumptions":
             out = {"assumptions": ["(가짜) 사람들이 이 문제를 자주 겪는다", "(가짜) 사람들이 기꺼이 써 본다", "(가짜) 적은 비용으로 만들 수 있다"]}
         elif pid == "one_line_card":
