@@ -341,6 +341,8 @@ export interface Todo {
   due_on: string | null;
   done_at: string | null;
 }
+/** reading: AI가 뒤에서 읽는 중 */
+export type MeetingState = "reading" | "ready" | "failed";
 export interface MeetingSummary {
   id: number;
   title: string;
@@ -348,12 +350,15 @@ export interface MeetingSummary {
   decided: number;
   open: number;
   todos_left: number;
+  state: MeetingState;
 }
 export interface Meeting {
   id: number;
   title: string;
   held_on: string;
   people: string[];
+  state: MeetingState;
+  prev_id: number | null;
   mindmap_id: number | null;
   items: MeetingItem[];
   todos: Todo[];

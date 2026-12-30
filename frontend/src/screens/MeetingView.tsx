@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { api, ApiError } from "../api";
 import { Focus, Loading } from "../components/Focus";
-import { saveNow } from "../resume";
+import { loadSaved, saveNow, useSaved } from "../resume";
 import type { Idea, ItemKind, ItemOption, Leftovers, Meeting, MeetingItem, Todo } from "../types";
 
 export const day = (iso: string) => {
@@ -15,12 +15,14 @@ const todoLine = (t: Todo) => [t.text, t.who, t.due_on && `${day(t.due_on)}까�
 export default function MeetingView({
   id,
   onBack,
+  onOpen,
   onNext,
   onStart,
   onMap,
 }: {
   id: number;
   onBack: () => void;
+  onOpen: (id: number) => void;
   onNext: () => void;
   onStart: (idea: Idea) => void;
   onMap: (mapId: number) => void;
@@ -33,9 +35,41 @@ export default function MeetingView({
   const [copied, setCopied] = useState(false);
   const [removing, setRemoving] = useState(false);
 
+  const [later, setLater] = useSaved<number[]>(`meeting-${id}-later`, []); // 지난번에 남은 것 가운데 넘어간 것
+  // AI가 뒤에서 읽는 동안 다 됐는지 묻는다
   useEffect(() => {
-    api.meeting(id).then(setM, (e) => setError(e instanceof ApiError ? e.message : "회의를 불러오지 못했어요."));
+    let timer: number | undefined;
+    let gone = false;
+    const ask = (wait: number) =>
+      api.meeting(id).then(
+        (x) => {
+          if (gone) return;
+          setM(x);
+          if (x.state === "reading") timer = window.setTimeout(() => ask(1500), 1500);
+          else if (x.state === "ready") saveNow(`meeting-${id}-text`, undefined); // 다시 읽을 일이 없으니 이 기기에서도 지운다
+        },
+        (e) => {
+          if (gone) return;
+          // 폰이 잠깐 끊긴 것은 넘기고 다시 묻는다
+          if (e instanceof ApiError || wait > 20000) setError(e instanceof ApiError ? e.message : "연결이 끊겼어요. 다시 열어 주세요.");
+          else timer = window.setTimeout(() => ask(wait * 2), wait);
+        },
+      );
+    ask(1500);
+    return () => {
+      gone = true;
+      window.clearTimeout(timer);
+    };
   }, [id]);
+
+  // 지금 볼 것과 그다음 것의 추천은 미리 받아 둔다. 눌러서 기다리지 않게
+  const ahead = m?.state === "ready" && m.items.some((i) => i.source === "ai") && !m.before?.opens.some((x) => !later.includes(x.item.id))
+    ? m.items.filter((i) => i.kind === "open" && (i.status === "new" || i.status === "ok")).slice(0, 2).filter((i) => !i.options.length && !asking[i.id])
+    : [];
+  const aheadKey = ahead.map((i) => i.id).join();
+  useEffect(() => {
+    ahead.forEach((i) => suggest(i));
+  }, [aheadKey]);
 
   /** 서버에 보내고 돌아온 회의로 화면을 바꾼다. 되면 펼친 줄을 접는다. 실패하면 false */
   async function run(send: () => Promise<Meeting | void>): Promise<boolean> {
@@ -86,6 +120,45 @@ export default function MeetingView({
       <Loading text="회의를 여는 중…" />
     );
 
+  if (m.state === "reading")
+    return (
+      <Focus title="회의를 읽고 있어요" sub="정한 것, 못 정한 것, 할 일을 찾는 중이에요. 화면을 닫아도 계속되니 나중에 다시 열어도 돼요." links={back}>
+        <div className="meet-wait" role="status" aria-label="읽는 중" />
+      </Focus>
+    );
+  if (m.state === "failed") {
+    const kept = loadSaved<{ text: string; spoken: boolean }>(`meeting-${id}-text`);
+    return (
+      <Focus title="회의를 읽지 못했어요" sub="AI가 답하지 않았어요. 다시 읽거나 직접 적을 수 있어요." links={back}>
+        {kept && (
+          <button
+            className="primary wide"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                const again = await api.createMeeting({ ...kept, held_on: m.held_on, people: m.people, told: true, use_ai: true, prev_id: m.prev_id ?? undefined });
+                saveNow(`meeting-${again.id}-text`, kept);
+                saveNow(`meeting-${id}-text`, undefined);
+                await api.deleteMeeting(id).catch(() => {});
+                onOpen(again.id);
+              } catch (e) {
+                setError(e instanceof ApiError ? e.message : "연결이 끊겼어요. 잠시 뒤 다시 해 주세요.");
+                setBusy(false);
+              }
+            }}
+          >
+            다시 읽기
+          </button>
+        )}
+        <button className="ghost wide" disabled={busy} onClick={() => run(() => api.meetingByHand(id))}>
+          직접 적기
+        </button>
+        {problem}
+      </Focus>
+    );
+  }
+
   async function start(i: MeetingItem, to: "discover" | "develop") {
     let idea: Idea | null = null;
     await run(async () => {
@@ -104,6 +177,14 @@ export default function MeetingView({
   const opens = [...alive("open"), ...alive("idea")];
   const assumptions = alive("assumption");
   const decided = alive("decided");
+  // 지금 볼 것: 지난번에 남은 것 → 못 정한 것 → 확인 안 하고 넘어간 것. 맨 위에 하나만 크게 보여 준다
+  const queue: { kind: "left" | "open" | "guess"; why: string; item: MeetingItem }[] = [
+    ...(m.before?.opens ?? []).filter((x) => !later.includes(x.item.id)).map((x) => ({ kind: "left" as const, why: "지난번에 못 정했어요. 이번에 정해졌나요?", item: x.item })),
+    ...alive("open").filter((i) => i.status === "new" || i.status === "ok").map((item) => ({ kind: "open" as const, why: "아직 못 정했어요. 하나 골라 보세요.", item })),
+    ...assumptions.filter((i) => i.status === "new").map((item) => ({ kind: "guess" as const, why: "확인하지 않고 넘어갔어요. 정말 그런가요?", item })),
+  ];
+  const now = queue[0];
+  const noWho = m.todos.filter((t) => !t.who && !t.done_at).length;
   const late = (m.before?.todos ?? []).map((x) => x.todo).filter((t) => !t.done_at);
   const row = (key: string) => ({ on: open === key, onToggle: () => (setError(""), setOpen(open === key ? null : key)), problem });
   const add = (kind: ItemKind, label: string) => (
@@ -115,6 +196,20 @@ export default function MeetingView({
     <Edit text={i.text} busy={busy} onSave={(text) => run(() => api.editMeetingItem(i.id, { text }))} onDrop={() => run(() => api.editMeetingItem(i.id, { status: "dropped" }))} />
   );
 
+  const copy = (className: string) => (
+    <button
+      className={className}
+      onClick={() =>
+        (navigator.clipboard?.writeText(text) ?? Promise.reject()).then(
+          () => setCopied(true),
+          () => setError("복사하지 못했어요. 글을 길게 눌러 직접 복사해 주세요."),
+        )
+      }
+    >
+      {copied ? "복사했어요. 단톡방에 붙여 넣으세요" : "정리한 글 복사하기"}
+    </button>
+  );
+
   const parts = [
     { name: "정한 것", lines: decided.map((i) => i.text) },
     { name: "못 정한 것", lines: alive("open").map((i) => i.text) },
@@ -124,87 +219,94 @@ export default function MeetingView({
   const text = [`${m.title} (${day(m.held_on)})`, ...parts.map((p) => `[${p.name}]\n${p.lines.map((l) => `- ${l}`).join("\n") || "- 없음"}`)].join("\n\n");
   const state = { growing: "키우는 중", todo: "할 일로 남김", settled: "다음 회의에서 정함", carried: "다음 회의로 넘김", closed: "필요 없어짐" } as Record<string, string>;
 
+  /** 못 정한 것 하나에 할 수 있는 일 */
+  const openBody = (i: MeetingItem) => (
+    <>
+      <Quote item={i} />
+      {undecided(i) && (
+        <Options
+          item={i}
+          busy={busy}
+          asking={asking[i.id]}
+          onAsk={() => suggest(i, i.options.length > 0)}
+          onPick={(o) => run(() => (o.kind === "decide" ? api.editMeetingItem(i.id, { kind: "decided", text: o.text }) : api.addTodo(m.id, { text: o.text, item_id: i.id })))}
+        />
+      )}
+      <Add label="직접 적기" button="정했어요" busy={busy} onAdd={(t) => run(() => api.editMeetingItem(i.id, { kind: "decided", text: t }))} />
+      <details className="meet-extra">
+        <summary className="small">다른 방법</summary>
+        <div className="meet-acts">
+          {i.idea_id ? (
+            <button className="link small" disabled={busy} onClick={() => start(i, "discover")}>
+              이어서 키우기
+            </button>
+          ) : (
+            <>
+              {i.status !== "todo" && (
+                <button className="link small" disabled={busy} onClick={() => run(() => api.addTodo(m.id, { text: `정하기: ${i.text}`, item_id: i.id }))}>
+                  나중에 정하기
+                </button>
+              )}
+              <button className="link small" disabled={busy} onClick={() => start(i, "discover")}>
+                문제부터 깊이 풀기
+              </button>
+              <button className="link small" disabled={busy} onClick={() => start(i, "develop")}>
+                해결책 넓혀 보기
+              </button>
+            </>
+          )}
+        </div>
+        {itemEdit(i)}
+      </details>
+    </>
+  );
+  /** 확인 안 하고 넘어간 것 하나에 할 수 있는 일 */
+  const guessBody = (i: MeetingItem) => (
+    <>
+      <Quote item={i} />
+      <div className="meet-pick">
+        <button className="ghost" disabled={busy} onClick={() => run(() => api.editMeetingItem(i.id, { status: "checked" }))}>
+          이미 확인했어요
+        </button>
+        {i.status !== "todo" && (
+          <button className="ghost" disabled={busy} onClick={() => run(() => api.addTodo(m.id, { text: `확인하기: ${i.text}`, item_id: i.id }))}>
+            확인을 할 일로
+          </button>
+        )}
+      </div>
+      {itemEdit(i)}
+    </>
+  );
+
   return (
     <section>
-      <Focus kicker={day(m.held_on)} title={m.title} sub="틀린 것이나 풀고 싶은 것만 눌러 주세요.">
-        {m.before && <Before m={m} before={m.before} busy={busy} run={run} row={row} />}
+      <p className="meet-head small muted">
+        {day(m.held_on)} · {m.title}
+      </p>
+      {now ? (
+        <div className="meet-now" aria-live="polite">
+          <p className="meet-badge">지금 볼 것 {queue.length}개</p>
+          <p className="small meet-why">{now.why}</p>
+          <h2>{now.item.text}</h2>
+          {now.kind === "left" ? <LeftBody m={m} item={now.item} busy={busy} run={run} /> : now.kind === "open" ? openBody(now.item) : guessBody(now.item)}
+          {open === null && problem}
+          <button className="link small" disabled={busy} onClick={() => (now.kind === "left" ? setLater([...later, now.item.id]) : run(() => api.editMeetingItem(now.item.id, { status: "skipped" })))}>
+            넘어가기
+          </button>
+        </div>
+      ) : (
+        <div className="meet-now done">
+          <p className="meet-badge">다 봤어요</p>
+          <h2>{m.todos.length + late.length > 0 ? "할 일만 확인하고 팀에 보내세요" : "정리한 글을 팀에 보내세요"}</h2>
+          {copy("primary wide")}
+          <button className="ghost wide" onClick={onNext}>
+            다음 회의 이어서 하기
+          </button>
+          {open === null && problem}
+        </div>
+      )}
 
-        <h3>못 정한 것 {opens.length}</h3>
-        <ul className="meet-rows">
-          {opens.map((i) => (
-            <Row
-              key={i.id}
-              {...row(`i${i.id}`)}
-              onToggle={() => {
-                row(`i${i.id}`).onToggle();
-                if (open !== `i${i.id}` && withAi && undecided(i) && !i.options.length) suggest(i);
-              }}
-              text={i.text}
-              hint={[i.kind === "idea" && "더 볼 아이디어", state[i.status]].filter(Boolean).join(" · ")}
-            >
-              <Quote item={i} />
-              {undecided(i) && (
-                <Options
-                  item={i}
-                  busy={busy}
-                  asking={asking[i.id]}
-                  onAsk={() => suggest(i, i.options.length > 0)}
-                  onPick={(o) => run(() => (o.kind === "decide" ? api.editMeetingItem(i.id, { kind: "decided", text: o.text }) : api.addTodo(m.id, { text: o.text, item_id: i.id })))}
-                />
-              )}
-              <Add label="직접 적기" button="정했어요" busy={busy} onAdd={(t) => run(() => api.editMeetingItem(i.id, { kind: "decided", text: t }))} />
-              <div className="meet-acts">
-                {i.idea_id ? (
-                  <button className="link small" disabled={busy} onClick={() => start(i, "discover")}>
-                    이어서 키우기
-                  </button>
-                ) : (
-                  <>
-                    {i.status !== "todo" && (
-                      <button className="link small" disabled={busy} onClick={() => run(() => api.addTodo(m.id, { text: `정하기: ${i.text}`, item_id: i.id }))}>
-                        나중에 정하기
-                      </button>
-                    )}
-                    <button className="link small" disabled={busy} onClick={() => start(i, "discover")}>
-                      문제부터 깊이 풀기
-                    </button>
-                    <button className="link small" disabled={busy} onClick={() => start(i, "develop")}>
-                      해결책 넓혀 보기
-                    </button>
-                  </>
-                )}
-              </div>
-              {itemEdit(i)}
-            </Row>
-          ))}
-        </ul>
-        {add("open", "못 정한 것 적기")}
-
-        {assumptions.length > 0 && (
-          <>
-            <h3>확인 안 하고 넘어간 것 {assumptions.length}</h3>
-            <ul className="meet-rows">
-              {assumptions.map((i) => (
-                <Row key={i.id} {...row(`i${i.id}`)} text={i.text} hint={{ checked: "확인함", todo: "할 일로 남김" }[i.status as string]}>
-                  <Quote item={i} />
-                  <div className="meet-pick">
-                    <button className="ghost" disabled={busy} onClick={() => run(() => api.editMeetingItem(i.id, { status: "checked" }))}>
-                      이미 확인했어요
-                    </button>
-                    {i.status !== "todo" && (
-                      <button className="ghost" disabled={busy} onClick={() => run(() => api.addTodo(m.id, { text: `확인하기: ${i.text}`, item_id: i.id }))}>
-                        확인을 할 일로
-                      </button>
-                    )}
-                  </div>
-                  {itemEdit(i)}
-                </Row>
-              ))}
-            </ul>
-          </>
-        )}
-
-        <h3>할 일 {m.todos.length}</h3>
+      <Section name="할 일" count={m.todos.length} alert={noWho > 0 && `담당자 없음 ${noWho}`} start>
         <ul className="meet-rows">
           {m.todos.map((t) => (
             <TodoRow key={t.id} t={t} busy={busy} run={run} row={row(`t${t.id}`)}>
@@ -216,8 +318,9 @@ export default function MeetingView({
         <More {...row("add-todo")}>
           <TodoForm people={m.people} busy={busy} onSave={(b) => run(() => api.addTodo(m.id, b))} />
         </More>
+      </Section>
 
-        <h3>정한 것 {decided.length}</h3>
+      <Section name="정한 것" count={decided.length}>
         <ul className="meet-rows">
           {decided.map((i) => (
             <Row key={i.id} {...row(`i${i.id}`)} text={i.text} hint={i.asked && i.asked !== i.text ? `못 정했던 것: ${i.asked}` : undefined}>
@@ -232,23 +335,43 @@ export default function MeetingView({
           ))}
         </ul>
         {add("decided", "빠진 결정 적기")}
+      </Section>
 
-        {open === null && problem}
-        <button
-          className="primary wide"
-          onClick={() =>
-            (navigator.clipboard?.writeText(text) ?? Promise.reject()).then(
-              () => setCopied(true),
-              () => setError("복사하지 못했어요. 글을 길게 눌러 직접 복사해 주세요."),
-            )
-          }
-        >
-          {copied ? "복사했어요. 단톡방에 붙여 넣으세요" : "정리한 글 복사하기"}
-        </button>
-        <button className="ghost wide" onClick={onNext}>
-          이 회의에 이어서 다음 회의 하기
-        </button>
-      </Focus>
+      <Section name="못 정한 것" count={opens.length}>
+        <ul className="meet-rows">
+          {opens.map((i) => (
+            <Row
+              key={i.id}
+              {...row(`i${i.id}`)}
+              onToggle={() => {
+                row(`i${i.id}`).onToggle();
+                if (open !== `i${i.id}` && withAi && undecided(i) && !i.options.length) suggest(i);
+              }}
+              text={i.text}
+              hint={[i.kind === "idea" && "더 볼 아이디어", state[i.status]].filter(Boolean).join(" · ")}
+            >
+              {openBody(i)}
+            </Row>
+          ))}
+        </ul>
+        {add("open", "못 정한 것 적기")}
+      </Section>
+
+      {assumptions.length > 0 && (
+        <Section name="확인 안 하고 넘어간 것" count={assumptions.length}>
+          <ul className="meet-rows">
+            {assumptions.map((i) => (
+              <Row key={i.id} {...row(`i${i.id}`)} text={i.text} hint={{ checked: "확인함", todo: "할 일로 남김" }[i.status as string]}>
+                {guessBody(i)}
+              </Row>
+            ))}
+          </ul>
+        </Section>
+      )}
+
+      {m.before && <Before m={m} before={m.before} busy={busy} run={run} row={row} />}
+
+      {now && copy("ghost wide meet-copy")}
       {removing ? (
         <div className="card">
           <p>정한 것, 할 일, 회의로 만든 마인드맵이 함께 지워지고 되돌릴 수 없어요. 키우기로 보낸 생각은 남아요.</p>
@@ -288,6 +411,21 @@ export default function MeetingView({
         </div>
       )}
     </section>
+  );
+}
+
+/** 접어 두는 묶음. 펼치기 전에는 이름과 개수만 보인다 */
+function Section({ name, count, alert, start = false, children }: { name: string; count: number; alert?: string | false; start?: boolean; children: ReactNode }) {
+  return (
+    <details className="meet-section" open={start}>
+      <summary>
+        <span>
+          {name} <b>{count}</b>
+        </span>
+        {alert && <span className="meet-alert">{alert}</span>}
+      </summary>
+      {children}
+    </details>
   );
 }
 
@@ -354,7 +492,7 @@ function More({ on, onToggle, problem, children }: RowState & { children: ReactN
 }
 
 function Quote({ item }: { item?: MeetingItem }) {
-  if (!item?.quote) return null;
+  if (!item?.quote || item.quote === item.text) return null; // 같은 말을 두 번 보여 주지 않는다
   return (
     <blockquote className="meet-quote small muted" aria-label="회의에서 한 말">
       {item.quote.split("\n").map((q, i) => (
@@ -451,32 +589,40 @@ function Edit({ text: was, busy, onSave, onDrop }: { text: string; busy: boolean
 }
 
 // ---------------- 지난 회의에서 남은 것 ----------------
-function Before({ m, before, busy, run, row }: { m: Meeting; before: Leftovers; busy: boolean; run: Run; row: (key: string) => RowState }) {
+/** 지난번에 못 정한 것 하나에 답하기 */
+function LeftBody({ m, item: i, busy, run }: { m: Meeting; item: MeetingItem; busy: boolean; run: Run }) {
   const found = m.items.filter((i) => i.kind === "decided" && i.status !== "dropped" && !i.from_item_id);
-  if (!before.opens.length && !before.todos.length && !before.answered.length) return null;
   return (
     <>
-      <h3>지난번에 남은 것 {before.opens.length + before.todos.filter((x) => !x.todo.done_at).length}</h3>
+      {found.length > 0 && <p className="small muted">이번에 정한 것 중에 있으면 고르세요</p>}
+      <div className="meet-pick">
+        {found.map((f) => (
+          <button key={f.id} className="ghost" disabled={busy} onClick={() => run(() => api.carry(m.id, { item_id: i.id, to: "decided", match_id: f.id }))}>
+            {f.text}
+          </button>
+        ))}
+      </div>
+      <Add label="정한 내용 직접 적기" button="정했어요" busy={busy} onAdd={(text) => run(() => api.carry(m.id, { item_id: i.id, to: "decided", text }))} />
+      <div className="meet-pick">
+        <button className="ghost" disabled={busy} onClick={() => run(() => api.carry(m.id, { item_id: i.id, to: "open" }))}>
+          아직 못 정했어요
+        </button>
+        <button className="ghost" disabled={busy} onClick={() => run(() => api.carry(m.id, { item_id: i.id, to: "closed" }))}>
+          이제 필요 없어요
+        </button>
+      </div>
+    </>
+  );
+}
+
+function Before({ m, before, busy, run, row }: { m: Meeting; before: Leftovers; busy: boolean; run: Run; row: (key: string) => RowState }) {
+  if (!before.opens.length && !before.todos.length && !before.answered.length) return null;
+  return (
+    <Section name="지난번에 남은 것" count={before.opens.length + before.todos.filter((x) => !x.todo.done_at).length}>
       <ul className="meet-rows">
         {before.opens.map(({ item: i }) => (
           <Row key={i.id} {...row(`b${i.id}`)} text={i.text} hint="이번에 정해졌나요?">
-            {found.length > 0 && <p className="small muted">이번에 정한 것 중에 있으면 고르세요</p>}
-            <div className="meet-pick">
-              {found.map((f) => (
-                <button key={f.id} className="ghost" disabled={busy} onClick={() => run(() => api.carry(m.id, { item_id: i.id, to: "decided", match_id: f.id }))}>
-                  {f.text}
-                </button>
-              ))}
-            </div>
-            <Add label="정한 내용 직접 적기" button="정했어요" busy={busy} onAdd={(text) => run(() => api.carry(m.id, { item_id: i.id, to: "decided", text }))} />
-            <div className="meet-pick">
-              <button className="ghost" disabled={busy} onClick={() => run(() => api.carry(m.id, { item_id: i.id, to: "open" }))}>
-                아직 못 정했어요
-              </button>
-              <button className="ghost" disabled={busy} onClick={() => run(() => api.carry(m.id, { item_id: i.id, to: "closed" }))}>
-                이제 필요 없어요
-              </button>
-            </div>
+            <LeftBody m={m} item={i} busy={busy} run={run} />
           </Row>
         ))}
         {before.todos.map(({ todo: t }) => (
@@ -498,7 +644,7 @@ function Before({ m, before, busy, run, row }: { m: Meeting; before: Leftovers; 
           ))}
         </details>
       )}
-    </>
+    </Section>
   );
 }
 

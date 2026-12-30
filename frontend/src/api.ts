@@ -181,6 +181,7 @@ export const api = {
   createMeeting: (b: { text: string; title?: string; held_on: string; people: string[]; told: boolean; spoken: boolean; use_ai: boolean; prev_id?: number }) =>
     req<Meeting>("POST", "/meetings", b),
   deleteMeeting: (id: number) => req<void>("DELETE", `/meetings/${id}`),
+  meetingByHand: (id: number) => req<Meeting>("POST", `/meetings/${id}/by-hand`),
   leftovers: (id: number) => req<Leftovers>("GET", `/meetings/${id}/leftovers`),
   /** 지난 회의에서 못 정한 것에 답하기 */
   carry: (id: number, b: { item_id: number; to: "decided" | "open" | "closed"; text?: string; match_id?: number }) => req<Meeting>("POST", `/meetings/${id}/carry`, b),

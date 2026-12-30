@@ -37,6 +37,8 @@ class Prompt:
     system: str
     user: str
     temperature: float = 0.7
+    effort: str | None = None  # 답하기 전에 생각하는 정도. 없으면 모델 기본값
+    timeout: float | None = None  # 초. 없으면 제공사 기본값
 
 
 @dataclass

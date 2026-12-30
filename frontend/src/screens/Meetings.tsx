@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, IS_DEMO } from "../api";
 import ImportText from "../components/ImportText";
-import { useSaved } from "../resume";
+import { saveNow, useSaved } from "../resume";
 import type { Idea, Leftovers, MeetingOptions, MeetingSummary, Todo } from "../types";
 import MeetingView, { day } from "./MeetingView";
 
@@ -123,6 +123,7 @@ export default function Meetings({
         key={openId}
         id={openId}
         onBack={() => onOpen(null)}
+        onOpen={onOpen}
         onNext={() => {
           setPrevId(openId);
           onOpen(null);
@@ -150,11 +151,12 @@ export default function Meetings({
       });
       setTitle("");
       setPrevId(null);
+      if (m.state === "reading") saveNow(`meeting-${m.id}-text`, { text, spoken }); // 읽지 못했을 때 다시 읽으려고, 다 읽을 때까지만
       onOpen(m.id);
       return true;
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "연결이 끊겼어요. 잠시 뒤 다시 해 주세요.");
-      if (e instanceof ApiError && (e.code === "ai_failed" || e.code === "no_credit")) setRetry({ text, spoken });
+      if (e instanceof ApiError && e.code === "no_credit") setRetry({ text, spoken });
       return false;
     } finally {
       setBusy(false);
@@ -165,7 +167,7 @@ export default function Meetings({
     return (
       <div className="focus">
         <p className="muted" role="status">
-          회의에서 정한 것과 못 정한 것을 찾는 중이에요. 길면 2분쯤 걸려요.
+          회의를 보내는 중이에요…
         </p>
       </div>
     );
@@ -186,11 +188,23 @@ export default function Meetings({
             : `충전한 AI 금액 $${budget.credit_usd}를 다 써서 회의 AI를 멈췄어요. 더 쓰려면 직접 충전해야 해요.`}
         </p>
       )}
-      <h3>회의에서 시작</h3>
       {options && !options.available ? (
         <p className="small muted">이 서버에서는 회의를 정리할 수 없어요.</p>
       ) : (
         <>
+          <div className="meet-now">
+            <h2>회의를 넣으면 정한 것과 할 일을 정리해 드려요</h2>
+            <label className={`check meet-told${told ? "" : " first"}`}>
+              <input type="checkbox" checked={told} onChange={(e) => setTold(e.target.checked)} />
+              <span>
+                참석자에게 녹음하고 AI로 정리한다고 알렸어요
+                <br />
+                <span className="muted">회의 글은 이름까지 그대로 OpenAI로 가요. OpenAI는 이 글을 학습에 쓰지 않고, 최대 30일 보관한 뒤 지워요.</span>
+              </span>
+            </label>
+            <ImportText locked={!told} meeting={(text, spoken) => make(text, spoken, options?.ai ?? true)} />
+            {problem}
+          </div>
           {list.length > 0 && (
             <label className="meet-date">
               <span>지난 회의에 이어서</span>
@@ -205,23 +219,6 @@ export default function Meetings({
             </label>
           )}
           {left && <Agenda left={left} copied={copied} onCopy={() => navigator.clipboard?.writeText(agendaText(left)).then(() => setCopied(true), () => setError("복사하지 못했어요. 글을 길게 눌러 직접 복사해 주세요."))} />}
-          <div className="meet-form">
-            <label className="check">
-              <input type="checkbox" checked={told} onChange={(e) => setTold(e.target.checked)} />
-              <span>
-                참석자에게 녹음하고 AI로 정리한다고 알렸어요
-                <br />
-                <span className="muted">회의 글은 이름까지 그대로 OpenAI로 가요. OpenAI는 이 글을 학습에 쓰지 않고, 최대 30일 보관한 뒤 지워요.</span>
-              </span>
-            </label>
-          </div>
-          {told ? (
-            <div className="map-import">
-              <ImportText meeting={(text, spoken) => make(text, spoken, options?.ai ?? true)} />
-            </div>
-          ) : (
-            <p className="small muted">확인하면 녹음이나 녹취록을 넣을 수 있어요.</p>
-          )}
           <details className="meet-extra">
             <summary className="small">제목·참석자·날짜 직접 적기 (안 적어도 돼요)</summary>
             <div className="meet-form">
@@ -236,7 +233,6 @@ export default function Meetings({
           {options && !options.ai && <p className="small muted">지금은 AI를 쓸 수 없어서, 넣은 뒤 정한 것과 할 일을 직접 적어야 해요.</p>}
         </>
       )}
-      {problem}
       {retry && (
         <button className="ghost wide" onClick={() => make(retry.text, retry.spoken, false)}>
           AI 없이 직접 정리하기
@@ -283,7 +279,7 @@ export default function Meetings({
             <button key={m.id} className="def-item journey-item" onClick={() => onOpen(m.id)}>
               <strong>{m.title}</strong>
               <span className="small muted">
-                {day(m.held_on)} · 정한 것 {m.decided} · 못 정한 것 {m.open} · 남은 할 일 {m.todos_left}
+                {day(m.held_on)} · {{ reading: "읽는 중", failed: "읽지 못했어요", ready: `못 정한 것 ${m.open} · 남은 할 일 ${m.todos_left}` }[m.state]}
               </span>
             </button>
           ))}

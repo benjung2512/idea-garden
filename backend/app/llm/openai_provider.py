@@ -32,6 +32,8 @@ class OpenAIProvider(Provider):
                 {"role": "user", "content": prompt.user},
             ],
         }
+        if prompt.effort:
+            body["reasoning_effort"] = prompt.effort
         if json_schema:
             body["response_format"] = {
                 "type": "json_schema",
@@ -39,13 +41,14 @@ class OpenAIProvider(Provider):
             }
         else:
             body["response_format"] = {"type": "json_object"}
+        timeout = prompt.timeout or self.timeout
         headers = {"Authorization": f"Bearer {self.api_key}"}
         try:
             if self._client:
-                r = await self._client.post(URL, json=body, headers=headers, timeout=self.timeout)
+                r = await self._client.post(URL, json=body, headers=headers, timeout=timeout)
             else:
                 async with httpx.AsyncClient() as c:
-                    r = await c.post(URL, json=body, headers=headers, timeout=self.timeout)
+                    r = await c.post(URL, json=body, headers=headers, timeout=timeout)
         except (httpx.TimeoutException, httpx.TransportError) as e:
             raise TransientError(f"openai 연결 실패: {e}") from e
 

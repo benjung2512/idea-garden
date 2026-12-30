@@ -12,7 +12,7 @@ import json
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -138,9 +138,10 @@ class LLMClient:
                 if pname in self.config.paid_providers and not self._budget_ok():
                     notes.append(f"{pname}: 비용 상한 도달")
                     continue
+                asked = replace(prompt, effort=entry.get("effort"), timeout=entry.get("timeout"))
                 for attempt in (1, 2):
                     try:
-                        res = await provider.complete(model, prompt, json_schema)
+                        res = await provider.complete(model, asked, json_schema)
                         data = parse_json(res.text)
                         cost = self.cost_of(model, res.tokens_in, res.tokens_out)
                         notes.append(f"{current}→{pname}:{model}")

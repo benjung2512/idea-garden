@@ -27,9 +27,13 @@ tiers:
     - provider: openai
       model: gpt-6.1-terra      # 품질이 부족하면 gpt-6.2-sol
   # 회의에서 나온 글 (2026-12-30 사용자 결정). 무료 등급은 입력을 제품 개선에 쓰므로 Gemini를 넣지 않는다
+  # effort: 답하기 전에 생각하는 정도. gpt-6-luna의 기본값은 medium이라 오래 걸린다 (2026-12-30 "너무 오래 걸려")
+  # timeout: 긴 회의는 답도 길어서 기본 30초로는 끊긴다. 끊기면 돈은 나가고 답은 못 받는다
   meeting:
     - provider: openai
       model: gpt-6-luna
+      effort: low
+      timeout: 90
   meeting_premium:
     - provider: openai
       model: gpt-6.1-terra
