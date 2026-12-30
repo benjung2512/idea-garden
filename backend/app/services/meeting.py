@@ -3,6 +3,7 @@
 AI가 낸 항목은 근거 문장 번호가 실제 문장을 가리킬 때만 쓴다. 담당자와 날짜도 회의에서 말한 것만 남긴다.
 """
 import re
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date, timedelta
 
@@ -41,6 +42,12 @@ def to_lines(text: str) -> list[str]:
         for s in sentences(line[m.end():] if m else line):
             out += [name + part.strip() for part in split_spoken(s) if part.strip()]
     return out
+
+
+def speakers(text: str) -> list[str]:
+    """녹취록에 적힌 말한 사람. "장소: 학교" 같은 줄과 헷갈리지 않게 두 번 이상 나온 이름만 본다."""
+    names = Counter(m.group(1) for m in map(_SPEAKER.match, text.splitlines()) if m)
+    return [n for n, times in names.items() if times >= 2 and not re.search(r"\d{1,2}$|^\d", n) and len(n) <= 10][:30]
 
 
 def numbered(lines: list[str]) -> str:

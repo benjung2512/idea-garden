@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, IS_DEMO } from "../api";
 import ImportText from "../components/ImportText";
-import { saveNow, useSaved } from "../resume";
+import { useSaved } from "../resume";
 import type { Idea, Leftovers, MeetingOptions, MeetingSummary, Todo } from "../types";
 import MeetingView, { day } from "./MeetingView";
 
@@ -53,7 +53,7 @@ function Agenda({ left, copied, onCopy }: { left: Leftovers; copied: boolean; on
       <button className="link small" onClick={onCopy}>
         {copied ? "복사했어요" : "안건으로 복사하기"}
       </button>
-      <p className="small muted">회의를 마치고 녹음이나 녹취록을 넣으면, 이것들이 정해졌는지부터 물어볼게요.</p>
+      <p className="small muted">회의를 마치고 녹음이나 녹취록을 넣으면 정해졌는지 함께 볼 수 있어요.</p>
     </div>
   );
 }
@@ -149,7 +149,6 @@ export default function Meetings({
         prev_id: prevId ?? undefined,
       });
       setTitle("");
-      if (m.before) saveNow(`meeting-${m.id}-step`, "before"); // 지난번에 남은 것부터
       setPrevId(null);
       onOpen(m.id);
       return true;
@@ -207,12 +206,6 @@ export default function Meetings({
           )}
           {left && <Agenda left={left} copied={copied} onCopy={() => navigator.clipboard?.writeText(agendaText(left)).then(() => setCopied(true), () => setError("복사하지 못했어요. 글을 길게 눌러 직접 복사해 주세요."))} />}
           <div className="meet-form">
-            <input value={title} maxLength={200} aria-label="회의 제목" placeholder="회의 제목 (비워도 돼요)" onChange={(e) => setTitle(e.target.value)} />
-            <input value={people} maxLength={600} aria-label="참석자" placeholder="참석자 (쉼표로 나눠서: 민지, 준호)" onChange={(e) => setPeople(e.target.value)} />
-            <label className="meet-date">
-              <span>회의한 날</span>
-              <input type="date" value={heldOn} onChange={(e) => e.target.value && setHeldOn(e.target.value)} />
-            </label>
             <label className="check">
               <input type="checkbox" checked={told} onChange={(e) => setTold(e.target.checked)} />
               <span>
@@ -229,6 +222,17 @@ export default function Meetings({
           ) : (
             <p className="small muted">확인하면 녹음이나 녹취록을 넣을 수 있어요.</p>
           )}
+          <details className="meet-extra">
+            <summary className="small">제목·참석자·날짜 직접 적기 (안 적어도 돼요)</summary>
+            <div className="meet-form">
+              <input value={title} maxLength={200} aria-label="회의 제목" placeholder="회의 제목 (비워도 돼요)" onChange={(e) => setTitle(e.target.value)} />
+              <input value={people} maxLength={600} aria-label="참석자" placeholder="참석자 (쉼표로 나눠서: 민지, 준호)" onChange={(e) => setPeople(e.target.value)} />
+              <label className="meet-date">
+                <span>회의한 날</span>
+                <input type="date" value={heldOn} onChange={(e) => e.target.value && setHeldOn(e.target.value)} />
+              </label>
+            </div>
+          </details>
           {options && !options.ai && <p className="small muted">지금은 AI를 쓸 수 없어서, 넣은 뒤 정한 것과 할 일을 직접 적어야 해요.</p>}
         </>
       )}

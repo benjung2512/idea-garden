@@ -64,7 +64,7 @@ const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
  * 메모 글·녹음·AI 대화 문서·손글씨 사진을 글로 바꾸고, 확인하고 고친 글을 onText로 넘긴다.
  * onText가 true를 돌려주면 끝난 것으로 보고 확인하던 글을 지운다.
  */
-export default function ImportText({ onText, meeting }: { /** 회의: 중점 고르기 없이, 확인한 글을 바로 넘긴다. 글은 마인드맵 쪽과 따로 남긴다 */ meeting?: (text: string, spoken: boolean) => Promise<boolean>; onText?: (text: string, name: string | undefined, useAi: boolean, spoken: boolean, focuses: MapFocus[], focus: MapFocus | undefined) => Promise<boolean> }) {
+export default function ImportText({ onText, meeting }: { /** 회의: 중점 고르기와 글 확인 없이 바로 넘긴다. 글은 마인드맵 쪽과 따로 남긴다 */ meeting?: (text: string, spoken: boolean) => Promise<boolean>; onText?: (text: string, name: string | undefined, useAi: boolean, spoken: boolean, focuses: MapFocus[], focus: MapFocus | undefined) => Promise<boolean> }) {
   const draftKey = meeting ? "meeting-draft" : "import-draft";
   const makeLabel = meeting ? "회의 정리하기" : "마인드맵으로 만들기";
   const [draft, setDraft] = useSaved<Draft | null>(draftKey, null);
@@ -86,14 +86,14 @@ export default function ImportText({ onText, meeting }: { /** 회의: 중점 고
     };
   }, []);
 
-  async function send(text: string, name?: string) {
+  async function send(text: string, name?: string, spoken = !!draft?.hasAudio) {
     setError("");
     if (!text.trim()) return setError("글이 비어 있어요.");
     if (text.length > MAX_CHARS) return setError(`글이 너무 길어요. ${MAX_CHARS / 10000}만 자까지 넣을 수 있어요. 나눠서 넣어 주세요.`);
     // 만드는 동안 이 화면이 내려가므로, 실패해도 글이 남게 먼저 적어 둔다
-    saveNow(draftKey, { unsure: [], notes: [], hasAudio: false, ...draft, text, name });
+    saveNow(draftKey, { unsure: [], notes: [], ...draft, hasAudio: spoken, text, name });
     if (meeting) {
-      if (await meeting(text, !!draft?.hasAudio)) saveNow(draftKey, null);
+      if (await meeting(text, spoken)) saveNow(draftKey, null);
       return;
     }
     setStatus("글에서 중점을 찾는 중이에요. 길면 1분쯤 걸려요");
@@ -141,13 +141,14 @@ export default function ImportText({ onText, meeting }: { /** 회의: 중점 고
     setError("");
     if (files.length === 1 && TEXT_FILE.test(files[0].name)) {
       if (files[0].size > MAX_CHARS * 4) return setError("파일이 너무 커요. 10만 자까지 넣을 수 있어요. 나눠서 넣어 주세요.");
-      if (!meeting) return send(await readText(files[0]), files[0].name);
+      return send(await readText(files[0]), files[0].name);
     }
     const next: Draft = draft ?? { text: "", unsure: [], notes: [], hasAudio: false };
     const texts = next.text.trim() ? [next.text.trim()] : [];
     const unsure = [...next.unsure];
     const notes = [...next.notes];
     let { name, hasAudio } = next;
+    let failed = false;
     for (const [i, f] of files.entries()) {
       const label = doing(f.name) + (files.length > 1 ? ` (${i + 1}/${files.length})` : "");
       setStatus(label);
@@ -166,10 +167,13 @@ export default function ImportText({ onText, meeting }: { /** 회의: 중점 고
       } catch (e) {
         const why = e instanceof ApiError ? e.message : "연결이 끊겼어요. 잠시 뒤 다시 해 주세요.";
         setError(files.length > 1 ? `${f.name}: ${why}` : why);
+        failed = true;
         break; // 앞서 읽은 글은 남긴다
       }
     }
     setStatus(null);
+    // 회의는 읽은 글을 다시 확인시키지 않고 바로 정리한다. 다 못 읽었거나 알릴 것이 있을 때만 멈춘다
+    if (meeting && !failed && !notes.length && texts.some(Boolean)) return send(texts.filter(Boolean).join("\n\n"), name, hasAudio);
     if (texts.some(Boolean)) setDraft({ text: texts.filter(Boolean).join("\n\n"), name, unsure, notes, hasAudio });
   }
 

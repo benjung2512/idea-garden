@@ -1919,51 +1919,91 @@ main {
   padding: var(--s-3) var(--s-4);
   font-size: var(--t-small);
 }
-.meet-steps {
+.meet-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.meet-rows > li {
+  border-bottom: 1px solid var(--line);
+}
+.meet-line {
   display: flex;
-  gap: var(--s-1);
-  overflow-x: auto;
+  align-items: stretch;
 }
-.meet-steps button {
-  flex: 1 0 auto;
-  min-height: 44px;
-  padding: 0 var(--s-2);
+.meet-tick {
+  display: flex;
+  align-items: center;
+  min-width: 44px;
+}
+.meet-tick input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+.meet-rows + .link {
+  align-self: flex-start;
+  padding-left: 0;
+}
+.meet-open {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  min-height: 48px;
+  padding: var(--s-3) 0;
   border: 0;
-  border-bottom: 2px solid var(--line);
   background: none;
-  color: var(--muted);
-  font-size: var(--t-small);
-}
-.meet-steps button.on {
   color: var(--ink);
-  font-weight: 700;
-  border-bottom-color: var(--action);
+  font: inherit;
+  text-align: left;
 }
-.meet-items {
-  margin-top: 0;
+.meet-open span span {
+  display: block;
 }
-.meet-acts {
+.meet-open::after {
+  content: "▾";
+  color: var(--muted);
+}
+.meet-open[aria-expanded="true"]::after {
+  content: "▴";
+}
+.meet-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding-bottom: var(--s-4);
+}
+.meet-pick {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 var(--s-4);
+  gap: var(--s-2);
 }
-.meet-quote summary {
+.meet-extra,
+.meet-answered {
+  margin-top: var(--s-3);
+}
+.meet-extra summary,
+.meet-answered summary {
   min-height: 44px;
   display: flex;
   align-items: center;
   color: var(--muted);
   cursor: pointer;
 }
-.meet-quote summary::after {
-  content: "▾";
-  margin-left: var(--s-1);
+.meet-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s-4);
 }
-.meet-quote[open] summary::after {
-  content: "▴";
-}
-.meet-quote p {
+.meet-quote {
+  margin: 0;
   padding-left: var(--s-3);
   border-left: 2px solid var(--line-strong);
+}
+.meet-quote p {
+  margin: 0;
 }
 .meet-who {
   display: flex;

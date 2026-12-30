@@ -61,7 +61,7 @@ def test_whole_flow(client, auth, logs):
     r = make(client, auth)
     assert r.status_code == 200, r.text
     m = r.json()
-    assert m["mindmap_id"] and all(i["quote"] and i["status"] == "new" for i in m["items"])
+    assert m["mindmap_id"] and all(i["quote"] and i["status"] == ("todo" if i["kind"] == "todo" else "new") for i in m["items"])
     assert {i["kind"] for i in m["items"]} == {"decided", "open", "assumption", "todo"}
     # 회의에서 나온 말은 질문 기록에 남지 않는다
     assert logs() and all(q.raw_output is None and "민지" not in q.context_summary for q in logs())
@@ -70,19 +70,17 @@ def test_whole_flow(client, auth, logs):
     m = client.post(f"/api/meetings/{m['id']}/items", json={"kind": "decided", "text": "결제 화면은 다음에"}, headers=auth).json()
     mine = of(m, "decided")[-1]
     m = client.patch(f"/api/meeting-items/{mine['id']}", json={"kind": "open"}, headers=auth).json()
-    m = client.post(f"/api/meetings/{m['id']}/confirm", headers=auth).json()
-    assert all(i["status"] == "ok" for i in of(m, "decided") + of(m, "open"))
-    assert of(m, "assumption")[0]["status"] == "new"
+    assert "결제 화면은 다음에" in [i["text"] for i in of(m, "open")]
 
     # 가정 → 할 일. 두 번 눌러도 하나
     a = of(m, "assumption")[0]
     for _ in range(2):
         m = client.post(f"/api/meetings/{m['id']}/todos", json={"text": "확인하기", "item_id": a["id"]}, headers=auth).json()
-    assert len(m["todos"]) == 1 and of(m, "assumption")[0]["status"] == "todo"
+    assert len(m["todos"]) == 2 and of(m, "assumption")[0]["status"] == "todo"
 
-    # 할 일
-    t = of(m, "todo")[0]
-    m = client.post(f"/api/meetings/{m['id']}/todos", json={"text": t["text"], "who": "민지", "due_on": "2027-01-01", "item_id": t["id"]}, headers=auth).json()
+    # 회의에서 말한 할 일은 이미 들어 있다
+    t = next(t for t in m["todos"] if t["item_id"] == of(m, "todo")[0]["id"])
+    client.patch(f"/api/todos/{t['id']}", json={"who": "민지", "due_on": "2027-01-01"}, headers=auth)
     left = client.get("/api/todos/open", headers=auth).json()
     assert [x["todo"]["due_on"] for x in left] == ["2027-01-01", None]
     done = client.patch(f"/api/todos/{left[0]['todo']['id']}", json={"done": True}, headers=auth).json()
@@ -251,3 +249,15 @@ def test_cannot_follow_someone_elses_meeting(client, auth):
     h = {"Authorization": f"Bearer {other['token']}"}
     assert client.get(f"/api/meetings/{m['id']}/leftovers", headers=h).status_code == 404
     assert make(client, h, prev_id=m["id"], use_ai=False).status_code == 404
+
+
+def test_speakers_from_transcript():
+    talk = "장소: 학교\n민지: 하나\n준호: 둘\n민지: 셋\n준호: 넷\n참석자 1: 다섯\n참석자 1: 여섯\n10:30 시작"
+    assert service.speakers(talk) == ["민지", "준호"]
+
+
+def test_deleted_found_todo_stays_away(client, auth):
+    m = make(client, auth).json()
+    client.delete(f"/api/todos/{m['todos'][0]['id']}", headers=auth)
+    m = client.get(f"/api/meetings/{m['id']}", headers=auth).json()
+    assert m["todos"] == [] and of(m, "todo")[0]["status"] == "dropped"

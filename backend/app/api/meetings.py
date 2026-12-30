@@ -1,4 +1,4 @@
-"""회의 도우미: 회의 글 → 항목 뽑기 → 결론 확인 → 가정 짚기 → 못 정한 것은 더블 다이아몬드로 → 할 일.
+"""회의 도우미: 회의 글 → 항목 뽑기 → 한 화면에서 고치기 → 못 정한 것은 더블 다이아몬드로.
 
 - AI는 후보만 낸다. 정한 것인지, 풀 문제인지, 누가 언제까지 할지는 사용자가 고른다.
 - 회의 글은 OpenAI로만 보낸다(config/models.yaml의 meeting 등급). 회의에서 시작한 주제도 끝까지 같다.
@@ -181,7 +181,7 @@ async def create_meeting(
     if not lines:
         raise HTTPException(400, "글이 비어 있어요")
     prev = own_meeting(db, user, body.prev_id) if body.prev_id is not None else None
-    people = list(dict.fromkeys(p.strip() for p in body.people if p.strip()))
+    people = list(dict.fromkeys(p.strip() for p in body.people if p.strip())) or service.speakers(body.text)
 
     data = None
     if body.use_ai:
@@ -223,7 +223,12 @@ async def create_meeting(
     db.add(m)
     db.flush()
     for f in service.pick(data or {}, lines, body.held_on, people):
-        db.add(MeetingItem(meeting_id=m.id, kind=f.kind, text=f.text, quote=f.quote, who=f.who, due_on=f.due_on, source="ai"))
+        item = MeetingItem(meeting_id=m.id, kind=f.kind, text=f.text, quote=f.quote, who=f.who, due_on=f.due_on, source="ai")
+        db.add(item)
+        if f.kind == "todo":  # 말한 할 일은 바로 목록에 넣고, 틀린 것만 고치거나 지우게 한다
+            item.status = "todo"
+            db.flush()
+            db.add(Todo(user_id=user.id, meeting_id=m.id, item_id=item.id, text=f.text, who=f.who, due_on=f.due_on))
     db.commit()
     return meeting_out(db, m)
 
@@ -313,17 +318,6 @@ def add_item(meeting_id: int, body: MeetingItemIn, db: Session = Depends(get_db)
         raise HTTPException(400, "내용을 적어 주세요")
     # 직접 쓴 결론은 이미 확인한 것이다. 가정은 어떻게 할지 골라야 하므로 새 것으로 둔다
     db.add(MeetingItem(meeting_id=m.id, kind=body.kind, text=body.text.strip(), status="new" if body.kind == "assumption" else "ok"))
-    db.commit()
-    return meeting_out(db, m)
-
-
-@router.post("/meetings/{meeting_id}/confirm", response_model=MeetingOut)
-def confirm(meeting_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    """결론 확인을 마쳤다: 고치거나 빼지 않은 결론은 맞는 것으로 둔다."""
-    m = own_meeting(db, user, meeting_id)
-    for i in m.items:
-        if i.kind in ("decided", "open", "idea") and i.status == "new":
-            i.status = "ok"
     db.commit()
     return meeting_out(db, m)
 
@@ -435,6 +429,6 @@ def delete_todo(todo_id: int, db: Session = Depends(get_db), user: User = Depend
     t = own_todo(db, user, todo_id)
     item = db.get(MeetingItem, t.item_id) if t.item_id else None
     if item is not None and item.status == "todo":  # 할 일에서 빼면 다시 고를 수 있게
-        item.status = "new" if item.kind in ("todo", "assumption") else "ok"
+        item.status = {"todo": "dropped", "assumption": "new"}.get(item.kind, "ok")
     db.delete(t)
     db.commit()

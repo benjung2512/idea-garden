@@ -184,8 +184,6 @@ export const api = {
   /** 지난 회의에서 못 정한 것에 답하기 */
   carry: (id: number, b: { item_id: number; to: "decided" | "open" | "closed"; text?: string; match_id?: number }) => req<Meeting>("POST", `/meetings/${id}/carry`, b),
   undoCarry: (itemId: number) => req<Meeting>("DELETE", `/meeting-items/${itemId}/carry`),
-  /** 고치거나 빼지 않은 결론을 맞는 것으로 */
-  confirmMeeting: (id: number) => req<Meeting>("POST", `/meetings/${id}/confirm`),
   addMeetingItem: (id: number, kind: ItemKind, text: string) => req<Meeting>("POST", `/meetings/${id}/items`, { kind, text }),
   editMeetingItem: (itemId: number, b: { kind?: ItemKind; text?: string; status?: "new" | "ok" | "dropped" | "checked" | "skipped" }) =>
     req<Meeting>("PATCH", `/meeting-items/${itemId}`, b),
