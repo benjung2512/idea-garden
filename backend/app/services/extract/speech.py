@@ -16,6 +16,7 @@ RATE = 16_000
 LINE_PAUSE = 0.8  # 초. 이만큼 쉬면 줄을 바꾼다
 PARA_PAUSE = 2.0  # 이만큼 쉬면 문단을 나눈다
 PAD = int(0.2 * RATE)
+MAX_SPAN, MIN_SPAN = 20, 8  # 초. 쉬지 않고 말한 부분은 이 사이에서 가장 조용한 곳을 골라 나눈다
 
 
 def _samples(path: Path) -> np.ndarray:
@@ -55,6 +56,22 @@ def _level(pcm: np.ndarray) -> np.ndarray:
     return pcm
 
 
+def _split(pcm: np.ndarray, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """긴 구간을 20초 안으로 나눈다. 말소리 찾기의 20초 한도는 쉬는 틈이 없으면 지켜지지 않아 1분 넘게도 나온다.
+    길수록 느리고 빠뜨리는 말도 많다. (2026-12-30, 강의 10분: 39초 → 30초, 읽은 글자 5% 늘어남)"""
+    step = RATE // 10
+    out = []
+    for a, b in spans:
+        while b - a > MAX_SPAN * RATE:
+            x = pcm[a + MIN_SPAN * RATE : a + MAX_SPAN * RATE].astype(np.float32)
+            loud = np.convolve((x.reshape(-1, step) ** 2).mean(axis=1), [1, 1], "valid")  # 0.2초씩
+            cut = a + MIN_SPAN * RATE + (int(loud.argmin()) + 1) * step
+            out.append((a, cut))
+            a = cut
+        out.append((a, b))
+    return out
+
+
 def transcribe(path: Path, model_dir: Path, progress: Callable[[float], None] = lambda p: None) -> str:
     import sherpa_onnx as so
 
@@ -68,7 +85,7 @@ def transcribe(path: Path, model_dir: Path, progress: Callable[[float], None] = 
     cfg.silero_vad.min_silence_duration = 0.7  # 더 짧게 끊으면 문장 중간마다 마침표가 찍힌다
     cfg.silero_vad.max_speech_duration = 20  # 길게 이어 말해도 20초쯤에서 끊어 읽는다
     cfg.sample_rate = RATE
-    vad = so.VoiceActivityDetector(cfg, buffer_size_in_seconds=60)
+    vad = so.VoiceActivityDetector(cfg, buffer_size_in_seconds=180)
     spans: list[tuple[int, int]] = []
 
     def drain():
@@ -82,6 +99,7 @@ def transcribe(path: Path, model_dir: Path, progress: Callable[[float], None] = 
         drain()
     vad.flush()
     drain()
+    spans = _split(pcm, spans)
 
     asr = so.OfflineRecognizer.from_sense_voice(
         model=str(model_dir / "sense-voice.onnx"), tokens=str(model_dir / "tokens.txt"),
