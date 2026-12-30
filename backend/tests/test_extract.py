@@ -344,3 +344,17 @@ def test_pages_lose_running_lines_and_cover_becomes_title():
     text = join_pages(pages)
     assert text.startswith("# 빵집 계획서\n\n새벽에 여는 가게 · 2026년 12월\n\n## 1. 장\n\n본문 1\n\n## 2. 장") and "|" not in text
     assert join_pages(["첫 쪽 2024", "둘째 쪽 7"]) == "첫 쪽 2024\n\n둘째 쪽 7"
+
+
+def test_long_speech_is_cut_at_the_quietest_spot():
+    np = pytest.importorskip("numpy")
+    from app.services.extract.speech import RATE, _split
+
+    pcm = np.full(50 * RATE, 5000, np.int16)
+    pcm[15 * RATE : 15 * RATE + RATE // 2] = 10  # 15초쯤에 잠깐 조용하다
+    spans = _split(pcm, [(0, 3 * RATE), (4 * RATE, 50 * RATE)])
+    assert spans[0] == (0, 3 * RATE)  # 짧은 구간은 그대로
+    assert 15 <= spans[1][1] / RATE <= 15.5
+    assert all(b - a <= 20 * RATE for a, b in spans)
+    assert spans[1][0] == 4 * RATE and spans[-1][1] == 50 * RATE
+    assert all(x[1] == y[0] for x, y in zip(spans[1:], spans[2:]))  # 빠지는 소리가 없다
