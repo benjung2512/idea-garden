@@ -6,7 +6,7 @@ import pytest
 from app.core.db import get_db
 from app.llm.base import Provider, ProviderResult
 from app.llm.client import LLMClient, ModelsConfig
-from app.models import QuestionLog
+from app.models import Meeting, QuestionLog
 from app.services import meeting as service
 from tests.test_llm_client import PROMPT, Scripted, cfg
 
@@ -24,6 +24,12 @@ def logs(client):
 
 
 def make(client, auth, **body):
+    """회의를 넣고, 뒤에서 도는 정리까지 끝난 모습"""
+    r = post(client, auth, **body)
+    return client.get(f"/api/meetings/{r.json()['id']}", headers=auth) if r.status_code == 200 else r
+
+
+def post(client, auth, **body):
     return client.post("/api/meetings", json={"text": TALK, "held_on": "2026-12-30", "people": ["민지", "준호"], "told": True, **body}, headers=auth)
 
 
@@ -183,9 +189,11 @@ def test_paid_but_unusable_answer_is_counted(client, auth, logs):
     llm.providers = {"openai": Bad()}
     llm.config.tiers["meeting"] = [{"provider": "openai", "model": "gpt-6-luna"}]
     r = make(client, auth)
-    assert r.status_code == 503 and r.json()["detail"]["code"] == "ai_failed"
-    assert [q.question_type for q in logs()] == ["meeting_items_failed"]
-    assert llm.credit()[0] == pytest.approx(0.2)  # 두 번 부른 값
+    assert r.json()["state"] == "failed" and r.json()["items"] == []
+    m = client.post(f"/api/meetings/{r.json()['id']}/by-hand", headers=auth).json()  # 직접 적을 수 있다
+    assert m["state"] == "ready"
+    assert [q.question_type for q in logs() if q.target_type == "meeting"] == ["meeting_items_failed"]
+    assert sum(q.cost_estimate for q in logs() if q.target_type == "meeting") == pytest.approx(0.2)  # 두 번 부른 값
 
 
 def test_next_meeting_picks_up_what_was_left(client, auth):
@@ -294,3 +302,38 @@ def test_options_for_undecided(client, auth, logs):
 def test_options_filter():
     data = {"options": [{"kind": "decide", "text": "단톡방부터!", "why": ""}, {"kind": "x", "text": "ㄱ"}, {"kind": "do", "text": "물어본다", "why": None}, {"kind": "do", "text": "물어 본다", "why": ""}]}
     assert [o["text"] for o in service.options(data, ["단톡방 부터"])] == ["물어본다"]
+
+
+def test_answers_before_reading(client, auth):
+    r = post(client, auth).json()  # 정리를 기다리지 않고 바로 돌아온다
+    assert (r["state"], r["items"], r["mindmap_id"]) == ("reading", [], None)
+    m = client.get(f"/api/meetings/{r['id']}", headers=auth).json()
+    assert m["state"] == "ready" and m["items"] and m["mindmap_id"] and m["title"] == "(가짜) 회의"
+    assert make(client, auth, title="내 제목").json()["title"] == "내 제목"
+
+
+def test_reading_is_failed_after_restart(client, auth):
+    m = make(client, auth).json()
+    db = next(get_db())
+    db.get(Meeting, m["id"]).state = "reading"
+    db.commit()
+    db.close()
+    assert client.get(f"/api/meetings/{m['id']}", headers=auth).json()["state"] == "failed"
+    assert client.get("/api/meetings", headers=auth).json()[0]["state"] == "failed"
+
+
+async def test_meeting_calls_think_less_and_wait_longer(settings):
+    seen = []
+
+    class Look(Provider):
+        name = "openai"
+
+        async def complete(self, model, prompt, json_schema):
+            seen.append((prompt.effort, prompt.timeout))
+            return ProviderResult('{"a": 1}')
+
+    llm = LLMClient({"openai": Look()}, ModelsConfig.load(settings.config_dir / "models.yaml"), 20.0, lambda _p: 0.0)
+    await llm.generate(PROMPT, "meeting")
+    await llm.generate(PROMPT, "cheap")
+    assert seen == [("low", 90), (None, None)]
+    assert PROMPT.effort is None

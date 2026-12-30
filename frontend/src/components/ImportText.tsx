@@ -64,7 +64,7 @@ const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
  * 메모 글·녹음·AI 대화 문서·손글씨 사진을 글로 바꾸고, 확인하고 고친 글을 onText로 넘긴다.
  * onText가 true를 돌려주면 끝난 것으로 보고 확인하던 글을 지운다.
  */
-export default function ImportText({ onText, meeting }: { /** 회의: 중점 고르기와 글 확인 없이 바로 넘긴다. 글은 마인드맵 쪽과 따로 남긴다 */ meeting?: (text: string, spoken: boolean) => Promise<boolean>; onText?: (text: string, name: string | undefined, useAi: boolean, spoken: boolean, focuses: MapFocus[], focus: MapFocus | undefined) => Promise<boolean> }) {
+export default function ImportText({ onText, meeting, locked = false }: { /** 먼저 확인할 것이 남아 넣을 수 없다 */ locked?: boolean; /** 회의: 중점 고르기와 글 확인 없이 바로 넘긴다. 글은 마인드맵 쪽과 따로 남긴다 */ meeting?: (text: string, spoken: boolean) => Promise<boolean>; onText?: (text: string, name: string | undefined, useAi: boolean, spoken: boolean, focuses: MapFocus[], focus: MapFocus | undefined) => Promise<boolean> }) {
   const draftKey = meeting ? "meeting-draft" : "import-draft";
   const makeLabel = meeting ? "회의 정리하기" : "마인드맵으로 만들기";
   const [draft, setDraft] = useSaved<Draft | null>(draftKey, null);
@@ -271,7 +271,7 @@ export default function ImportText({ onText, meeting }: { /** 회의: 중점 고
         )}
         {aiChoice}
         {problem}
-        <button className="primary wide" disabled={!draft.text.trim()} onClick={() => send(draft.text, draft.name)}>
+        <button className="primary wide" disabled={locked || !draft.text.trim()} onClick={() => send(draft.text, draft.name)}>
           {makeLabel}
         </button>
         <div className="row">
@@ -305,10 +305,10 @@ export default function ImportText({ onText, meeting }: { /** 회의: 중점 고
       {aiChoice}
       {picker}
       <div className="row">
-        <button className="ghost" onClick={() => fileRef.current?.click()}>
-          파일 고르기
+        <button className={meeting ? "primary wide" : "ghost"} disabled={locked} onClick={() => fileRef.current?.click()}>
+          {!meeting ? "파일 고르기" : options?.audio ? "녹음이나 녹취록 고르기" : "녹취록 고르기"}
         </button>
-        <button className="link small" onClick={() => setPasting((p) => !p)}>
+        <button className="link small" disabled={locked} onClick={() => setPasting((p) => !p)}>
           {pasting ? "붙여넣기 닫기" : "글 붙여넣기"}
         </button>
       </div>

@@ -2058,3 +2058,114 @@ main {
   margin: 0;
   padding-left: var(--s-5);
 }
+
+/* 지금 볼 것 하나: 화면에서 이것만 강조색 테두리와 큰 글자를 쓴다 */
+.meet-head {
+  margin: var(--s-4) 0 var(--s-2);
+}
+.meet-now {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--s-3);
+  margin: var(--s-3) 0 var(--s-5);
+  padding: var(--s-5) var(--s-4) var(--s-4);
+  background: var(--paper);
+  border: 2px solid var(--action);
+  border-radius: var(--r-lg);
+}
+.meet-now h2 {
+  margin: 0;
+  font-size: var(--t-h2);
+  line-height: 1.4;
+}
+.meet-now > .link {
+  align-self: flex-start;
+}
+.meet-now .choice {
+  background: var(--soft);
+  border-color: var(--action);
+}
+.meet-badge {
+  align-self: flex-start;
+  padding: var(--s-1) var(--s-3);
+  border-radius: var(--r-btn);
+  background: var(--action);
+  color: var(--action-ink);
+  font-size: var(--t-small);
+  font-weight: 700;
+}
+.meet-why {
+  color: var(--action);
+  font-weight: 600;
+}
+.meet-section {
+  border-top: 1px solid var(--line);
+}
+.meet-section > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  min-height: 56px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+.meet-section > summary::-webkit-details-marker {
+  display: none;
+}
+.meet-section > summary::after {
+  content: "▾";
+  color: var(--muted);
+}
+.meet-section[open] > summary::after {
+  content: "▴";
+}
+.meet-section > summary span:first-child {
+  flex: 1;
+}
+.meet-section b {
+  color: var(--action);
+}
+.meet-section > .link {
+  margin-bottom: var(--s-3);
+}
+.meet-alert {
+  padding: 2px var(--s-2);
+  border-radius: var(--r-btn);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: var(--t-label);
+  font-weight: 600;
+}
+.meet-copy {
+  margin-top: var(--s-4);
+}
+.meet-wait {
+  height: 6px;
+  border-radius: var(--r-btn);
+  background: linear-gradient(90deg, var(--surface) 30%, var(--action) 50%, var(--surface) 70%) 0 0 / 200% 100%;
+  animation: meet-wait 1.6s linear infinite;
+}
+@keyframes meet-wait {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .meet-wait {
+    animation: none;
+  }
+}
+.meet-told.first {
+  padding: var(--s-3);
+  border-radius: var(--r-md);
+  background: var(--soft);
+}
+.meet-now .meet-extra {
+  margin-top: 0;
+}

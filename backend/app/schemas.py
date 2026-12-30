@@ -686,6 +686,7 @@ class MeetingSummary(BaseModel):
     decided: int
     open: int
     todos_left: int
+    state: Literal["reading", "ready", "failed"]
 
 
 class LeftItemOut(BaseModel):
@@ -730,6 +731,8 @@ class MeetingOut(BaseModel):
     title: str
     held_on: date
     people: list[str]
+    state: Literal["reading", "ready", "failed"]
+    prev_id: int | None
     mindmap_id: int | None
     items: list[MeetingItemOut]
     todos: list[TodoOut]

@@ -6,8 +6,9 @@
 """
 import asyncio
 import logging
+from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
@@ -49,7 +50,7 @@ router = APIRouter(tags=["meeting"])
 log = logging.getLogger("meeting")
 
 TIER = "meeting"
-NO_AI = "회의 내용을 읽을 AI를 쓸 수 없었어요. 잠시 뒤 다시 하거나, AI 없이 직접 정리할 수 있어요."
+READING: set[int] = set()  # 지금 뒤에서 읽고 있는 회의. 서버가 다시 켜지면 비므로, 남은 "읽는 중"은 실패로 본다
 NO_CREDIT_OPTIONS = "충전해 둔 AI 사용 금액을 다 써서 추천을 받을 수 없어요. 직접 적어 주세요."
 NO_CREDIT = "충전해 둔 AI 사용 금액을 다 썼어요. 더 충전하기 전까지는 AI 없이 직접 정리할 수 있어요."
 
@@ -84,6 +85,7 @@ def meeting_out(db: Session, m: Meeting) -> MeetingOut:
     db.refresh(m)
     out = MeetingOut.model_validate(m)
     out.mindmap_id = m.mindmap_id if map_of(db, m) else None
+    out.state = state_of(m)
     prev = db.get(Meeting, m.prev_id) if m.prev_id else None
     if prev is not None:
         out.before = leftovers(db, prev, m)
@@ -139,6 +141,10 @@ def release(db: Session, item: MeetingItem) -> None:
     old.status = "growing" if old.idea_id else "todo" if asks else "ok"
 
 
+def state_of(m: Meeting) -> str:
+    return "failed" if m.state == "reading" and m.id not in READING else m.state
+
+
 def budget_of(state: AppState) -> AiBudget:
     spent, credit, level = state.llm.credit()
     return AiBudget(spent_usd=round(spent, 4), credit_usd=credit, level=level)
@@ -165,7 +171,7 @@ def list_meetings(db: Session = Depends(get_db), user: User = Depends(current_us
             id=m.id, title=m.title, held_on=m.held_on,
             decided=sum(i.kind == "decided" and i.status != "dropped" for i in m.items),
             open=sum(i.kind == "open" and i.status in ("new", "ok", "skipped") for i in m.items),
-            todos_left=sum(t.done_at is None for t in m.todos),
+            todos_left=sum(t.done_at is None for t in m.todos), state=state_of(m),
         )
         for m in rows
     ]
@@ -173,7 +179,7 @@ def list_meetings(db: Session = Depends(get_db), user: User = Depends(current_us
 
 @router.post("/meetings", response_model=MeetingOut)
 async def create_meeting(
-    body: MeetingIn, db: Session = Depends(get_db), user: User = Depends(current_user), state: AppState = Depends(get_state),
+    body: MeetingIn, later: BackgroundTasks, db: Session = Depends(get_db), user: User = Depends(current_user), state: AppState = Depends(get_state),
 ):
     if not available(state):
         raise HTTPException(503, "이 서버에서는 회의를 정리할 수 없어요.")
@@ -185,21 +191,46 @@ async def create_meeting(
     prev = own_meeting(db, user, body.prev_id) if body.prev_id is not None else None
     people = list(dict.fromkeys(p.strip() for p in body.people if p.strip())) or service.speakers(body.text)
 
-    data = None
+    if body.use_ai and state.llm.credit()[2] == "out":
+        raise HTTPException(503, {"code": "no_credit", "message": NO_CREDIT})
+
+    title = " ".join((body.title or "").split())[:200]
+    m = Meeting(
+        user_id=user.id, title=title or f"{body.held_on.month}월 {body.held_on.day}일 회의", held_on=body.held_on, people=people,
+        prev_id=prev.id if prev else None, state="reading" if body.use_ai else "ready",
+    )
+    db.add(m)
+    db.flush()
     if body.use_ai:
-        if state.llm.credit()[2] == "out":
-            raise HTTPException(503, {"code": "no_credit", "message": NO_CREDIT})
+        READING.add(m.id)
+    db.commit()
+    # 정리와 마인드맵은 뒤에서 함께 돈다. 폰을 잠그거나 연결이 끊겨도 이어지고, 마인드맵을 기다리지 않는다
+    jobs = [(draw_map, state, user.id, m.id, body.text, body.spoken, body.use_ai)]
+    if body.use_ai:
+        jobs.append((read_items, state, user.id, m.id, lines, people, body.held_on, not title))
+    later.add_task(together, jobs)
+    return meeting_out(db, m)
+
+
+async def together(jobs: list[tuple]):
+    await asyncio.gather(*(job(*args) for job, *args in jobs))
+
+
+async def read_items(state: AppState, user_id: int, meeting_id: int, lines: list[str], people: list[str], held_on: date, name_it: bool):
+    db = next(get_db())
+    try:
+        data = None
         try:
             data, _ = await asyncio.wait_for(
                 generate_structured(
-                    db, state, user, "meeting_items", "meeting", 0,
+                    db, state, db.get(User, user_id), "meeting_items", "meeting", meeting_id,
                     {
-                        "held_on": body.held_on.isoformat(),
+                        "held_on": held_on.isoformat(),
                         "people": ", ".join(people) or "(모름)",
                         "lines": keywords.hide_private(service.numbered(lines)),
                     },
                     f"문장 {len(lines)}개",  # 회의 글은 기록에 남기지 않는다
-                    lambda d: service.check(d, lines, body.held_on, people),
+                    lambda d: service.check(d, lines, held_on, people),
                     tier=TIER, keep_output=False,
                 ),
                 timeout=state.settings.meeting_ai_wait_sec,
@@ -207,30 +238,56 @@ async def create_meeting(
         except Exception as e:  # noqa: BLE001  시간 초과 등
             log.warning("회의 항목 뽑기 실패: %s", type(e).__name__)
             db.rollback()
-        if data is None:
-            raise HTTPException(503, {"code": "ai_failed", "message": NO_AI})
+        db.expire_all()
+        m = db.get(Meeting, meeting_id)
+        if m is None or m.state != "reading":  # 기다리다 지웠거나 직접 적기로 했다
+            return
+        for f in service.pick(data or {}, lines, held_on, people):
+            item = MeetingItem(meeting_id=m.id, kind=f.kind, text=f.text, quote=f.quote, who=f.who, due_on=f.due_on, source="ai")
+            db.add(item)
+            if f.kind == "todo":  # 말한 할 일은 바로 목록에 넣고, 틀린 것만 고치거나 지우게 한다
+                item.status = "todo"
+                db.flush()
+                db.add(Todo(user_id=user_id, meeting_id=m.id, item_id=item.id, text=f.text, who=f.who, due_on=f.due_on))
+        named = " ".join(str((data or {}).get("title") or "").split())[:200]
+        if name_it and named:
+            m.title = named
+        m.state = "failed" if data is None else "ready"
+        db.commit()
+    finally:
+        READING.discard(meeting_id)
+        db.close()
 
-    title = " ".join((body.title or (data or {}).get("title") or "").split())[:200]
-    m = Meeting(user_id=user.id, title=title or f"{body.held_on.month}월 {body.held_on.day}일 회의", held_on=body.held_on, people=people, prev_id=prev.id if prev else None)
-    # 마인드맵을 못 만들어도 회의 정리는 이어진다
+
+async def draw_map(state: AppState, user_id: int, meeting_id: int, text: str, spoken: bool, use_ai: bool):
+    """마인드맵을 못 만들어도 회의 정리에는 지장이 없다."""
+    db = next(get_db())
     try:
-        tree = await mindmaps.read_text(MindmapFileIn(text=body.text, spoken=body.spoken), user, state)
-        qlogs = (await mindmaps.name_with_ai(db, state, user, tree, "", False, body.spoken, TIER))[1] if body.use_ai else []
+        user = db.get(User, user_id)
+        tree = await mindmaps.read_text(MindmapFileIn(text=text, spoken=spoken), user, state)
+        qlogs = (await mindmaps.name_with_ai(db, state, user, tree, "", False, spoken, TIER))[1] if use_ai else []
+        db.expire_all()
+        m = db.get(Meeting, meeting_id)
+        if m is None or m.mindmap_id is not None:  # 그사이 지웠거나, 못 정한 것을 키우며 새 맵이 생겼다
+            return
         made = mindmaps.save_tree(db, user, tree, None, from_meeting=True)
         for q in qlogs:
             q.target_id = made.id
         m.mindmap_id = made.id
+        db.commit()
     except HTTPException as e:
         log.info("회의 마인드맵 건너뜀: %s", e.detail)
-    db.add(m)
-    db.flush()
-    for f in service.pick(data or {}, lines, body.held_on, people):
-        item = MeetingItem(meeting_id=m.id, kind=f.kind, text=f.text, quote=f.quote, who=f.who, due_on=f.due_on, source="ai")
-        db.add(item)
-        if f.kind == "todo":  # 말한 할 일은 바로 목록에 넣고, 틀린 것만 고치거나 지우게 한다
-            item.status = "todo"
-            db.flush()
-            db.add(Todo(user_id=user.id, meeting_id=m.id, item_id=item.id, text=f.text, who=f.who, due_on=f.due_on))
+    except Exception as e:  # noqa: BLE001
+        log.warning("회의 마인드맵 실패: %s", type(e).__name__)
+    finally:
+        db.close()
+
+
+@router.post("/meetings/{meeting_id}/by-hand", response_model=MeetingOut)
+def by_hand(meeting_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """AI가 읽지 못했거나 기다리기 싫을 때: 빈 회의로 열어 직접 적는다."""
+    m = own_meeting(db, user, meeting_id)
+    m.state = "ready"
     db.commit()
     return meeting_out(db, m)
 
@@ -372,7 +429,7 @@ async def suggest(
                 lambda d: None if len(service.options(d, shown)) >= 2 else "고를 추천이 모자람",
                 tier=TIER, keep_output=False,
             ),
-            timeout=state.settings.meeting_ai_wait_sec,
+            timeout=state.settings.meeting_options_wait_sec,
         )
     except Exception as e:  # noqa: BLE001  시간 초과 등
         log.warning("회의 추천 실패: %s", type(e).__name__)

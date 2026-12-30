@@ -447,6 +447,7 @@ class Meeting(Base):
     people: Mapped[list] = mapped_column(JSON, default=list)  # 참석자 이름
     mindmap_id: Mapped[int | None] = mapped_column(ForeignKey("mindmaps.id", ondelete="SET NULL"), nullable=True)
     prev_id: Mapped[int | None] = mapped_column(ForeignKey("meetings.id", ondelete="SET NULL"), nullable=True)  # 이어지는 지난 회의
+    state: Mapped[str] = mapped_column(String(10), default="ready")  # reading(읽는 중) | ready | failed(AI가 읽지 못함)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     items: Mapped[list["MeetingItem"]] = relationship(cascade="all, delete-orphan", order_by="MeetingItem.id")
