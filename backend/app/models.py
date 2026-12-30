@@ -3,11 +3,12 @@
 나머지(evaluations, problem_definitions, solutions ...)는 해당 단계에 들어갈 때 추가한다.
 모든 사용자 작성물은 원문을 그대로 남긴다.
 """
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from sqlalchemy import (
     JSON,
     Boolean,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -83,6 +84,8 @@ class Idea(Base):
     # 다른 주제를 키우다 "방금 떠오른 아이디어"로 적은 기록이면 그 주제와 단계
     origin_idea_id: Mapped[int | None] = mapped_column(ForeignKey("ideas.id"), nullable=True)
     origin_stage: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # 회의에서 나온 주제. 여기서 나온 글은 유료 AI(OpenAI)로만 보낸다 (services/questions.py)
+    from_meeting: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -379,6 +382,7 @@ class Mindmap(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     origin: Mapped[str] = mapped_column(String(10), default="user")  # user | file
     file_name: Mapped[str | None] = mapped_column(String(200))
+    from_meeting: Mapped[bool] = mapped_column(Boolean, default=False)  # 회의 글로 만든 맵
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     nodes: Mapped[list["MindmapNode"]] = relationship(
@@ -425,4 +429,66 @@ class MindmapEdit(Base):
     kind: Mapped[str] = mapped_column(String(10))  # add | edit | move | delete
     # add면 [{"id"}], edit·move면 바꾸기 전 가지 하나, delete면 지운 가지 전부(위 가지가 먼저)
     nodes: Mapped[list] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# ---------------- 회의 (녹음·녹취록 → 결론 확인 → 가정 → 더블 다이아몬드 → 할 일) ----------------
+
+
+class Meeting(Base):
+    """회의 하나. 녹음과 전체 글은 저장하지 않고, 항목마다 근거가 된 말과 마인드맵만 남긴다."""
+
+    __tablename__ = "meetings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    held_on: Mapped[date] = mapped_column(Date)
+    people: Mapped[list] = mapped_column(JSON, default=list)  # 참석자 이름
+    mindmap_id: Mapped[int | None] = mapped_column(ForeignKey("mindmaps.id", ondelete="SET NULL"), nullable=True)
+    prev_id: Mapped[int | None] = mapped_column(ForeignKey("meetings.id", ondelete="SET NULL"), nullable=True)  # 이어지는 지난 회의
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    items: Mapped[list["MeetingItem"]] = relationship(cascade="all, delete-orphan", order_by="MeetingItem.id")
+    todos: Mapped[list["Todo"]] = relationship(cascade="all, delete-orphan", order_by="Todo.id")
+
+
+class MeetingItem(Base):
+    """회의에서 뽑은 것 하나. AI는 후보만 내고, 확정(status)은 사용자가 한다."""
+
+    __tablename__ = "meeting_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    meeting_id: Mapped[int] = mapped_column(ForeignKey("meetings.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(12))  # decided | open | assumption | todo | idea
+    text: Mapped[str] = mapped_column(Text)
+    quote: Mapped[str | None] = mapped_column(Text)  # 회의에서 실제로 한 말
+    who: Mapped[str | None] = mapped_column(String(40))  # 할 일일 때: 회의에서 말한 담당자
+    due_on: Mapped[date | None] = mapped_column(Date)
+    # new(아직 안 봄) | ok(맞아요) | dropped(빼기) | checked(가정: 이미 확인함) | skipped(넘어가기·나중에)
+    # | todo(할 일로 남김) | growing(더블 다이아몬드로 보냄)
+    # 다음 회의에서 다룬 못 정한 것: settled(정해짐) | carried(또 못 정해서 넘김) | closed(필요 없어짐)
+    status: Mapped[str] = mapped_column(String(10), default="new")
+    source: Mapped[str] = mapped_column(String(10), default="user")  # ai | user(직접 쓰거나 고침) | carry(지난 회의에서 넘어옴)
+    idea_id: Mapped[int | None] = mapped_column(ForeignKey("ideas.id", ondelete="SET NULL"), nullable=True)
+    asked: Mapped[str | None] = mapped_column(Text)  # 정한 것이면, 정하기 전에 못 정한 것으로 적혀 있던 글
+    options: Mapped[list] = mapped_column(JSON, default=list)  # 못 정한 것에 AI가 낸 추천 [{kind, text, why}]
+    # 지난 회의의 못 정한 것에 답한 항목이면 그 항목
+    from_item_id: Mapped[int | None] = mapped_column(ForeignKey("meeting_items.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Todo(Base):
+    """다음까지 할 일."""
+
+    __tablename__ = "todos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    meeting_id: Mapped[int] = mapped_column(ForeignKey("meetings.id", ondelete="CASCADE"), index=True)
+    item_id: Mapped[int | None] = mapped_column(ForeignKey("meeting_items.id", ondelete="SET NULL"), nullable=True)
+    text: Mapped[str] = mapped_column(Text)
+    who: Mapped[str | None] = mapped_column(String(40))
+    due_on: Mapped[date | None] = mapped_column(Date)
+    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

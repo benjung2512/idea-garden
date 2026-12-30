@@ -23,6 +23,14 @@ import type {
   MapProblems,
   Mindmap,
   MindmapSummary,
+  Meeting,
+  MeetingItem,
+  ItemOption,
+  Leftovers,
+  MeetingOptions,
+  MeetingSummary,
+  ItemKind,
+  Todo,
   Hint,
   OneLineCard,
   Question,
@@ -165,6 +173,29 @@ export const api = {
     req<MapProblems>("POST", `/mindmaps/${id}/problems`, b),
   startFromMap: (id: number, b: { node_id: number; keep_ids: number[]; to: "discover" | "develop"; hmw_text?: string; who?: string }) =>
     req<{ idea: Idea; definition_id: number | null }>("POST", `/mindmaps/${id}/start`, b),
+
+  // 회의: 항목 뽑기 → 결론 확인 → 가정 → 더블 다이아몬드 → 할 일
+  meetingOptions: () => req<MeetingOptions>("GET", "/meetings/options"),
+  meetings: () => req<MeetingSummary[]>("GET", "/meetings"),
+  meeting: (id: number) => req<Meeting>("GET", `/meetings/${id}`),
+  createMeeting: (b: { text: string; title?: string; held_on: string; people: string[]; told: boolean; spoken: boolean; use_ai: boolean; prev_id?: number }) =>
+    req<Meeting>("POST", "/meetings", b),
+  deleteMeeting: (id: number) => req<void>("DELETE", `/meetings/${id}`),
+  leftovers: (id: number) => req<Leftovers>("GET", `/meetings/${id}/leftovers`),
+  /** 지난 회의에서 못 정한 것에 답하기 */
+  carry: (id: number, b: { item_id: number; to: "decided" | "open" | "closed"; text?: string; match_id?: number }) => req<Meeting>("POST", `/meetings/${id}/carry`, b),
+  undoCarry: (itemId: number) => req<Meeting>("DELETE", `/meeting-items/${itemId}/carry`),
+  addMeetingItem: (id: number, kind: ItemKind, text: string) => req<Meeting>("POST", `/meetings/${id}/items`, { kind, text }),
+  editMeetingItem: (itemId: number, b: { kind?: ItemKind; text?: string; status?: "new" | "ok" | "dropped" | "checked" | "skipped" }) =>
+    req<Meeting>("PATCH", `/meeting-items/${itemId}`, b),
+  /** 못 정한 것에 고를 수 있는 답 3개. more면 새로 받는다 */
+  suggestOptions: (itemId: number, more = false) => req<ItemOption[]>("POST", `/meeting-items/${itemId}/options${more ? "?more=true" : ""}`),
+  startMeetingItem: (itemId: number, b: { to: "discover" | "develop"; hmw_text?: string }) =>
+    req<{ idea: Idea; definition_id: number | null }>("POST", `/meeting-items/${itemId}/start`, b),
+  addTodo: (id: number, b: { text: string; who?: string | null; due_on?: string | null; item_id?: number }) => req<Meeting>("POST", `/meetings/${id}/todos`, b),
+  editTodo: (todoId: number, b: { text?: string; who?: string | null; due_on?: string | null; done?: boolean }) => req<Todo>("PATCH", `/todos/${todoId}`, b),
+  deleteTodo: (todoId: number) => req<void>("DELETE", `/todos/${todoId}`),
+  openTodos: () => req<{ todo: Todo; meeting_title: string }[]>("GET", "/todos/open"),
 
   // Discover (키우는 주제 안에서 발산)
   cards: (ideaId: number) => req<Card[]>("GET", `/ideas/${ideaId}/cards`),

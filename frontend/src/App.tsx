@@ -4,11 +4,12 @@ import Login from "./screens/Login";
 import Notes from "./screens/Notes";
 import Journeys from "./screens/Journeys";
 import Mindmaps from "./screens/Mindmaps";
+import Meetings from "./screens/Meetings";
 import SparkButton from "./components/SparkButton";
 import { clearSaved } from "./resume";
 import type { Idea, Stage } from "./types";
 
-type Tab = "notes" | "map" | "grow";
+type Tab = "meet" | "notes" | "map" | "grow";
 
 export default function App() {
   const [nickname, setNickname] = useState<string | null>(null);
@@ -16,6 +17,7 @@ export default function App() {
   const [tab, setTab] = useState<Tab>("notes");
   const [growing, setGrowing] = useState<Idea | null>(null); // 키우기 탭에서 열어 둔 기록
   const [mapId, setMapId] = useState<number | null>(null); // 마인드맵 탭에서 연 맵. 기기에 남기지 않아 탭은 늘 첫 화면부터 연다
+  const [meetId, setMeetId] = useState<number | null>(null); // 회의 탭에서 연 회의
   const [stage, setStage] = useState<Stage | null>(null); // 키우는 주제의 지금 단계 (떠오른 아이디어 출처)
   const [limitHit, setLimitHit] = useState(false); // 체험판: 하루 질문 한도에 닿음
   const [memoRev, setMemoRev] = useState(0); // 생각 메모가 바뀔 때마다 올려, 열린 단계의 카드를 다시 읽는다
@@ -67,6 +69,7 @@ export default function App() {
           onClick={async () => {
             auth.clear();
             setMapId(null);
+            setMeetId(null);
             clearSaved();
             if (IS_DEMO) (await import("./demo/mockApi")).demoReset(); // 체험판은 나갈 때 기록을 지운다
             setNickname(null);
@@ -92,6 +95,22 @@ export default function App() {
         </div>
       )}
       <main key={refresh}>
+        {tab === "meet" && (
+          <Meetings
+            openId={meetId}
+            onOpen={setMeetId}
+            onStart={(idea) => {
+              setGrowing(idea);
+              setTab("grow");
+              window.scrollTo({ top: 0 });
+            }}
+            onMap={(id) => {
+              setMapId(id);
+              setTab("map");
+              window.scrollTo({ top: 0 });
+            }}
+          />
+        )}
         {tab === "notes" && (
           <Notes
             onGrow={(idea) => {
@@ -122,6 +141,15 @@ export default function App() {
         {tab === "grow" && <Journeys key={growing?.id ?? 0} open={growing} onOpen={setGrowing} onStage={setStage} memoRev={memoRev} />}
       </main>
       <nav className="tabs">
+        <button
+          className={tab === "meet" ? "on" : ""}
+          onClick={() => {
+            if (tab === "meet") setMeetId(null); // 다시 누르면 목록으로. 더블 다이아몬드에 다녀오면 보던 회의가 그대로 있다
+            setTab("meet");
+          }}
+        >
+          회의
+        </button>
         <button className={tab === "notes" ? "on" : ""} onClick={() => setTab("notes")}>
           기록하기
         </button>

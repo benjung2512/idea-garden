@@ -307,3 +307,74 @@ export interface ExtractJob {
   note: string | null;
   error: string | null;
 }
+
+// ---------------- 회의 ----------------
+export type ItemKind = "decided" | "open" | "assumption" | "todo" | "idea";
+/** 못 정한 것에 AI가 낸 추천: 고르면 정한 것(decide)이나 할 일(do)이 된다 */
+export interface ItemOption {
+  kind: "decide" | "do";
+  text: string;
+  why: string;
+}
+export interface MeetingItem {
+  id: number;
+  kind: ItemKind;
+  text: string;
+  /** 회의에서 실제로 한 말 */
+  quote: string | null;
+  who: string | null;
+  due_on: string | null;
+  status: "new" | "ok" | "dropped" | "checked" | "skipped" | "todo" | "growing" | "settled" | "carried" | "closed";
+  source: "ai" | "user" | "carry";
+  idea_id: number | null;
+  from_item_id: number | null;
+  /** 정한 것이면, 정하기 전에 못 정한 것으로 적혀 있던 글 */
+  asked: string | null;
+  options: ItemOption[];
+}
+export interface Todo {
+  id: number;
+  meeting_id: number;
+  item_id: number | null;
+  text: string;
+  who: string | null;
+  due_on: string | null;
+  done_at: string | null;
+}
+export interface MeetingSummary {
+  id: number;
+  title: string;
+  held_on: string;
+  decided: number;
+  open: number;
+  todos_left: number;
+}
+export interface Meeting {
+  id: number;
+  title: string;
+  held_on: string;
+  people: string[];
+  mindmap_id: number | null;
+  items: MeetingItem[];
+  todos: Todo[];
+  before: Leftovers | null;
+}
+/** 지난 회의에서 남은 것 (이어진 앞 회의 전부에서 모은다) */
+export interface Leftovers {
+  title: string;
+  held_on: string;
+  opens: { item: MeetingItem; meeting_title: string }[];
+  todos: { todo: Todo; meeting_title: string }[];
+  answered: { item_id: number; was: string; result: "decided" | "open" | "closed"; text: string }[];
+}
+/** 충전한 OpenAI 금액을 얼마나 썼나 */
+export interface AiBudget {
+  spent_usd: number;
+  credit_usd: number;
+  level: "ok" | "near" | "out";
+}
+export interface MeetingOptions {
+  available: boolean;
+  ai: boolean;
+  budget: AiBudget;
+}

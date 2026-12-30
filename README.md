@@ -79,6 +79,10 @@ python -m scripts.embed_benchmark     # 0단계: CPU에서 문장 하나당 속�
 ```
 그다음 `.env`에서 `EMBEDDER=e5`. 서버 시작 시 모델을 한 번만 로드합니다(첫 실행 때 Hugging Face에서 내려받음).
 
+회의 기능은 회의 글을 OpenAI로만 보냅니다(무료 Gemini로는 보내지 않음). `OPENAI_CREDIT_USD`(기본 5)는 지금까지 충전한 크레딧의 합계입니다.
+앱이 쓴 돈의 누적이 80%에 이르면 회의 탭에 알리고, 다 쓰면 OpenAI 호출을 멈춥니다. 다시 충전하면 GitHub 저장소 변수 `OPENAI_CREDIT_USD`를 새 합계로 올립니다.
+앱 밖에서 쓴 돈은 세지 못하므로 OpenAI 콘솔에서 자동 충전을 끄고 지출 알림과 한도도 따로 걸어 두세요.
+
 ### 마인드맵 자동 생성 모델 켜기
 
 ```bash

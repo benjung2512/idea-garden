@@ -25,6 +25,16 @@ routes:
     tier: cheap
     prompt: map_problems
 
+  # ---- 회의 ----
+  meeting_items:     # 회의 글에서 정한 것·못 정한 것·가정·할 일·아이디어 뽑기. 회의 하나에 한 번
+    stage: meeting
+    tier: meeting
+    prompt: meeting_items
+  meeting_options:   # 못 정한 것 하나에 고를 수 있는 답 3개. 그 줄을 펼칠 때 한 번
+    stage: meeting
+    tier: meeting
+    prompt: meeting_options
+
   # ---- Discover ----
   solution_detect:   # 해결책형 입력 감지. 라벨 200~300개를 모은 뒤 light 분류기로 교체
     stage: discover

@@ -12,12 +12,31 @@ from sqlalchemy.orm import Session
 
 from app.deps import AppState
 from app.llm.client import AllProvidersFailed
-from app.models import QuestionLog, User
+from app.models import Cluster, Idea, Mindmap, ProblemCard, ProblemDefinition, QuestionLog, Solution, User
 
 log = logging.getLogger("questions")
 
 # "답을 주지 않는다" 규칙의 간단 점검. 정교한 판별은 로그가 쌓인 뒤 다시 본다.
 _ANSWER_PATTERNS = re.compile(r"(해결책은|방법은 .*입니다|추천합니다|만들어 보세요|하면 됩니다|해 보세요)")
+
+
+def is_from_meeting(db: Session, target_type: str, target_id: int) -> bool:
+    """이 질문이 다루는 글이 회의에서 나왔나."""
+    row = db.get({"solution": Solution, "definition": ProblemDefinition, "cluster": Cluster, "cluster_set": Cluster, "card": ProblemCard, "idea": Idea, "mindmap": Mindmap}[target_type], target_id)
+    if isinstance(row, Solution):
+        row = db.get(ProblemDefinition, row.definition_id)
+    if isinstance(row, ProblemDefinition):
+        row = db.get(Cluster, row.cluster_id)
+    if isinstance(row, (Cluster, ProblemCard)):
+        row = db.get(Idea, row.idea_id) if row.idea_id else None
+    return row is not None and row.from_meeting
+
+
+def tier_for(db: Session, tier: str, target_type: str, target_id: int) -> str:
+    """회의에서 나온 글은 입력을 학습에 쓰는 무료 AI로 보내지 않는다 (2026-12-30 사용자 결정: OpenAI로)."""
+    if not is_from_meeting(db, target_type, target_id):
+        return tier
+    return "meeting_premium" if tier == "premium" else "meeting"
 
 
 @dataclass
@@ -74,6 +93,7 @@ async def ask(
     prompt = state.prompts.build(route.prompt, **variables)
 
     reason_parts = [route.reason]
+    tier = tier_for(db, route.tier, target_type, target_id)
     data: dict | None = None
     provider, model = "fixed", "fixed_questions"
     tokens_in = tokens_out = 0
@@ -84,7 +104,7 @@ async def ask(
         reason_parts.append("→ 여는 질문")
     for attempt in (1, 2) if not opener else ():  # 검증 실패 시 한 번 더
         try:
-            res = await state.llm.generate(prompt, route.tier, spec.output_schema)
+            res = await state.llm.generate(prompt, tier, spec.output_schema)
         except AllProvidersFailed as e:
             reason_parts += e.notes
             break
@@ -141,56 +161,70 @@ async def generate_structured(
     variables: dict,
     context_summary: str,
     validator: Callable[[dict], str | None],
+    tier: str | None = None,
+    keep_output: bool = True,
 ) -> tuple[dict | None, QuestionLog | None]:
     """질문이 아닌 구조화 출력 (판별, 평가 점수, 문제 정의 초안, 가정, 한 문장 카드 ...).
 
     검증 실패 시 한 번 더 부르고, 그래도 안 되면 (None, None)을 돌려준다 → 화면은 사용자 직접 작성으로.
+    tier를 주면 라우팅 표 대신 그 등급으로 부른다. keep_output=False면 AI가 돌려준 글을 기록에 남기지 않는다(회의).
     성공하면 question_logs에 question_text="" 로 남긴다 (하루 질문 한도에는 세지 않음).
     """
     route = state.router.route(question_type)
     spec = state.prompts.get(route.prompt)
     prompt = state.prompts.build(route.prompt, **variables)
+    tier = tier or tier_for(db, route.tier, target_type, target_id)
+    if tier.startswith("meeting") and target_type == "mindmap":
+        keep_output = False  # 회의 글에서 뽑은 문장은 맵에만 둔다. 맵을 지우면 함께 없어지게
     notes = [route.reason]
     tokens_in = tokens_out = 0
     cost = 0.0
+    good = last = None
     for attempt in (1, 2):
         try:
-            res = await state.llm.generate(prompt, route.tier, spec.output_schema)
+            res = await state.llm.generate(prompt, tier, spec.output_schema)
         except AllProvidersFailed as e:
+            notes += e.notes
             log.info("%s 실패: %s", question_type, e.notes)
-            return None, None
+            break
         notes += res.route_notes
         tokens_in += res.tokens_in
         tokens_out += res.tokens_out
         cost += res.cost_estimate
+        last = res
         problem = validator(res.data)
         if problem is None:
-            qlog = QuestionLog(
-                user_id=user.id,
-                stage=route.stage,
-                question_type=question_type,
-                target_type=target_type,
-                target_id=target_id,
-                context_summary=context_summary,
-                prompt_id=spec.id,
-                prompt_version=spec.version,
-                model_provider=res.provider,
-                model_name=res.model,
-                route_reason=" | ".join(notes),
-                question_text="",
-                reason_text=res.data.get("reason") if isinstance(res.data.get("reason"), str) else None,
-                raw_output=res.data,
-                tokens_in=tokens_in,
-                tokens_out=tokens_out,
-                cost_estimate=cost,
-            )
-            db.add(qlog)
-            db.commit()
-            db.refresh(qlog)
-            return res.data, qlog
+            good = res.data
+            break
         notes.append(f"검증 실패({attempt}): {problem}")
-    log.info("%s 검증 실패: %s", question_type, notes)
-    return None, None
+        log.info("%s 검증 실패: %s", question_type, problem)
+    if good is None and not cost:
+        return None, None
+    # 쓸 수 없는 답이어도 돈이 나갔으면 남긴다. 그래야 충전액을 얼마나 썼는지가 맞는다
+    reason = good.get("reason") if good else None
+    qlog = QuestionLog(
+        user_id=user.id,
+        stage=route.stage,
+        question_type=question_type if good else f"{question_type}_failed",
+        target_type=target_type,
+        target_id=target_id,
+        context_summary=context_summary,
+        prompt_id=spec.id,
+        prompt_version=spec.version,
+        model_provider=last.provider,
+        model_name=last.model,
+        route_reason=" | ".join(notes),
+        question_text="",
+        reason_text=reason if isinstance(reason, str) and keep_output else None,
+        raw_output=good if keep_output else None,
+        tokens_in=tokens_in,
+        tokens_out=tokens_out,
+        cost_estimate=cost,
+    )
+    db.add(qlog)
+    db.commit()
+    db.refresh(qlog)
+    return (good, qlog) if good else (None, None)
 
 
 def _validate_solution_detect(data: dict) -> str | None:
@@ -260,13 +294,14 @@ async def ask_card_set(
     route = state.router.route(question_type)
     spec = state.prompts.get(route.prompt)
     prompt = state.prompts.build(route.prompt, **variables)
+    tier = tier_for(db, route.tier, "definition", definition_id)
     notes = [route.reason]
     by_type: dict[str, str] = {}
     provider, model = "fixed", "fixed_questions"
     tokens_in = tokens_out = 0
     cost = 0.0
     try:
-        res = await state.llm.generate(prompt, route.tier, spec.output_schema)
+        res = await state.llm.generate(prompt, tier, spec.output_schema)
         notes += res.route_notes
         provider, model = res.provider, res.model
         tokens_in, tokens_out, cost = res.tokens_in, res.tokens_out, res.cost_estimate

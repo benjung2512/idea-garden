@@ -53,6 +53,17 @@ class FakeProvider(Provider):
         elif pid == "map_problems":
             names = [t.split(" / ")[0] for t in re.findall(r"^- (.+)$", prompt.user, re.MULTILINE)][:3]
             out = {"about": f"(가짜) {names[0][:60]} 이야기예요." if names else "", "problems": [{"hmw": f"어떻게 하면 (가짜) {n[:40]} 때문에 겪는 어려움을 줄일 수 있을까?", "who": ""} for n in names]}
+        elif pid == "meeting_items":
+            lines = re.findall(r"^\[(\d+)\] (.+)$", prompt.user, re.MULTILINE)
+            marks = (("todo", ("할게", "올게", "볼게")), ("decided", ("그렇게 하자", "하기로")), ("open", ("어떻게 하지", "?")), ("assumption", ("거야", "겠지")))
+            out = {"title": "(가짜) 회의", "items": []}
+            for n, t in lines:
+                kind = next((k for k, words in marks if any(w in t for w in words)), None)
+                if kind:
+                    out["items"].append({"kind": kind, "text": t[:80], "lines": [int(n)], "who": "", "due_on": ""})
+        elif pid == "meeting_options":
+            n = random.randint(1, 999)
+            out = {"options": [{"kind": k, "text": f"(가짜 {n}) {t}", "why": "가짜 응답"} for k, t in (("decide", "동아리 단톡방부터 알린다"), ("decide", "포스터를 붙인다"), ("do", "다른 팀은 어떻게 했는지 물어본다"))]}
         elif pid == "assumptions":
             out = {"assumptions": ["(가짜) 사람들이 이 문제를 자주 겪는다", "(가짜) 사람들이 기꺼이 써 본다", "(가짜) 적은 비용으로 만들 수 있다"]}
         elif pid == "one_line_card":

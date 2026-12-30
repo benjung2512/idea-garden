@@ -187,7 +187,7 @@ def idea_for(db: Session, state: AppState, user: User, n: MindmapNode) -> Idea:
     """이 가지에 이어진 기록. 없으면 가지의 글로 하나 남긴다."""
     idea = db.get(Idea, n.idea_id) if n.idea_id else None
     if idea is None:
-        idea = Idea(user_id=user.id, raw_text=n.text)
+        idea = Idea(user_id=user.id, raw_text=n.text, from_meeting=n.mindmap.from_meeting)
         db.add(idea)
         db.flush()
         n.idea_id = idea.id
@@ -226,14 +226,14 @@ def create_map(body: MindmapIn, db: Session = Depends(get_db), user: User = Depe
         idea, text = None, body.text.strip()
     else:
         raise HTTPException(400, "중심에 둘 생각을 적어 주세요")
-    m = Mindmap(user_id=user.id, origin="user")
+    m = Mindmap(user_id=user.id, origin="user", from_meeting=idea is not None and idea.from_meeting)
     m.nodes.append(MindmapNode(text=text, source="user", idea_id=idea.id if idea else None))
     db.add(m)
     db.commit()
     return map_out(db, m)
 
 
-async def name_with_ai(db: Session, state: AppState, user: User, tree: Node, focus: str, themed: bool, spoken: bool) -> tuple[bool, list[QuestionLog]]:
+async def name_with_ai(db: Session, state: AppState, user: User, tree: Node, focus: str, themed: bool, spoken: bool, tier: str | None = None) -> tuple[bool, list[QuestionLog]]:
     """묶어 둔 가지에 핵심 키워드를 붙인다. 실패해도 마인드맵은 원문에서 줄인 이름으로 만든다."""
     try:
         data, qlog = await asyncio.wait_for(
@@ -246,7 +246,7 @@ async def name_with_ai(db: Session, state: AppState, user: User, tree: Node, foc
                     "outline": keywords.outline(tree),
                 },
                 f"가지 {len(keywords.branches(tree))}개",  # 넣은 글은 기록에 남기지 않는다
-                keywords.check,
+                keywords.check, tier=tier, keep_output=tier is None,
             ),
             timeout=state.settings.mindmap_ai_wait_sec,
         )
@@ -256,10 +256,10 @@ async def name_with_ai(db: Session, state: AppState, user: User, tree: Node, foc
         log.warning("마인드맵 키워드 실패: %s", type(e).__name__)
         db.rollback()
         return False, []
-    return True, [q for q in (qlog, await shorten_with_ai(db, state, user, tree, themed, spoken)) if q]
+    return True, [q for q in (qlog, await shorten_with_ai(db, state, user, tree, themed, spoken, tier)) if q]
 
 
-async def shorten_with_ai(db: Session, state: AppState, user: User, tree: Node, themed: bool, spoken: bool) -> QuestionLog | None:
+async def shorten_with_ai(db: Session, state: AppState, user: User, tree: Node, themed: bool, spoken: bool, tier: str | None = None) -> QuestionLog | None:
     """그러고도 문장으로 남은 가지만 모아 한 번 더 키워드로 줄인다. 실패하면 문장 그대로 둔다."""
     left = keywords.wordy(tree, themed)
     if not left:
@@ -274,7 +274,7 @@ async def shorten_with_ai(db: Session, state: AppState, user: User, tree: Node, 
                     "used": keywords.hide_private(" / ".join(n.title for k, n in keywords.branches(tree).items() if k not in left)) or "(없음)",
                     "outline": keywords.outline(tree, left),
                 },
-                f"가지 {len(left)}개", keywords.check,
+                f"가지 {len(left)}개", keywords.check, tier=tier, keep_output=tier is None,
             ),
             timeout=state.settings.mindmap_shorten_wait_sec,
         )
@@ -329,6 +329,25 @@ async def find_focuses(
     return {"focuses": keywords.focuses(tree, data, near)}
 
 
+def save_tree(db: Session, user: User, tree: Node, file_name: str | None, from_meeting: bool = False) -> Mindmap:
+    m = Mindmap(user_id=user.id, origin="file", file_name=file_name, from_meeting=from_meeting)
+    db.add(m)
+    db.flush()
+
+    def add(n: Node, parent_id: int | None, position: int):
+        row = MindmapNode(
+            mindmap_id=m.id, parent_id=parent_id, position=position, text=n.title[:NODE_TEXT_MAX],
+            note=n.units[0] if n.units else None, source=n.who,
+        )
+        db.add(row)
+        db.flush()
+        for i, c in enumerate(n.children, start=1):
+            add(c, row.id, i)
+
+    add(tree, None, 0)
+    return m
+
+
 @router.post("/mindmaps/from-text", response_model=MindmapOut)
 async def create_from_text(
     body: MindmapFileIn,
@@ -346,23 +365,9 @@ async def create_from_text(
     themed = keywords.gather(tree, [(" ".join(f.label.split()), f.ids) for f in body.focuses if f.label.strip()])
     focus = " ".join((body.focus or "").split())
     named, qlogs = await name_with_ai(db, state, user, tree, focus, themed, body.spoken) if body.use_ai else (True, [])
-    m = Mindmap(user_id=user.id, origin="file", file_name=body.file_name)
-    db.add(m)
-    db.flush()
+    m = save_tree(db, user, tree, body.file_name)
     for qlog in qlogs:
         qlog.target_id = m.id
-
-    def add(n: Node, parent_id: int | None, position: int):
-        row = MindmapNode(
-            mindmap_id=m.id, parent_id=parent_id, position=position, text=n.title[:NODE_TEXT_MAX],
-            note=n.units[0] if n.units else None, source=n.who,
-        )
-        db.add(row)
-        db.flush()
-        for i, c in enumerate(n.children, start=1):
-            add(c, row.id, i)
-
-    add(tree, None, 0)
     db.commit()
     out = map_out(db, m)
     out.notice = None if named else NO_AI_NOTICE

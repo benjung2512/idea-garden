@@ -4,6 +4,7 @@
 - 429 → 바로 다음 제공사. 일일 한도면 다음 리셋(태평양 자정)까지, 아니면 쿨다운 동안 건너뜀.
 - 5xx·시간 초과 → 한 번 재시도 후 다음 제공사.
 - 유료 제공사 이번 달 비용이 상한의 80%면 경고 로그, 100%면 호출 중단.
+- 지금까지 충전한 금액(credit_usd)을 다 써도 호출 중단. 추가 결제는 사람이 정한 뒤 설정값을 올린다.
 - premium이 모두 실패하면 cheap으로 강등. 그래도 실패하면 AllProvidersFailed
   → 서비스 코드가 프롬프트 파일의 고정 질문을 보여 준다 (사용자 흐름은 멈추지 않음).
 """
@@ -73,6 +74,8 @@ class LLMClient:
         spent_this_month: Callable[[set[str]], float],
         alert_ratio: float = 0.8,
         clock: Callable[[], float] = time.time,
+        credit_usd: float | None = None,
+        spent_total: Callable[[set[str]], float] | None = None,
     ):
         self.providers = providers
         self.config = config
@@ -80,6 +83,8 @@ class LLMClient:
         self.spent_this_month = spent_this_month  # DB에서 유료 제공사 이번 달 비용 합계
         self.alert_ratio = alert_ratio
         self.clock = clock
+        self.credit_usd = credit_usd  # 지금까지 충전한 금액. 다 쓰면 다음 달이 되어도 부르지 않는다
+        self.spent_total = spent_total
         # 차단 기억. 키는 "제공사:모델"(모델별 한도) 또는 "제공사"(계정 전체 차단).
         self._blocked_until: dict[str, float] = {}
         self._alerted_month: str | None = None
@@ -89,7 +94,20 @@ class LLMClient:
         p_in, p_out = self.config.pricing.get(model, (0.0, 0.0))
         return (tokens_in * p_in + tokens_out * p_out) / 1_000_000
 
+    def credit(self) -> tuple[float, float, str]:
+        """(지금까지 쓴 금액, 충전한 금액, ok | near | out). 추가 결제가 필요해지기 전에 알리는 데 쓴다."""
+        limit = self.credit_usd or 0.0
+        spent = self.spent_total(self.config.paid_providers) if self.spent_total else 0.0
+        ratio = spent / limit if limit > 0 else 1.0
+        return spent, limit, "out" if ratio >= 1 else "near" if ratio >= self.alert_ratio else "ok"
+
     def _budget_ok(self) -> bool:
+        if self.credit_usd is not None:
+            spent, limit, level = self.credit()
+            if level != "ok":
+                log.warning("충전한 유료 LLM 금액 %.2f / %.2f USD 사용", spent, limit)
+            if level == "out":
+                return False
         spent = self.spent_this_month(self.config.paid_providers)
         ratio = spent / self.monthly_budget_usd if self.monthly_budget_usd > 0 else 1.0
         month = datetime.now().strftime("%Y-%m")
@@ -118,7 +136,7 @@ class LLMClient:
                     notes.append(f"{pname}:{model}: 429 차단 기억 중")
                     continue
                 if pname in self.config.paid_providers and not self._budget_ok():
-                    notes.append(f"{pname}: 월 비용 상한 도달")
+                    notes.append(f"{pname}: 비용 상한 도달")
                     continue
                 for attempt in (1, 2):
                     try:

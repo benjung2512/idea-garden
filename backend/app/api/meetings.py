@@ -1,0 +1,483 @@
+"""회의 도우미: 회의 글 → 항목 뽑기 → 한 화면에서 고치기 → 못 정한 것은 더블 다이아몬드로.
+
+- AI는 후보만 낸다. 정한 것인지, 풀 문제인지, 누가 언제까지 할지는 사용자가 고른다.
+- 회의 글은 OpenAI로만 보낸다(config/models.yaml의 meeting 등급). 회의에서 시작한 주제도 끝까지 같다.
+- 녹음과 전체 글은 저장하지 않는다. 항목마다 근거가 된 말과 마인드맵만 남는다.
+"""
+import asyncio
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import or_, select, update
+from sqlalchemy.orm import Session
+
+from app.api import mindmaps
+from app.api.common import get_state
+from app.api.discover import idea_out
+from app.core.db import get_db
+from app.core.security import current_user
+from app.deps import AppState
+from app.models import Idea, Meeting, MeetingItem, Mindmap, MindmapNode, Todo, User, utcnow
+from app.schemas import (
+    NODE_TEXT_MAX,
+    AiBudget,
+    AnsweredOut,
+    CarryIn,
+    ItemStartIn,
+    ItemOption,
+    LeftItemOut,
+    LeftoversOut,
+    MeetingIn,
+    MeetingItemIn,
+    MeetingItemPatch,
+    MeetingOptions,
+    MeetingOut,
+    MeetingSummary,
+    MindmapFileIn,
+    MindmapStartIn,
+    MindmapStartOut,
+    OpenTodoOut,
+    TodoIn,
+    TodoOut,
+    TodoPatch,
+)
+from app.services import meeting as service
+from app.services.mindmap import keywords
+from app.services.questions import generate_structured
+
+router = APIRouter(tags=["meeting"])
+log = logging.getLogger("meeting")
+
+TIER = "meeting"
+NO_AI = "회의 내용을 읽을 AI를 쓸 수 없었어요. 잠시 뒤 다시 하거나, AI 없이 직접 정리할 수 있어요."
+NO_CREDIT_OPTIONS = "충전해 둔 AI 사용 금액을 다 써서 추천을 받을 수 없어요. 직접 적어 주세요."
+NO_CREDIT = "충전해 둔 AI 사용 금액을 다 썼어요. 더 충전하기 전까지는 AI 없이 직접 정리할 수 있어요."
+
+
+# ---------------- 찾기·내보내기 ----------------
+def own_meeting(db: Session, user: User, meeting_id: int) -> Meeting:
+    m = db.get(Meeting, meeting_id)
+    if m is None or m.user_id != user.id:
+        raise HTTPException(404, "회의를 찾을 수 없어요")
+    return m
+
+
+def own_item(db: Session, user: User, item_id: int) -> tuple[Meeting, MeetingItem]:
+    item = db.get(MeetingItem, item_id)
+    if item is None:
+        raise HTTPException(404, "항목을 찾을 수 없어요")
+    return own_meeting(db, user, item.meeting_id), item
+
+
+def own_todo(db: Session, user: User, todo_id: int) -> Todo:
+    t = db.get(Todo, todo_id)
+    if t is None or t.user_id != user.id:
+        raise HTTPException(404, "할 일을 찾을 수 없어요")
+    return t
+
+
+def map_of(db: Session, m: Meeting) -> Mindmap | None:
+    return db.get(Mindmap, m.mindmap_id) if m.mindmap_id else None
+
+
+def meeting_out(db: Session, m: Meeting) -> MeetingOut:
+    db.refresh(m)
+    out = MeetingOut.model_validate(m)
+    out.mindmap_id = m.mindmap_id if map_of(db, m) else None
+    prev = db.get(Meeting, m.prev_id) if m.prev_id else None
+    if prev is not None:
+        out.before = leftovers(db, prev, m)
+    return out
+
+
+# ---------------- 회의 잇기 ----------------
+STILL_OPEN = ("new", "ok", "skipped", "todo", "growing")
+
+
+def leftovers(db: Session, prev: Meeting, now: Meeting | None = None) -> LeftoversOut:
+    """prev와 그 앞으로 이어진 회의에 남은 것. now를 주면 그 회의에서 이미 답하거나 끝낸 것도 함께."""
+    chain, m = {}, prev
+    while m is not None and m.id not in chain:
+        chain[m.id] = m
+        m = db.get(Meeting, m.prev_id) if m.prev_id else None
+    opens = db.scalars(
+        select(MeetingItem)
+        .where(MeetingItem.meeting_id.in_(chain), MeetingItem.kind == "open", MeetingItem.status.in_(STILL_OPEN))
+        .order_by(MeetingItem.id)
+    ).all()
+    undone = Todo.done_at.is_(None)
+    todos = db.scalars(
+        select(Todo)
+        .outerjoin(MeetingItem, MeetingItem.id == Todo.item_id)
+        # "정하기: …" 할 일은 못 정한 것으로 이미 보인다
+        .where(Todo.meeting_id.in_(chain), or_(MeetingItem.id.is_(None), MeetingItem.kind != "open"))
+        .where(or_(undone, Todo.done_at >= now.created_at) if now else undone)
+        .order_by(Todo.due_on.is_(None), Todo.due_on, Todo.id)
+    ).all()
+    out = LeftoversOut(
+        title=prev.title, held_on=prev.held_on,
+        opens=[LeftItemOut(item=i, meeting_title=chain[i.meeting_id].title) for i in opens],
+        todos=[OpenTodoOut(todo=TodoOut.model_validate(t), meeting_title=chain[t.meeting_id].title) for t in todos],
+    )
+    for i in now.items if now else []:
+        old = db.get(MeetingItem, i.from_item_id) if i.from_item_id else None
+        if old is not None:
+            result = {"settled": "decided", "carried": "open"}.get(old.status, "closed")
+            out.answered.append(AnsweredOut(item_id=i.id, was=old.text, result=result, text=i.text))
+    return out
+
+
+def release(db: Session, item: MeetingItem) -> None:
+    """이번 회의에서 답한 것을 무르면 지난 회의의 항목이 다시 남은 것이 된다."""
+    old = db.get(MeetingItem, item.from_item_id) if item.from_item_id else None
+    item.from_item_id = None
+    if old is None:
+        return
+    asks = db.scalars(select(Todo).where(Todo.item_id == old.id)).all()
+    for t in asks:
+        t.done_at = None
+    old.status = "growing" if old.idea_id else "todo" if asks else "ok"
+
+
+def budget_of(state: AppState) -> AiBudget:
+    spent, credit, level = state.llm.credit()
+    return AiBudget(spent_usd=round(spent, 4), credit_usd=credit, level=level)
+
+
+def available(state: AppState) -> bool:
+    """임베딩을 Gemini로 하는 임시 서버에서는 회의 글이 무료 AI로 새어 나가므로 열지 않는다."""
+    return state.settings.embedder != "gemini"
+
+
+# ---------------- 회의 ----------------
+@router.get("/meetings/options", response_model=MeetingOptions)
+def options(user: User = Depends(current_user), state: AppState = Depends(get_state)):
+    budget = budget_of(state)
+    ready = state.settings.llm_mode == "fake" or bool(state.settings.openai_api_key)
+    return MeetingOptions(available=available(state), ai=ready and budget.level != "out", budget=budget)
+
+
+@router.get("/meetings", response_model=list[MeetingSummary])
+def list_meetings(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    rows = db.scalars(select(Meeting).where(Meeting.user_id == user.id).order_by(Meeting.held_on.desc(), Meeting.id.desc())).all()
+    return [
+        MeetingSummary(
+            id=m.id, title=m.title, held_on=m.held_on,
+            decided=sum(i.kind == "decided" and i.status != "dropped" for i in m.items),
+            open=sum(i.kind == "open" and i.status in ("new", "ok", "skipped") for i in m.items),
+            todos_left=sum(t.done_at is None for t in m.todos),
+        )
+        for m in rows
+    ]
+
+
+@router.post("/meetings", response_model=MeetingOut)
+async def create_meeting(
+    body: MeetingIn, db: Session = Depends(get_db), user: User = Depends(current_user), state: AppState = Depends(get_state),
+):
+    if not available(state):
+        raise HTTPException(503, "이 서버에서는 회의를 정리할 수 없어요.")
+    if not body.told:
+        raise HTTPException(400, "참석자에게 녹음과 정리를 알렸는지 먼저 확인해 주세요")
+    lines = service.to_lines(body.text)
+    if not lines:
+        raise HTTPException(400, "글이 비어 있어요")
+    prev = own_meeting(db, user, body.prev_id) if body.prev_id is not None else None
+    people = list(dict.fromkeys(p.strip() for p in body.people if p.strip())) or service.speakers(body.text)
+
+    data = None
+    if body.use_ai:
+        if state.llm.credit()[2] == "out":
+            raise HTTPException(503, {"code": "no_credit", "message": NO_CREDIT})
+        try:
+            data, _ = await asyncio.wait_for(
+                generate_structured(
+                    db, state, user, "meeting_items", "meeting", 0,
+                    {
+                        "held_on": body.held_on.isoformat(),
+                        "people": ", ".join(people) or "(모름)",
+                        "lines": keywords.hide_private(service.numbered(lines)),
+                    },
+                    f"문장 {len(lines)}개",  # 회의 글은 기록에 남기지 않는다
+                    lambda d: service.check(d, lines, body.held_on, people),
+                    tier=TIER, keep_output=False,
+                ),
+                timeout=state.settings.meeting_ai_wait_sec,
+            )
+        except Exception as e:  # noqa: BLE001  시간 초과 등
+            log.warning("회의 항목 뽑기 실패: %s", type(e).__name__)
+            db.rollback()
+        if data is None:
+            raise HTTPException(503, {"code": "ai_failed", "message": NO_AI})
+
+    title = " ".join((body.title or (data or {}).get("title") or "").split())[:200]
+    m = Meeting(user_id=user.id, title=title or f"{body.held_on.month}월 {body.held_on.day}일 회의", held_on=body.held_on, people=people, prev_id=prev.id if prev else None)
+    # 마인드맵을 못 만들어도 회의 정리는 이어진다
+    try:
+        tree = await mindmaps.read_text(MindmapFileIn(text=body.text, spoken=body.spoken), user, state)
+        qlogs = (await mindmaps.name_with_ai(db, state, user, tree, "", False, body.spoken, TIER))[1] if body.use_ai else []
+        made = mindmaps.save_tree(db, user, tree, None, from_meeting=True)
+        for q in qlogs:
+            q.target_id = made.id
+        m.mindmap_id = made.id
+    except HTTPException as e:
+        log.info("회의 마인드맵 건너뜀: %s", e.detail)
+    db.add(m)
+    db.flush()
+    for f in service.pick(data or {}, lines, body.held_on, people):
+        item = MeetingItem(meeting_id=m.id, kind=f.kind, text=f.text, quote=f.quote, who=f.who, due_on=f.due_on, source="ai")
+        db.add(item)
+        if f.kind == "todo":  # 말한 할 일은 바로 목록에 넣고, 틀린 것만 고치거나 지우게 한다
+            item.status = "todo"
+            db.flush()
+            db.add(Todo(user_id=user.id, meeting_id=m.id, item_id=item.id, text=f.text, who=f.who, due_on=f.due_on))
+    db.commit()
+    return meeting_out(db, m)
+
+
+@router.get("/meetings/{meeting_id}", response_model=MeetingOut)
+def get_meeting(meeting_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    return meeting_out(db, own_meeting(db, user, meeting_id))
+
+
+@router.delete("/meetings/{meeting_id}", status_code=204)
+def delete_meeting(meeting_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """회의와 거기서 만든 마인드맵을 함께 지운다. 더블 다이아몬드로 보낸 주제는 남는다."""
+    m = own_meeting(db, user, meeting_id)
+    made = map_of(db, m)
+    for i in m.items:
+        release(db, i)
+    # 뒤에 이어진 회의는 이 회의의 앞 회의로 잇는다
+    db.execute(update(Meeting).where(Meeting.prev_id == m.id).values(prev_id=m.prev_id))
+    db.execute(update(MeetingItem).where(MeetingItem.from_item_id.in_([i.id for i in m.items])).values(from_item_id=None))
+    db.delete(m)
+    db.flush()
+    if made is not None:
+        db.delete(made)
+    db.commit()
+
+
+@router.get("/meetings/{meeting_id}/leftovers", response_model=LeftoversOut)
+def get_leftovers(meeting_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """이 회의에 이어서 다음 회의를 할 때 먼저 볼 것."""
+    return leftovers(db, own_meeting(db, user, meeting_id))
+
+
+@router.post("/meetings/{meeting_id}/carry", response_model=MeetingOut)
+def carry(meeting_id: int, body: CarryIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    m = own_meeting(db, user, meeting_id)
+    left = {x.item.id for x in leftovers(db, db.get(Meeting, m.prev_id)).opens} if m.prev_id else set()
+    if body.item_id not in left:
+        raise HTTPException(409, "이미 답했거나 지난 회의에 없는 항목이에요")
+    old = db.get(MeetingItem, body.item_id)
+    text = (body.text or "").strip()
+    if body.to == "decided" and body.match_id is not None:
+        found = next((i for i in m.items if i.id == body.match_id and i.kind == "decided" and i.from_item_id is None), None)
+        if found is None:
+            raise HTTPException(400, "이번 회의에서 정한 것이 아니에요")
+        found.from_item_id, found.status = old.id, "ok"
+    else:
+        if body.to == "decided" and not text:
+            raise HTTPException(400, "어떻게 정했는지 적어 주세요")
+        new = MeetingItem(meeting_id=m.id, kind="open", text=old.text, options=old.options, status="ok", source="carry", from_item_id=old.id)
+        if body.to == "decided":
+            new.kind, new.text, new.asked = "decided", text, old.text
+        elif body.to == "closed":
+            new.status = "dropped"
+        else:  # 키우던 생각이면 그대로 이어서 키운다
+            new.quote, new.idea_id = old.quote, old.idea_id
+            new.status = "growing" if old.idea_id else "ok"
+        db.add(new)
+    old.status = {"decided": "settled", "open": "carried", "closed": "closed"}[body.to]
+    for t in db.scalars(select(Todo).where(Todo.item_id == old.id, Todo.done_at.is_(None))):
+        t.done_at = utcnow()
+    db.commit()
+    return meeting_out(db, m)
+
+
+@router.delete("/meeting-items/{item_id}/carry", response_model=MeetingOut)
+def undo_carry(item_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """지난 회의에서 남은 것에 한 답을 무른다."""
+    m, item = own_item(db, user, item_id)
+    if item.from_item_id is None:
+        raise HTTPException(400, "지난 회의에서 넘어온 항목이 아니에요")
+    old = db.get(MeetingItem, item.from_item_id)
+    moved_on = item.status in ("settled", "carried", "closed", "todo") or (item.idea_id and not (old and old.idea_id == item.idea_id))
+    if moved_on:
+        raise HTTPException(409, "이미 할 일이나 키우기로 이어져서 되돌릴 수 없어요")
+    release(db, item)
+    if item.source == "carry":
+        db.delete(item)
+    db.commit()
+    return meeting_out(db, m)
+
+
+# ---------------- 항목 ----------------
+@router.post("/meetings/{meeting_id}/items", response_model=MeetingOut)
+def add_item(meeting_id: int, body: MeetingItemIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    m = own_meeting(db, user, meeting_id)
+    if not body.text.strip():
+        raise HTTPException(400, "내용을 적어 주세요")
+    # 직접 쓴 결론은 이미 확인한 것이다. 가정은 어떻게 할지 골라야 하므로 새 것으로 둔다
+    db.add(MeetingItem(meeting_id=m.id, kind=body.kind, text=body.text.strip(), status="new" if body.kind == "assumption" else "ok"))
+    db.commit()
+    return meeting_out(db, m)
+
+
+@router.patch("/meeting-items/{item_id}", response_model=MeetingOut)
+def edit_item(item_id: int, body: MeetingItemPatch, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    m, item = own_item(db, user, item_id)
+    if body.kind == "decided" and item.kind == "open":
+        item.asked = item.text
+    elif body.kind == "open" and item.asked:  # 잘못 골랐으면 못 정한 것으로 되돌린다
+        item.text, item.asked = item.asked, None
+    if body.text is not None and body.text.strip() and body.text.strip() != item.text:
+        item.text, item.source = body.text.strip(), "user"
+    if body.kind is not None and body.kind != item.kind:
+        item.kind, item.status = body.kind, "ok"
+    if body.status is not None:
+        item.status = body.status
+    db.commit()
+    return meeting_out(db, m)
+
+
+@router.post("/meeting-items/{item_id}/options", response_model=list[ItemOption])
+async def suggest(
+    item_id: int, more: bool = False, db: Session = Depends(get_db), user: User = Depends(current_user), state: AppState = Depends(get_state),
+):
+    """못 정한 것 하나에 고를 수 있는 답 3개. 한 번 받은 것은 남겨 두고, more일 때만 새로 받는다."""
+    m, item = own_item(db, user, item_id)
+    if item.kind not in ("open", "idea"):
+        raise HTTPException(400, "못 정한 것에만 추천을 받을 수 있어요")
+    if item.options and not more:
+        return item.options
+    if not available(state):
+        raise HTTPException(503, "이 서버에서는 추천을 받을 수 없어요.")
+    if state.llm.credit()[2] == "out":
+        raise HTTPException(503, {"code": "no_credit", "message": NO_CREDIT_OPTIONS})
+    shown = [o["text"] for o in item.options]
+    data = None
+    try:
+        data, _ = await asyncio.wait_for(
+            generate_structured(
+                db, state, user, "meeting_options", "meeting", m.id,
+                {
+                    "title": m.title,
+                    "item": keywords.hide_private(item.text),
+                    "quote": keywords.hide_private(item.quote or "(없음)"),
+                    "decided": keywords.hide_private("\n".join(f"- {i.text}" for i in m.items if i.kind == "decided" and i.status != "dropped") or "(없음)"),
+                    "shown": "\n".join(f"- {s}" for s in shown) or "(없음)",
+                },
+                "못 정한 것 1개",  # 회의에서 나온 말은 기록에 남기지 않는다
+                lambda d: None if len(service.options(d, shown)) >= 2 else "고를 추천이 모자람",
+                tier=TIER, keep_output=False,
+            ),
+            timeout=state.settings.meeting_ai_wait_sec,
+        )
+    except Exception as e:  # noqa: BLE001  시간 초과 등
+        log.warning("회의 추천 실패: %s", type(e).__name__)
+        db.rollback()
+    if data is None:
+        raise HTTPException(503, {"code": "ai_failed", "message": "추천을 받지 못했어요. 직접 적거나 잠시 뒤 다시 해 주세요."})
+    item.options = service.options(data, shown)
+    db.commit()
+    return item.options
+
+
+def branch_for(made: Mindmap, item: MeetingItem) -> MindmapNode:
+    """이 항목의 근거가 들어 있는 가장 아래 가지. 없으면 중심 주제."""
+    kids = {n.parent_id for n in made.nodes}
+    said = [line.split(": ", 1)[-1] for line in (item.quote or "").split("\n") if line]
+    root = mindmaps.root_of(made)
+    near = [n for n in made.nodes if n is not root and any(s in (n.note or "") for s in said)]
+    return next((n for n in near if n.id not in kids), near[0] if near else root)
+
+
+@router.post("/meeting-items/{item_id}/start", response_model=MindmapStartOut)
+def start_item(
+    item_id: int, body: ItemStartIn, db: Session = Depends(get_db), user: User = Depends(current_user), state: AppState = Depends(get_state),
+):
+    """못 정한 것 하나를 마인드맵의 가지로 달고, 마인드맵에서 시작할 때와 같은 길로 더블 다이아몬드에 들어간다."""
+    m, item = own_item(db, user, item_id)
+    if item.kind not in ("open", "idea"):
+        raise HTTPException(400, "못 정한 것이나 더 볼 아이디어만 키울 수 있어요")
+    if body.to == "develop" and not (body.hmw_text or "").strip():
+        raise HTTPException(400, "어떤 문제를 풀지 한 문장으로 적어 주세요")
+    idea = db.get(Idea, item.idea_id) if item.idea_id else None
+    if idea is not None:  # 이미 키우는 중이면 그 주제를 연다
+        return MindmapStartOut(idea=idea_out(db, idea))
+    made = map_of(db, m)
+    if made is None:
+        made = Mindmap(user_id=user.id, origin="user", from_meeting=True)
+        made.nodes.append(MindmapNode(text=m.title[:NODE_TEXT_MAX], source="file"))
+        db.add(made)
+        db.flush()
+        m.mindmap_id = made.id
+    parent = branch_for(made, item)
+    node = MindmapNode(
+        mindmap_id=made.id, parent_id=parent.id, position=mindmaps.last_position(db, parent.id),
+        text=item.text[:NODE_TEXT_MAX], note=item.quote, source="file",
+    )
+    db.add(node)
+    db.flush()
+    db.refresh(made)
+    item.status = "growing"
+    out = mindmaps.start(made.id, MindmapStartIn(node_id=node.id, to=body.to, hmw_text=body.hmw_text), db, user, state)
+    item.idea_id = out.idea.id
+    db.commit()
+    return out
+
+
+# ---------------- 할 일 ----------------
+@router.post("/meetings/{meeting_id}/todos", response_model=MeetingOut)
+def add_todo(meeting_id: int, body: TodoIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    m = own_meeting(db, user, meeting_id)
+    if not body.text.strip():
+        raise HTTPException(400, "할 일을 적어 주세요")
+    if body.item_id is not None:
+        item = db.get(MeetingItem, body.item_id)
+        if item is None or item.meeting_id != m.id:
+            raise HTTPException(400, "이 회의의 항목이 아니에요")
+        item.status = "todo"
+        if any(t.item_id == item.id for t in m.todos):  # 두 번 눌러도 하나
+            db.commit()
+            return meeting_out(db, m)
+    db.add(Todo(user_id=user.id, meeting_id=m.id, item_id=body.item_id, text=body.text.strip(), who=(body.who or "").strip() or None, due_on=body.due_on))
+    db.commit()
+    return meeting_out(db, m)
+
+
+@router.get("/todos/open", response_model=list[OpenTodoOut])
+def open_todos(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """안 끝난 할 일 전부. 마감이 가까운 것부터, 마감이 없는 것은 뒤에."""
+    rows = db.execute(
+        select(Todo, Meeting.title).join(Meeting, Meeting.id == Todo.meeting_id)
+        .where(Todo.user_id == user.id, Todo.done_at.is_(None))
+        .order_by(Todo.due_on.is_(None), Todo.due_on, Todo.id)
+    ).all()
+    return [OpenTodoOut(todo=TodoOut.model_validate(t), meeting_title=title) for t, title in rows]
+
+
+@router.patch("/todos/{todo_id}", response_model=TodoOut)
+def edit_todo(todo_id: int, body: TodoPatch, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    t = own_todo(db, user, todo_id)
+    if body.text is not None and body.text.strip():
+        t.text = body.text.strip()
+    if "who" in body.model_fields_set:
+        t.who = (body.who or "").strip() or None
+    if "due_on" in body.model_fields_set:
+        t.due_on = body.due_on
+    if body.done is not None:
+        t.done_at = utcnow() if body.done else None
+    db.commit()
+    return t
+
+
+@router.delete("/todos/{todo_id}", status_code=204)
+def delete_todo(todo_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    t = own_todo(db, user, todo_id)
+    item = db.get(MeetingItem, t.item_id) if t.item_id else None
+    if item is not None and item.status == "todo":  # 할 일에서 빼면 다시 고를 수 있게
+        item.status = {"todo": "dropped", "assumption": "new"}.get(item.kind, "ok")
+    db.delete(t)
+    db.commit()

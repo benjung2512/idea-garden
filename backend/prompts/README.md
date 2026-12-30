@@ -25,6 +25,8 @@ fixed_questions:        # AI가 모두 실패하거나 비용 상한일 때 순�
 | map_shorten.yaml | `topic`, `origin`, `used` (이미 쓰는 이름), `outline` (문장으로 남은 가지만) |
 | map_details.yaml | `topic`, `outline` (가지마다 이름과 줄인 문장 몇 개) |
 | map_problems.yaml | `topic`, `mains` (맵의 큰 가지 이름), `outline` (고른 가지마다 이름과 줄인 문장 두엇) |
+| meeting_items.yaml | `held_on`, `people`, `lines` (번호 붙은 회의 문장) |
+| meeting_options.yaml | `title`, `item`, `quote`, `decided`, `shown` (이미 보여 준 추천) |
 | concrete.yaml, revert.yaml, solution_detect.yaml | `card_text` |
 | fivewhys.yaml | `cluster_name`, `statement`, `cards`, `history`, `depth` |
 
