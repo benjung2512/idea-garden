@@ -23,11 +23,13 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     openai_api_key: str = ""
     openai_monthly_budget_usd: float = 5.0  # 2026-12-15 결정: 월 5달러
+    openai_credit_usd: float = 5.0  # 지금까지 충전한 총액. 다 쓰면 멈추고, 추가로 충전했을 때만 올린다
     budget_alert_ratio: float = 0.8
     llm_timeout_sec: float = 30.0
     mindmap_ai_wait_sec: float = 45.0  # 마인드맵 키워드를 이만큼만 기다리고, 넘으면 AI 없이 만든다
     mindmap_shorten_wait_sec: float = 15.0  # 문장으로 남은 가지를 한 번 더 줄이는 데 쓰는 시간. 넘으면 문장 그대로 둔다
     mindmap_details_wait_sec: float = 45.0  # 세부 내용 정리. 화면은 기다리는 동안 원문에서 고른 것을 보여 준다
+    meeting_ai_wait_sec: float = 75.0  # 회의 항목 뽑기. 넘으면 다시 하거나 직접 적게 한다
     mindmap_focus_wait_sec: float = 25.0  # 고를 중점은 이만큼만 기다리고, 넘으면 큰 가지 이름을 보여 준다
 
     # 사용자별 하루 AI 질문 한도 (미정, 설정값)

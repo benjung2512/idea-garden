@@ -23,6 +23,12 @@ import type {
   MapProblems,
   Mindmap,
   MindmapSummary,
+  Meeting,
+  MeetingItem,
+  MeetingOptions,
+  MeetingSummary,
+  ItemKind,
+  Todo,
   Hint,
   OneLineCard,
   Question,
@@ -165,6 +171,25 @@ export const api = {
     req<MapProblems>("POST", `/mindmaps/${id}/problems`, b),
   startFromMap: (id: number, b: { node_id: number; keep_ids: number[]; to: "discover" | "develop"; hmw_text?: string; who?: string }) =>
     req<{ idea: Idea; definition_id: number | null }>("POST", `/mindmaps/${id}/start`, b),
+
+  // 회의: 항목 뽑기 → 결론 확인 → 가정 → 더블 다이아몬드 → 할 일
+  meetingOptions: () => req<MeetingOptions>("GET", "/meetings/options"),
+  meetings: () => req<MeetingSummary[]>("GET", "/meetings"),
+  meeting: (id: number) => req<Meeting>("GET", `/meetings/${id}`),
+  createMeeting: (b: { text: string; title?: string; held_on: string; people: string[]; told: boolean; spoken: boolean; use_ai: boolean }) =>
+    req<Meeting>("POST", "/meetings", b),
+  deleteMeeting: (id: number) => req<void>("DELETE", `/meetings/${id}`),
+  /** 고치거나 빼지 않은 결론을 맞는 것으로 */
+  confirmMeeting: (id: number) => req<Meeting>("POST", `/meetings/${id}/confirm`),
+  addMeetingItem: (id: number, kind: ItemKind, text: string) => req<Meeting>("POST", `/meetings/${id}/items`, { kind, text }),
+  editMeetingItem: (itemId: number, b: { kind?: ItemKind; text?: string; status?: Exclude<MeetingItem["status"], "growing"> }) =>
+    req<Meeting>("PATCH", `/meeting-items/${itemId}`, b),
+  startMeetingItem: (itemId: number, b: { to: "discover" | "develop"; hmw_text?: string }) =>
+    req<{ idea: Idea; definition_id: number | null }>("POST", `/meeting-items/${itemId}/start`, b),
+  addTodo: (id: number, b: { text: string; who?: string | null; due_on?: string | null; item_id?: number }) => req<Meeting>("POST", `/meetings/${id}/todos`, b),
+  editTodo: (todoId: number, b: { text?: string; who?: string | null; due_on?: string | null; done?: boolean }) => req<Todo>("PATCH", `/todos/${todoId}`, b),
+  deleteTodo: (todoId: number) => req<void>("DELETE", `/todos/${todoId}`),
+  openTodos: () => req<{ todo: Todo; meeting_title: string }[]>("GET", "/todos/open"),
 
   // Discover (키우는 주제 안에서 발산)
   cards: (ideaId: number) => req<Card[]>("GET", `/ideas/${ideaId}/cards`),

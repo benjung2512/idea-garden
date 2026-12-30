@@ -26,10 +26,18 @@ tiers:
       model: gemini-3.6-flash
     - provider: openai
       model: gpt-6.1-terra      # 품질이 부족하면 gpt-6.2-sol
+  # 회의에서 나온 글 (2026-12-30 사용자 결정). 무료 등급은 입력을 제품 개선에 쓰므로 Gemini를 넣지 않는다
+  meeting:
+    - provider: openai
+      model: gpt-6-luna
+  meeting_premium:
+    - provider: openai
+      model: gpt-6.1-terra
 
 # premium이 모두 막히면 cheap으로 강등한다.
 downgrade:
   premium: cheap
+  meeting_premium: meeting
 
 # 1M 토큰당 USD (입력, 출력). 무료 티어는 0으로 계산한다.
 pricing:

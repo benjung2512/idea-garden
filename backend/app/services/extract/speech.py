@@ -19,7 +19,7 @@ PAD = int(0.2 * RATE)
 
 
 def _samples(path: Path) -> np.ndarray:
-    """16kHz 한 줄기 소리 (int16, 30분이면 약 60MB)."""
+    """16kHz 한 줄기 소리 (int16, 90분이면 약 170MB)."""
     import av
 
     too_long = ExtractError(f"녹음이 너무 길어요. {MAX_AUDIO_MIN}분까지 넣을 수 있어요. 나눠서 넣어 주세요.")

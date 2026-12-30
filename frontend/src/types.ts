@@ -307,3 +307,55 @@ export interface ExtractJob {
   note: string | null;
   error: string | null;
 }
+
+// ---------------- 회의 ----------------
+export type ItemKind = "decided" | "open" | "assumption" | "todo" | "idea";
+export interface MeetingItem {
+  id: number;
+  kind: ItemKind;
+  text: string;
+  /** 회의에서 실제로 한 말 */
+  quote: string | null;
+  who: string | null;
+  due_on: string | null;
+  status: "new" | "ok" | "dropped" | "checked" | "skipped" | "todo" | "growing";
+  source: "ai" | "user";
+  idea_id: number | null;
+}
+export interface Todo {
+  id: number;
+  meeting_id: number;
+  item_id: number | null;
+  text: string;
+  who: string | null;
+  due_on: string | null;
+  done_at: string | null;
+}
+export interface MeetingSummary {
+  id: number;
+  title: string;
+  held_on: string;
+  decided: number;
+  open: number;
+  todos_left: number;
+}
+export interface Meeting {
+  id: number;
+  title: string;
+  held_on: string;
+  people: string[];
+  mindmap_id: number | null;
+  items: MeetingItem[];
+  todos: Todo[];
+}
+/** 충전한 OpenAI 금액을 얼마나 썼나 */
+export interface AiBudget {
+  spent_usd: number;
+  credit_usd: number;
+  level: "ok" | "near" | "out";
+}
+export interface MeetingOptions {
+  available: boolean;
+  ai: boolean;
+  budget: AiBudget;
+}

@@ -26,6 +26,7 @@ class OpenAIProvider(Provider):
             raise ProviderError("OPENAI_API_KEY가 비어 있음")
         body: dict = {
             "model": model,
+            "store": False,  # OpenAI 쪽에 대화를 남겨 두지 않는다 (오남용 감시 기록 최대 30일은 별도)
             "messages": [
                 {"role": "system", "content": prompt.system},
                 {"role": "user", "content": prompt.user},
@@ -49,7 +50,8 @@ class OpenAIProvider(Provider):
             raise TransientError(f"openai 연결 실패: {e}") from e
 
         if r.status_code == 429:
-            no_credit = "insufficient_quota" in r.text
+            # 충전액 소진·지출 상한은 기다려도 풀리지 않는다
+            no_credit = any(c in r.text for c in ("insufficient_quota", "credit_balance_exhausted", "spend_limit_exceeded", "usage_limit_exceeded"))
             raise RateLimitError(r.text[:500], daily=no_credit, whole_provider=no_credit)
         if r.status_code >= 500:
             raise TransientError(f"openai {r.status_code}: {r.text[:300]}")

@@ -47,6 +47,15 @@ def spent_this_month(providers: set[str]) -> float:
         db.close()
 
 
+def spent_total(providers: set[str]) -> float:
+    """question_logs에서 유료 제공사에 지금까지 쓴 비용 합계."""
+    db = next(get_db())
+    try:
+        return float(db.scalar(select(func.coalesce(func.sum(QuestionLog.cost_estimate), 0.0)).where(QuestionLog.model_provider.in_(providers))) or 0.0)
+    finally:
+        db.close()
+
+
 def build_state(settings: Settings) -> AppState:
     models_cfg = ModelsConfig.load(settings.config_dir / "models.yaml")
     providers: dict[str, Provider]
@@ -65,6 +74,8 @@ def build_state(settings: Settings) -> AppState:
         monthly_budget_usd=settings.openai_monthly_budget_usd,
         spent_this_month=spent_this_month,
         alert_ratio=settings.budget_alert_ratio,
+        credit_usd=settings.openai_credit_usd,
+        spent_total=spent_total,
     )
     embedder: Embedder
     if settings.embedder == "fake":

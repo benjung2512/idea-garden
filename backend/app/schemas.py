@@ -1,5 +1,5 @@
-from datetime import datetime
-from typing import Literal
+from datetime import date, datetime
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -580,3 +580,118 @@ class MapReturnIn(BaseModel):
 class MindmapStartOut(BaseModel):
     idea: IdeaOut
     definition_id: int | None = None
+
+
+# ---------------- 회의 ----------------
+
+ItemKind = Literal["decided", "open", "assumption", "todo", "idea"]
+ItemStatus = Literal["new", "ok", "dropped", "checked", "skipped", "todo"]
+Person = Annotated[str, Field(min_length=1, max_length=40)]
+
+
+class AiBudget(BaseModel):
+    """충전한 OpenAI 금액을 얼마나 썼나. 앱이 기록한 사용량으로 계산한 값이다."""
+
+    spent_usd: float
+    credit_usd: float
+    level: Literal["ok", "near", "out"]
+
+
+class MeetingOptions(BaseModel):
+    available: bool  # 이 서버에서 회의를 다룰 수 있나
+    ai: bool  # 회의 내용을 읽을 AI가 켜져 있나
+    budget: AiBudget
+
+
+class MeetingIn(BaseModel):
+    text: str = Field(min_length=1, max_length=MINDMAP_TEXT_MAX)
+    title: str | None = Field(default=None, max_length=200)
+    held_on: date
+    people: list[Person] = Field(default=[], max_length=30)
+    told: bool  # 참석자에게 녹음·정리를 알렸다고 확인했나
+    spoken: bool = False
+    use_ai: bool = True  # 끄면 외부로 보내지 않고 항목을 직접 적는다
+
+
+class MeetingItemIn(BaseModel):
+    kind: ItemKind
+    text: str = Field(min_length=1, max_length=500)
+
+
+class MeetingItemPatch(BaseModel):
+    kind: ItemKind | None = None
+    text: str | None = Field(default=None, min_length=1, max_length=500)
+    status: ItemStatus | None = None
+
+
+class MeetingItemOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    kind: ItemKind
+    text: str
+    quote: str | None
+    who: str | None
+    due_on: date | None
+    status: str
+    source: str
+    idea_id: int | None
+
+
+class TodoIn(BaseModel):
+    text: str = Field(min_length=1, max_length=500)
+    who: str | None = Field(default=None, max_length=40)
+    due_on: date | None = None
+    item_id: int | None = None  # 이 항목에서 나온 할 일
+
+
+class TodoPatch(BaseModel):
+    text: str | None = Field(default=None, min_length=1, max_length=500)
+    who: str | None = Field(default=None, max_length=40)
+    due_on: date | None = None
+    done: bool | None = None
+
+
+class TodoOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    meeting_id: int
+    item_id: int | None
+    text: str
+    who: str | None
+    due_on: date | None
+    done_at: datetime | None
+
+
+class OpenTodoOut(BaseModel):
+    todo: TodoOut
+    meeting_title: str
+
+
+class MeetingSummary(BaseModel):
+    id: int
+    title: str
+    held_on: date
+    decided: int
+    open: int
+    todos_left: int
+
+
+class MeetingOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+    held_on: date
+    people: list[str]
+    mindmap_id: int | None
+    items: list[MeetingItemOut]
+    todos: list[TodoOut]
+
+
+class ItemStartIn(BaseModel):
+    """못 정한 것을 더블 다이아몬드로. develop이면 어떤 문제를 풀지 한 문장이 필요하다."""
+
+    to: Literal["discover", "develop"]
+    hmw_text: str | None = Field(default=None, max_length=500)

@@ -64,8 +64,10 @@ const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
  * 메모 글·녹음·AI 대화 문서·손글씨 사진을 글로 바꾸고, 확인하고 고친 글을 onText로 넘긴다.
  * onText가 true를 돌려주면 끝난 것으로 보고 확인하던 글을 지운다.
  */
-export default function ImportText({ onText }: { onText: (text: string, name: string | undefined, useAi: boolean, spoken: boolean, focuses: MapFocus[], focus: MapFocus | undefined) => Promise<boolean> }) {
-  const [draft, setDraft] = useSaved<Draft | null>("import-draft", null);
+export default function ImportText({ onText, meeting }: { /** 회의: 중점 고르기 없이, 확인한 글을 바로 넘긴다. 글은 마인드맵 쪽과 따로 남긴다 */ meeting?: (text: string, spoken: boolean) => Promise<boolean>; onText?: (text: string, name: string | undefined, useAi: boolean, spoken: boolean, focuses: MapFocus[], focus: MapFocus | undefined) => Promise<boolean> }) {
+  const draftKey = meeting ? "meeting-draft" : "import-draft";
+  const makeLabel = meeting ? "회의 정리하기" : "마인드맵으로 만들기";
+  const [draft, setDraft] = useSaved<Draft | null>(draftKey, null);
   const [useAi, setUseAi] = useSaved("import-ai", true);
   const [choosing, setChoosing] = useState<{ text: string; name?: string; focuses: MapFocus[] } | null>(null);
   const [options, setOptions] = useState<ExtractOptions | null>(null);
@@ -89,7 +91,11 @@ export default function ImportText({ onText }: { onText: (text: string, name: st
     if (!text.trim()) return setError("글이 비어 있어요.");
     if (text.length > MAX_CHARS) return setError(`글이 너무 길어요. ${MAX_CHARS / 10000}만 자까지 넣을 수 있어요. 나눠서 넣어 주세요.`);
     // 만드는 동안 이 화면이 내려가므로, 실패해도 글이 남게 먼저 적어 둔다
-    saveNow("import-draft", { unsure: [], notes: [], hasAudio: false, ...draft, text, name });
+    saveNow(draftKey, { unsure: [], notes: [], hasAudio: false, ...draft, text, name });
+    if (meeting) {
+      if (await meeting(text, !!draft?.hasAudio)) saveNow(draftKey, null);
+      return;
+    }
     setStatus("글에서 중점을 찾는 중이에요. 길면 1분쯤 걸려요");
     try {
       const { focuses } = await api.mindmapFocuses(text, name, useAi, !!draft?.hasAudio);
@@ -105,7 +111,7 @@ export default function ImportText({ onText }: { onText: (text: string, name: st
   }
 
   async function make(text: string, name?: string, focuses: MapFocus[] = [], focus?: MapFocus) {
-    if (await onText(text, name, useAi, !!draft?.hasAudio, focuses, focus)) saveNow("import-draft", null);
+    if (await onText?.(text, name, useAi, !!draft?.hasAudio, focuses, focus)) saveNow(draftKey, null);
   }
 
   async function extract(file: File, label: string): Promise<ExtractJob> {
@@ -135,7 +141,7 @@ export default function ImportText({ onText }: { onText: (text: string, name: st
     setError("");
     if (files.length === 1 && TEXT_FILE.test(files[0].name)) {
       if (files[0].size > MAX_CHARS * 4) return setError("파일이 너무 커요. 10만 자까지 넣을 수 있어요. 나눠서 넣어 주세요.");
-      return send(await readText(files[0]), files[0].name);
+      if (!meeting) return send(await readText(files[0]), files[0].name);
     }
     const next: Draft = draft ?? { text: "", unsure: [], notes: [], hasAudio: false };
     const texts = next.text.trim() ? [next.text.trim()] : [];
@@ -188,7 +194,7 @@ export default function ImportText({ onText }: { onText: (text: string, name: st
     </p>
   );
 
-  const aiChoice = (
+  const aiChoice = !meeting && (
     <label className="check">
       <input type="checkbox" checked={useAi} onChange={(e) => setUseAi(e.target.checked)} />
       <span>
@@ -242,7 +248,7 @@ export default function ImportText({ onText }: { onText: (text: string, name: st
         <label htmlFor="import-text">
           <strong>이렇게 읽었어요</strong>
         </label>
-        <p className="small muted">틀린 곳이나 뺄 내용이 있으면 고친 뒤 이어 가세요. 빈 줄로 나누면 가지가 나뉘어요.</p>
+        <p className="small muted">틀린 곳이나 뺄 내용이 있으면 고친 뒤 이어 가세요.{!meeting && " 빈 줄로 나누면 가지가 나뉘어요."}</p>
         <textarea id="import-text" rows={12} value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />
         {draft.notes.map((n) => (
           <p key={n} className="small muted">
@@ -262,7 +268,7 @@ export default function ImportText({ onText }: { onText: (text: string, name: st
         {aiChoice}
         {problem}
         <button className="primary wide" disabled={!draft.text.trim()} onClick={() => send(draft.text, draft.name)}>
-          마인드맵으로 만들기
+          {makeLabel}
         </button>
         <div className="row">
           {picker}
@@ -283,11 +289,13 @@ export default function ImportText({ onText }: { onText: (text: string, name: st
       </div>
     );
 
-  const kinds = ["메모 글(txt)", "문서(PDF, 워드, 한글 hwpx)", options?.audio && "녹음", options?.handwriting && "손글씨 사진"].filter(Boolean).join(", ");
+  const kinds = (meeting
+    ? [options?.audio && "녹음(90분까지)", "녹취록(txt, 워드, PDF)"]
+    : ["메모 글(txt)", "문서(PDF, 워드, 한글 hwpx)", options?.audio && "녹음", options?.handwriting && "손글씨 사진"]).filter(Boolean).join(", ");
   return (
     <>
       <p className="small muted">
-        {kinds}. 넣으면 글로 바꿔 가지로 나눠 드려요. 원본 파일은 저장하지 않아요.
+        {kinds}. {meeting ? "넣은 파일과 전체 글은 저장하지 않아요." : "넣으면 글로 바꿔 가지로 나눠 드려요. 원본 파일은 저장하지 않아요."}
         {options && !options.audio && " 녹음은 이 서버에서 아직 읽을 수 없어요."}
       </p>
       {aiChoice}
@@ -302,9 +310,9 @@ export default function ImportText({ onText }: { onText: (text: string, name: st
       </div>
       {pasting && (
         <>
-          <textarea rows={6} autoFocus value={pasted} aria-label="붙여 넣을 글" placeholder="메모나 대화를 복사해 여기에 붙여 넣으세요" onChange={(e) => setPasted(e.target.value)} />
+          <textarea rows={6} autoFocus value={pasted} aria-label="붙여 넣을 글" placeholder={meeting ? "이름: 말 모양이면 담당자를 더 잘 찾아요" : "메모나 대화를 복사해 여기에 붙여 넣으세요"} onChange={(e) => setPasted(e.target.value)} />
           <button className="primary wide" disabled={!pasted.trim()} onClick={() => send(pasted)}>
-            마인드맵으로 만들기
+            {makeLabel}
           </button>
         </>
       )}
