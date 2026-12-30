@@ -8,7 +8,7 @@ import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from app.api import mindmaps
@@ -21,7 +21,11 @@ from app.models import Idea, Meeting, MeetingItem, Mindmap, MindmapNode, Todo, U
 from app.schemas import (
     NODE_TEXT_MAX,
     AiBudget,
+    AnsweredOut,
+    CarryIn,
     ItemStartIn,
+    LeftItemOut,
+    LeftoversOut,
     MeetingIn,
     MeetingItemIn,
     MeetingItemPatch,
@@ -78,7 +82,59 @@ def meeting_out(db: Session, m: Meeting) -> MeetingOut:
     db.refresh(m)
     out = MeetingOut.model_validate(m)
     out.mindmap_id = m.mindmap_id if map_of(db, m) else None
+    prev = db.get(Meeting, m.prev_id) if m.prev_id else None
+    if prev is not None:
+        out.before = leftovers(db, prev, m)
     return out
+
+
+# ---------------- 회의 잇기 ----------------
+STILL_OPEN = ("new", "ok", "skipped", "todo", "growing")
+
+
+def leftovers(db: Session, prev: Meeting, now: Meeting | None = None) -> LeftoversOut:
+    """prev와 그 앞으로 이어진 회의에 남은 것. now를 주면 그 회의에서 이미 답하거나 끝낸 것도 함께."""
+    chain, m = {}, prev
+    while m is not None and m.id not in chain:
+        chain[m.id] = m
+        m = db.get(Meeting, m.prev_id) if m.prev_id else None
+    opens = db.scalars(
+        select(MeetingItem)
+        .where(MeetingItem.meeting_id.in_(chain), MeetingItem.kind == "open", MeetingItem.status.in_(STILL_OPEN))
+        .order_by(MeetingItem.id)
+    ).all()
+    undone = Todo.done_at.is_(None)
+    todos = db.scalars(
+        select(Todo)
+        .outerjoin(MeetingItem, MeetingItem.id == Todo.item_id)
+        # "정하기: …" 할 일은 못 정한 것으로 이미 보인다
+        .where(Todo.meeting_id.in_(chain), or_(MeetingItem.id.is_(None), MeetingItem.kind != "open"))
+        .where(or_(undone, Todo.done_at >= now.created_at) if now else undone)
+        .order_by(Todo.due_on.is_(None), Todo.due_on, Todo.id)
+    ).all()
+    out = LeftoversOut(
+        title=prev.title, held_on=prev.held_on,
+        opens=[LeftItemOut(item=i, meeting_title=chain[i.meeting_id].title) for i in opens],
+        todos=[OpenTodoOut(todo=TodoOut.model_validate(t), meeting_title=chain[t.meeting_id].title) for t in todos],
+    )
+    for i in now.items if now else []:
+        old = db.get(MeetingItem, i.from_item_id) if i.from_item_id else None
+        if old is not None:
+            result = {"settled": "decided", "carried": "open"}.get(old.status, "closed")
+            out.answered.append(AnsweredOut(item_id=i.id, was=old.text, result=result, text=i.text))
+    return out
+
+
+def release(db: Session, item: MeetingItem) -> None:
+    """이번 회의에서 답한 것을 무르면 지난 회의의 항목이 다시 남은 것이 된다."""
+    old = db.get(MeetingItem, item.from_item_id) if item.from_item_id else None
+    item.from_item_id = None
+    if old is None:
+        return
+    asks = db.scalars(select(Todo).where(Todo.item_id == old.id)).all()
+    for t in asks:
+        t.done_at = None
+    old.status = "growing" if old.idea_id else "todo" if asks else "ok"
 
 
 def budget_of(state: AppState) -> AiBudget:
@@ -124,6 +180,7 @@ async def create_meeting(
     lines = service.to_lines(body.text)
     if not lines:
         raise HTTPException(400, "글이 비어 있어요")
+    prev = own_meeting(db, user, body.prev_id) if body.prev_id is not None else None
     people = list(dict.fromkeys(p.strip() for p in body.people if p.strip()))
 
     data = None
@@ -152,7 +209,7 @@ async def create_meeting(
             raise HTTPException(503, {"code": "ai_failed", "message": NO_AI})
 
     title = " ".join((body.title or (data or {}).get("title") or "").split())[:200]
-    m = Meeting(user_id=user.id, title=title or f"{body.held_on.month}월 {body.held_on.day}일 회의", held_on=body.held_on, people=people)
+    m = Meeting(user_id=user.id, title=title or f"{body.held_on.month}월 {body.held_on.day}일 회의", held_on=body.held_on, people=people, prev_id=prev.id if prev else None)
     # 마인드맵을 못 만들어도 회의 정리는 이어진다
     try:
         tree = await mindmaps.read_text(MindmapFileIn(text=body.text, spoken=body.spoken), user, state)
@@ -181,11 +238,71 @@ def delete_meeting(meeting_id: int, db: Session = Depends(get_db), user: User = 
     """회의와 거기서 만든 마인드맵을 함께 지운다. 더블 다이아몬드로 보낸 주제는 남는다."""
     m = own_meeting(db, user, meeting_id)
     made = map_of(db, m)
+    for i in m.items:
+        release(db, i)
+    # 뒤에 이어진 회의는 이 회의의 앞 회의로 잇는다
+    db.execute(update(Meeting).where(Meeting.prev_id == m.id).values(prev_id=m.prev_id))
+    db.execute(update(MeetingItem).where(MeetingItem.from_item_id.in_([i.id for i in m.items])).values(from_item_id=None))
     db.delete(m)
     db.flush()
     if made is not None:
         db.delete(made)
     db.commit()
+
+
+@router.get("/meetings/{meeting_id}/leftovers", response_model=LeftoversOut)
+def get_leftovers(meeting_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """이 회의에 이어서 다음 회의를 할 때 먼저 볼 것."""
+    return leftovers(db, own_meeting(db, user, meeting_id))
+
+
+@router.post("/meetings/{meeting_id}/carry", response_model=MeetingOut)
+def carry(meeting_id: int, body: CarryIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    m = own_meeting(db, user, meeting_id)
+    left = {x.item.id for x in leftovers(db, db.get(Meeting, m.prev_id)).opens} if m.prev_id else set()
+    if body.item_id not in left:
+        raise HTTPException(409, "이미 답했거나 지난 회의에 없는 항목이에요")
+    old = db.get(MeetingItem, body.item_id)
+    text = (body.text or "").strip()
+    if body.to == "decided" and body.match_id is not None:
+        found = next((i for i in m.items if i.id == body.match_id and i.kind == "decided" and i.from_item_id is None), None)
+        if found is None:
+            raise HTTPException(400, "이번 회의에서 정한 것이 아니에요")
+        found.from_item_id, found.status = old.id, "ok"
+    else:
+        if body.to == "decided" and not text:
+            raise HTTPException(400, "어떻게 정했는지 적어 주세요")
+        new = MeetingItem(meeting_id=m.id, kind="open", text=old.text, status="ok", source="carry", from_item_id=old.id)
+        if body.to == "decided":
+            new.kind, new.text = "decided", text
+        elif body.to == "closed":
+            new.status = "dropped"
+        else:  # 키우던 생각이면 그대로 이어서 키운다
+            new.quote, new.idea_id = old.quote, old.idea_id
+            new.status = "growing" if old.idea_id else "ok"
+        db.add(new)
+    old.status = {"decided": "settled", "open": "carried", "closed": "closed"}[body.to]
+    for t in db.scalars(select(Todo).where(Todo.item_id == old.id, Todo.done_at.is_(None))):
+        t.done_at = utcnow()
+    db.commit()
+    return meeting_out(db, m)
+
+
+@router.delete("/meeting-items/{item_id}/carry", response_model=MeetingOut)
+def undo_carry(item_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """지난 회의에서 남은 것에 한 답을 무른다."""
+    m, item = own_item(db, user, item_id)
+    if item.from_item_id is None:
+        raise HTTPException(400, "지난 회의에서 넘어온 항목이 아니에요")
+    old = db.get(MeetingItem, item.from_item_id)
+    moved_on = item.status in ("settled", "carried", "closed", "todo") or (item.idea_id and not (old and old.idea_id == item.idea_id))
+    if moved_on:
+        raise HTTPException(409, "이미 할 일이나 키우기로 이어져서 되돌릴 수 없어요")
+    release(db, item)
+    if item.source == "carry":
+        db.delete(item)
+    db.commit()
+    return meeting_out(db, m)
 
 
 # ---------------- 항목 ----------------

@@ -318,9 +318,10 @@ export interface MeetingItem {
   quote: string | null;
   who: string | null;
   due_on: string | null;
-  status: "new" | "ok" | "dropped" | "checked" | "skipped" | "todo" | "growing";
-  source: "ai" | "user";
+  status: "new" | "ok" | "dropped" | "checked" | "skipped" | "todo" | "growing" | "settled" | "carried" | "closed";
+  source: "ai" | "user" | "carry";
   idea_id: number | null;
+  from_item_id: number | null;
 }
 export interface Todo {
   id: number;
@@ -347,6 +348,15 @@ export interface Meeting {
   mindmap_id: number | null;
   items: MeetingItem[];
   todos: Todo[];
+  before: Leftovers | null;
+}
+/** 지난 회의에서 남은 것 (이어진 앞 회의 전부에서 모은다) */
+export interface Leftovers {
+  title: string;
+  held_on: string;
+  opens: { item: MeetingItem; meeting_title: string }[];
+  todos: { todo: Todo; meeting_title: string }[];
+  answered: { item_id: number; was: string; result: "decided" | "open" | "closed"; text: string }[];
 }
 /** 충전한 OpenAI 금액을 얼마나 썼나 */
 export interface AiBudget {

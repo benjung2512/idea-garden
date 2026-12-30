@@ -1,14 +1,61 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, IS_DEMO } from "../api";
 import ImportText from "../components/ImportText";
-import { useSaved } from "../resume";
-import type { Idea, MeetingOptions, MeetingSummary, Todo } from "../types";
+import { saveNow, useSaved } from "../resume";
+import type { Idea, Leftovers, MeetingOptions, MeetingSummary, Todo } from "../types";
 import MeetingView, { day } from "./MeetingView";
 
 /** 폰 시계 기준 오늘 (toISOString은 한국에서 아침 9시 전이면 어제가 된다) */
 function today(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+const todoLine = (t: Todo) => [t.text, t.who, t.due_on && `${day(t.due_on)}까지`].filter(Boolean).join(" · ");
+
+function agendaText(left: Leftovers): string {
+  const part = (name: string, lines: string[]) => (lines.length ? [`[${name}]\n${lines.map((l) => `- ${l}`).join("\n")}`] : []);
+  return [
+    `${left.title} (${day(left.held_on)})에서 남은 것`,
+    ...part("이번에 정할 것", left.opens.map((x) => x.item.text)),
+    ...part("했는지 확인할 것", left.todos.map((x) => todoLine(x.todo))),
+  ].join("\n\n");
+}
+
+/** 회의를 시작할 때 볼 것: 지난번에 못 정한 것과 하기로 한 일 */
+function Agenda({ left, copied, onCopy }: { left: Leftovers; copied: boolean; onCopy: () => void }) {
+  if (!left.opens.length && !left.todos.length) return <p className="small muted">지난 회의에서 남은 것이 없어요.</p>;
+  return (
+    <div className="card meet-agenda">
+      <p>
+        <strong>이번 회의에서 먼저 볼 것</strong>
+      </p>
+      {left.opens.length > 0 && (
+        <>
+          <p className="small muted">지난번에 못 정한 것</p>
+          <ul className="meet-sum">
+            {left.opens.map((x) => (
+              <li key={x.item.id}>{x.item.text}</li>
+            ))}
+          </ul>
+        </>
+      )}
+      {left.todos.length > 0 && (
+        <>
+          <p className="small muted">하기로 한 일</p>
+          <ul className="meet-sum">
+            {left.todos.map((x) => (
+              <li key={x.todo.id}>{todoLine(x.todo)}</li>
+            ))}
+          </ul>
+        </>
+      )}
+      <button className="link small" onClick={onCopy}>
+        {copied ? "복사했어요" : "안건으로 복사하기"}
+      </button>
+      <p className="small muted">회의를 마치고 녹음이나 녹취록을 넣으면, 이것들이 정해졌는지부터 물어볼게요.</p>
+    </div>
+  );
 }
 
 /** 회의 탭: 회의를 넣고, 회의마다 결론 확인부터 할 일까지 이어 간다. */
@@ -32,15 +79,35 @@ export default function Meetings({
   const [told, setTold] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [prevId, setPrevId] = useSaved<number | null>("meeting-prev", null); // 이어지는 지난 회의
+  const [left, setLeft] = useState<Leftovers | null>(null);
+  const [copied, setCopied] = useState(false);
   const [retry, setRetry] = useState<{ text: string; spoken: boolean } | null>(null); // AI가 안 될 때 그 글로 직접 정리하기
 
   useEffect(() => {
     if (openId !== null || IS_DEMO) return;
     const fail = () => setError("불러오지 못했어요. 잠시 뒤 다시 열어 주세요.");
     api.meetingOptions().then(setOptions, fail);
-    api.meetings().then(setList, fail);
+    api.meetings().then((xs) => {
+      setList(xs);
+      setPrevId((id) => (xs.some((x) => x.id === id) ? id : null));
+    }, fail);
     api.openTodos().then(setTodos, fail);
   }, [openId]);
+
+  useEffect(() => {
+    setLeft(null);
+    setCopied(false);
+    if (openId !== null || prevId === null || IS_DEMO) return;
+    let gone = false;
+    api.leftovers(prevId).then(
+      (x) => !gone && setLeft(x),
+      () => !gone && setError("지난 회의에서 남은 것을 불러오지 못했어요. 잠시 뒤 다시 골라 주세요."),
+    );
+    return () => {
+      gone = true;
+    };
+  }, [openId, prevId]);
 
   if (IS_DEMO)
     return (
@@ -50,7 +117,21 @@ export default function Meetings({
       </section>
     );
 
-  if (openId !== null) return <MeetingView key={openId} id={openId} onBack={() => onOpen(null)} onStart={onStart} onMap={onMap} />;
+  if (openId !== null)
+    return (
+      <MeetingView
+        key={openId}
+        id={openId}
+        onBack={() => onOpen(null)}
+        onNext={() => {
+          setPrevId(openId);
+          onOpen(null);
+          window.scrollTo({ top: 0 });
+        }}
+        onStart={onStart}
+        onMap={onMap}
+      />
+    );
 
   async function make(text: string, spoken: boolean, useAi: boolean): Promise<boolean> {
     setError("");
@@ -65,8 +146,11 @@ export default function Meetings({
         people: people.split(/[,，\n]/).map((p) => p.trim().slice(0, 40)).filter(Boolean).slice(0, 30),
         told,
         use_ai: useAi,
+        prev_id: prevId ?? undefined,
       });
       setTitle("");
+      if (m.before) saveNow(`meeting-${m.id}-step`, "before"); // 지난번에 남은 것부터
+      setPrevId(null);
       onOpen(m.id);
       return true;
     } catch (e) {
@@ -108,6 +192,20 @@ export default function Meetings({
         <p className="small muted">이 서버에서는 회의를 정리할 수 없어요.</p>
       ) : (
         <>
+          {list.length > 0 && (
+            <label className="meet-date">
+              <span>지난 회의에 이어서</span>
+              <select value={prevId ?? ""} onChange={(e) => setPrevId(e.target.value ? Number(e.target.value) : null)}>
+                <option value="">새로 시작하는 회의</option>
+                {list.map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {day(x.held_on)} · {x.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {left && <Agenda left={left} copied={copied} onCopy={() => navigator.clipboard?.writeText(agendaText(left)).then(() => setCopied(true), () => setError("복사하지 못했어요. 글을 길게 눌러 직접 복사해 주세요."))} />}
           <div className="meet-form">
             <input value={title} maxLength={200} aria-label="회의 제목" placeholder="회의 제목 (비워도 돼요)" onChange={(e) => setTitle(e.target.value)} />
             <input value={people} maxLength={600} aria-label="참석자" placeholder="참석자 (쉼표로 나눠서: 민지, 준호)" onChange={(e) => setPeople(e.target.value)} />

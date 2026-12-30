@@ -2,9 +2,10 @@ import { useEffect, useState, type ReactNode } from "react";
 import { api, ApiError } from "../api";
 import { Choice, Focus, Loading } from "../components/Focus";
 import { saveNow, useSaved } from "../resume";
-import type { Idea, ItemKind, Meeting, MeetingItem, Todo } from "../types";
+import type { Idea, ItemKind, Leftovers, Meeting, MeetingItem, Todo } from "../types";
 
 const STEPS = [
+  { key: "before", label: "지난번" },
   { key: "check", label: "결론 확인" },
   { key: "assume", label: "가정" },
   { key: "open", label: "못 정한 것" },
@@ -22,11 +23,13 @@ export const day = (iso: string) => {
 export default function MeetingView({
   id,
   onBack,
+  onNext,
   onStart,
   onMap,
 }: {
   id: number;
   onBack: () => void;
+  onNext: () => void;
   onStart: (idea: Idea) => void;
   onMap: (mapId: number) => void;
 }) {
@@ -115,21 +118,23 @@ export default function MeetingView({
 
   const alive = (kind: ItemKind) => m.items.filter((i) => i.kind === kind && i.status !== "dropped");
   const props = { m, busy, run, go };
+  const at: Step = step === "before" && !m.before ? "check" : step;
 
   return (
     <section>
       <nav className="meet-steps" aria-label="회의 정리 단계">
-        {STEPS.map((s) => (
-          <button key={s.key} className={s.key === step ? "on" : ""} aria-current={s.key === step ? "step" : undefined} onClick={() => go(s.key)}>
+        {STEPS.filter((s) => s.key !== "before" || m.before).map((s) => (
+          <button key={s.key} className={s.key === at ? "on" : ""} aria-current={s.key === at ? "step" : undefined} onClick={() => go(s.key)}>
             {s.label}
           </button>
         ))}
       </nav>
-      {step === "check" && <Check {...props} alive={alive} problem={problem} />}
-      {step === "assume" && <Assume {...props} items={alive("assumption")} problem={problem} />}
-      {step === "open" && <Open {...props} items={[...alive("open"), ...alive("idea")]} onStart={onStart} problem={problem} />}
-      {step === "todo" && <Todos {...props} found={alive("todo").filter((i) => i.status === "new" || i.status === "ok")} problem={problem} />}
-      {step === "sum" && <Summary m={m} alive={alive} />}
+      {at === "before" && m.before && <Before {...props} before={m.before} problem={problem} />}
+      {at === "check" && <Check {...props} alive={alive} problem={problem} />}
+      {at === "assume" && <Assume {...props} items={alive("assumption")} problem={problem} />}
+      {at === "open" && <Open {...props} items={[...alive("open"), ...alive("idea")]} onStart={onStart} problem={problem} />}
+      {at === "todo" && <Todos {...props} found={alive("todo").filter((i) => i.status === "new" || i.status === "ok")} problem={problem} />}
+      {at === "sum" && <Summary m={m} alive={alive} onNext={onNext} />}
       <div className="focus-links">
         {back}
         {m.mindmap_id && (
@@ -183,6 +188,125 @@ function Add({ label, busy, onAdd }: { label: string; busy: boolean; onAdd: (tex
         더하기
       </button>
     </form>
+  );
+}
+
+// ---------------- 0. 지난 회의에서 남은 것 ----------------
+const ANSWER = { decided: "정했어요", open: "아직 못 정했어요", closed: "이제 필요 없어요" };
+
+function Before({ m, busy, run, go, before, problem }: StepProps & { before: Leftovers }) {
+  const [settling, setSettling] = useState<number | null>(null);
+  const now = before.opens[0];
+  const next = (
+    <button className="primary wide" onClick={() => go("check")}>
+      이번 회의로 넘어가기
+    </button>
+  );
+
+  if (now && settling === now.item.id) {
+    const found = m.items.filter((i) => i.kind === "decided" && i.status !== "dropped" && !i.from_item_id);
+    const settle = async (b: { text?: string; match_id?: number }) => {
+      const ok = await run(() => api.carry(m.id, { item_id: now.item.id, to: "decided", ...b }));
+      if (ok) setSettling(null);
+      return ok;
+    };
+    return (
+      <Focus
+        kicker={now.item.text}
+        title="어떻게 정했나요?"
+        sub={found.length ? "이번 회의에서 정한 것 중에 있으면 고르고, 없으면 적어 주세요." : undefined}
+        links={
+          <button className="link small" onClick={() => setSettling(null)}>
+            뒤로
+          </button>
+        }
+      >
+        {found.map((i) => (
+          <Choice key={i.id} onClick={() => settle({ match_id: i.id })}>
+            {i.text}
+          </Choice>
+        ))}
+        <Add label="정한 내용 직접 적기" busy={busy} onAdd={(text) => settle({ text })} />
+        {problem}
+      </Focus>
+    );
+  }
+
+  const todos = before.todos.length > 0 && (
+    <>
+      <h3>지난번에 하기로 한 일</h3>
+      <ul className="meet-todos">
+        {before.todos.map(({ todo: t }) => (
+          <li key={t.id}>
+            <label className="check">
+              <input type="checkbox" checked={!!t.done_at} disabled={busy} onChange={(e) => run(async () => void (await api.editTodo(t.id, { done: e.target.checked })))} />
+              <span className={t.done_at ? "muted" : ""}>
+                {t.text}
+                <br />
+                <span className="muted">{[t.who ?? "담당자 없음", t.due_on ? `${day(t.due_on)}까지` : "날짜 없음"].join(" · ")}</span>
+              </span>
+            </label>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+  const answered = before.answered.length > 0 && (
+    <>
+      <h3>답한 것</h3>
+      <ul className="meet-todos">
+        {before.answered.map((a) => (
+          <li key={a.item_id}>
+            <span className="small">
+              {a.was}
+              <br />
+              <span className="muted">{a.result === "decided" ? `정했어요: ${a.text}` : ANSWER[a.result]}</span>
+            </span>
+            <button className="link small" disabled={busy} onClick={() => run(() => api.undoCarry(a.item_id))}>
+              되돌리기
+            </button>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+
+  if (!now)
+    return (
+      <Focus
+        kicker={`지난 회의 · ${before.title} · ${day(before.held_on)}`}
+        title={before.answered.length ? "지난번에 못 정한 것을 다 살펴봤어요" : "지난번에 못 정한 것은 없어요"}
+        sub={before.todos.length ? "끝낸 일이 있으면 표시해 주세요. 안 끝난 일은 계속 남아 있어요." : undefined}
+      >
+        {todos}
+        {answered}
+        {problem}
+        {next}
+      </Focus>
+    );
+  return (
+    <Focus
+      kicker={`${now.meeting_title}에서 못 정한 것 · ${before.opens.length}개 남음`}
+      title={now.item.text}
+      sub="이번 회의에서 정해졌나요?"
+      links={
+        <button className="link small" onClick={() => go("check")}>
+          나중에 볼래요
+        </button>
+      }
+    >
+      <Quote item={now.item} />
+      <Choice hint="어떻게 정했는지 남겨요" onClick={() => setSettling(now.item.id)}>
+        {ANSWER.decided}
+      </Choice>
+      <Choice hint={now.item.idea_id ? "키우던 생각도 이번 회의로 이어져요" : "이번 회의의 못 정한 것으로 넘겨요"} onClick={() => run(() => api.carry(m.id, { item_id: now.item.id, to: "open" }))}>
+        {ANSWER.open}
+      </Choice>
+      <Choice onClick={() => run(() => api.carry(m.id, { item_id: now.item.id, to: "closed" }))}>{ANSWER.closed}</Choice>
+      {problem}
+      {todos}
+      {answered}
+    </Focus>
   );
 }
 
@@ -402,7 +526,7 @@ function Open({ m, busy, run, go, items, onStart, problem }: StepProps & { items
       </Focus>
     );
 
-  const state = { growing: "키우는 중", todo: "할 일로 남김", skipped: "나중에" } as Record<string, string>;
+  const state = { growing: "키우는 중", todo: "할 일로 남김", skipped: "나중에", settled: "다음 회의에서 정함", carried: "다음 회의로 넘김", closed: "필요 없어짐" } as Record<string, string>;
   return (
     <Focus title={items.length ? "못 정한 것을 하나씩 풀어 봐요" : "못 정한 것이 없어요"} sub={items.length ? "지금 풀고 싶은 것만 골라도 돼요." : undefined}>
       {items.map((i) => (
@@ -573,13 +697,16 @@ function Todos({ m, busy, run, go, found, problem }: StepProps & { found: Meetin
 }
 
 // ---------------- 5. 한 장 정리 ----------------
-function Summary({ m, alive }: { m: Meeting; alive: (k: ItemKind) => MeetingItem[] }) {
+function Summary({ m, alive, onNext }: { m: Meeting; alive: (k: ItemKind) => MeetingItem[]; onNext: () => void }) {
   const [copied, setCopied] = useState<"ok" | "fail" | null>(null);
   const unsure = [...alive("decided"), ...alive("open")].some((i) => i.status === "new");
+  const line = (t: Todo) => [t.text, t.who, t.due_on && `${day(t.due_on)}까지`, t.done_at && "끝냄"].filter(Boolean).join(" · ");
+  const late = (m.before?.todos ?? []).map((x) => x.todo).filter((t) => !t.done_at);
   const parts = [
     { name: "정한 것", lines: alive("decided").map((i) => i.text) },
     { name: "못 정한 것", lines: alive("open").map((i) => i.text) },
-    { name: "할 일", lines: m.todos.map((t) => [t.text, t.who, t.due_on && `${day(t.due_on)}까지`, t.done_at && "끝냄"].filter(Boolean).join(" · ")) },
+    { name: "할 일", lines: m.todos.map(line) },
+    ...(late.length ? [{ name: "지난번부터 남은 할 일", lines: late.map(line) }] : []),
   ];
   const text = [`${m.title} (${day(m.held_on)})`, ...parts.map((p) => `[${p.name}]\n${p.lines.map((l) => `- ${l}`).join("\n") || "- 없음"}`)].join("\n\n");
   return (
@@ -614,6 +741,9 @@ function Summary({ m, alive }: { m: Meeting; alive: (k: ItemKind) => MeetingItem
           {copied === "ok" ? "복사했어요. 단톡방에 붙여 넣으면 돼요." : "복사하지 못했어요. 글을 길게 눌러 직접 복사해 주세요."}
         </p>
       )}
+      <button className="ghost wide" onClick={onNext}>
+        이 회의에 이어서 다음 회의 하기
+      </button>
     </Focus>
   );
 }

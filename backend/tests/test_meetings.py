@@ -188,3 +188,66 @@ def test_paid_but_unusable_answer_is_counted(client, auth, logs):
     assert r.status_code == 503 and r.json()["detail"]["code"] == "ai_failed"
     assert [q.question_type for q in logs()] == ["meeting_items_failed"]
     assert llm.credit()[0] == pytest.approx(0.2)  # 두 번 부른 값
+
+
+def test_next_meeting_picks_up_what_was_left(client, auth):
+    first = make(client, auth, use_ai=False, title="첫 회의").json()
+    url = f"/api/meetings/{first['id']}"
+    for text in ("홍보 방법", "가격", "로고", "이름"):
+        first = client.post(f"{url}/items", json={"kind": "open", "text": text}, headers=auth).json()
+    promo, price, logo, name = of(first, "open")
+    client.post(f"{url}/todos", json={"text": "정하기: 가격", "item_id": price["id"]}, headers=auth)
+    client.post(f"{url}/todos", json={"text": "동아리 목록", "who": "민지"}, headers=auth)
+    idea = client.post(f"/api/meeting-items/{logo['id']}/start", json={"to": "discover"}, headers=auth).json()["idea"]["id"]
+    left = client.get(f"{url}/leftovers", headers=auth).json()
+    assert len(left["opens"]) == 4 and [t["todo"]["text"] for t in left["todos"]] == ["동아리 목록"]
+
+    second = make(client, auth, prev_id=first["id"], title="둘째 회의", held_on="2027-01-06").json()
+    say = lambda **b: client.post(f"/api/meetings/{second['id']}/carry", json=b, headers=auth)  # noqa: E731
+    assert len(second["before"]["opens"]) == 4
+    assert say(item_id=promo["id"], to="decided").status_code == 400  # 무엇으로 정했는지 있어야 한다
+    ai = of(second, "decided")[0]
+    assert say(item_id=promo["id"], to="decided", match_id=ai["id"]).status_code == 200
+    assert say(item_id=promo["id"], to="closed").status_code == 409  # 두 번 답하지 않는다
+    say(item_id=price["id"], to="open")
+    say(item_id=logo["id"], to="open")
+    m = say(item_id=name["id"], to="closed").json()
+    assert m["before"]["opens"] == []
+    assert [(a["was"], a["result"]) for a in sorted(m["before"]["answered"], key=lambda a: a["was"])] == [
+        ("가격", "open"), ("로고", "open"), ("이름", "closed"), ("홍보 방법", "decided")]
+    carried = [i for i in of(m, "open") if i["from_item_id"] == logo["id"]][0]
+    assert (carried["status"], carried["idea_id"]) == ("growing", idea)
+    assert next(x for x in client.get("/api/meetings", headers=auth).json() if x["id"] == first["id"])["open"] == 0
+
+    # 끝낸 할 일은 이번 회의에 끝낸 것으로 보인다
+    t = m["before"]["todos"][0]["todo"]["id"]
+    client.patch(f"/api/todos/{t}", json={"done": True}, headers=auth)
+    m = client.get(f"/api/meetings/{m['id']}", headers=auth).json()
+    assert m["before"]["todos"][0]["todo"]["done_at"]
+    client.patch(f"/api/todos/{t}", json={"done": False}, headers=auth)
+
+    # 되돌리기: AI가 뽑은 결정은 남고, 넘긴 항목은 사라진다
+    m = client.delete(f"/api/meeting-items/{ai['id']}/carry", headers=auth).json()
+    assert ai["id"] in [i["id"] for i in m["items"]]
+    p = next(i for i in m["items"] if i["from_item_id"] == price["id"])
+    m = client.delete(f"/api/meeting-items/{p['id']}/carry", headers=auth).json()
+    assert p["id"] not in [i["id"] for i in m["items"]]
+    assert {x["item"]["text"]: x["item"]["status"] for x in m["before"]["opens"]} == {"홍보 방법": "ok", "가격": "todo"}
+
+    # 셋째 회의는 첫 회의에 남은 것까지 본다
+    third = make(client, auth, prev_id=second["id"], use_ai=False).json()
+    assert {"홍보 방법", "가격", "로고"} <= {x["item"]["text"] for x in third["before"]["opens"]}
+    # 가운데 회의를 지우면 답이 무르고, 셋째는 첫 회의에 이어진다
+    assert client.delete(f"/api/meetings/{second['id']}", headers=auth).status_code == 204
+    third = client.get(f"/api/meetings/{third['id']}", headers=auth).json()
+    assert third["before"]["title"] == "첫 회의" and len(third["before"]["opens"]) == 4
+    client.delete(url, headers=auth)
+    assert client.get(f"/api/meetings/{third['id']}", headers=auth).json()["before"] is None
+
+
+def test_cannot_follow_someone_elses_meeting(client, auth):
+    m = make(client, auth, use_ai=False).json()
+    other = client.post("/api/auth/login", json={"invite_code": "TEST", "nickname": "남", "consent_ai_transfer": True}).json()
+    h = {"Authorization": f"Bearer {other['token']}"}
+    assert client.get(f"/api/meetings/{m['id']}/leftovers", headers=h).status_code == 404
+    assert make(client, h, prev_id=m["id"], use_ai=False).status_code == 404

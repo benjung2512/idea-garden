@@ -611,6 +611,7 @@ class MeetingIn(BaseModel):
     told: bool  # 참석자에게 녹음·정리를 알렸다고 확인했나
     spoken: bool = False
     use_ai: bool = True  # 끄면 외부로 보내지 않고 항목을 직접 적는다
+    prev_id: int | None = None  # 이어지는 지난 회의
 
 
 class MeetingItemIn(BaseModel):
@@ -636,6 +637,7 @@ class MeetingItemOut(BaseModel):
     status: str
     source: str
     idea_id: int | None
+    from_item_id: int | None
 
 
 class TodoIn(BaseModel):
@@ -678,6 +680,41 @@ class MeetingSummary(BaseModel):
     todos_left: int
 
 
+class LeftItemOut(BaseModel):
+    """지난 회의에서 못 정한 것."""
+
+    item: MeetingItemOut
+    meeting_title: str
+
+
+class AnsweredOut(BaseModel):
+    """지난 회의에서 못 정한 것 하나를 이번 회의에서 어떻게 했나."""
+
+    item_id: int  # 이번 회의의 항목
+    was: str
+    result: Literal["decided", "open", "closed"]
+    text: str
+
+
+class LeftoversOut(BaseModel):
+    """지난 회의에서 남은 것. 바로 앞 회의뿐 아니라 이어진 앞 회의 전부에서 모은다."""
+
+    title: str  # 바로 앞 회의
+    held_on: date
+    opens: list[LeftItemOut]
+    todos: list[OpenTodoOut]
+    answered: list[AnsweredOut] = []
+
+
+class CarryIn(BaseModel):
+    """지난 회의의 못 정한 것에 답하기: 정했다 / 아직이다 / 이제 필요 없다."""
+
+    item_id: int
+    to: Literal["decided", "open", "closed"]
+    text: str | None = Field(default=None, max_length=500)  # 정한 내용
+    match_id: int | None = None  # 이번 회의에서 이미 뽑힌 결정이 그 답일 때
+
+
 class MeetingOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -688,6 +725,7 @@ class MeetingOut(BaseModel):
     mindmap_id: int | None
     items: list[MeetingItemOut]
     todos: list[TodoOut]
+    before: LeftoversOut | None = None  # 이어지는 지난 회의가 있을 때
 
 
 class ItemStartIn(BaseModel):

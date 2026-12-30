@@ -25,6 +25,7 @@ import type {
   MindmapSummary,
   Meeting,
   MeetingItem,
+  Leftovers,
   MeetingOptions,
   MeetingSummary,
   ItemKind,
@@ -176,13 +177,17 @@ export const api = {
   meetingOptions: () => req<MeetingOptions>("GET", "/meetings/options"),
   meetings: () => req<MeetingSummary[]>("GET", "/meetings"),
   meeting: (id: number) => req<Meeting>("GET", `/meetings/${id}`),
-  createMeeting: (b: { text: string; title?: string; held_on: string; people: string[]; told: boolean; spoken: boolean; use_ai: boolean }) =>
+  createMeeting: (b: { text: string; title?: string; held_on: string; people: string[]; told: boolean; spoken: boolean; use_ai: boolean; prev_id?: number }) =>
     req<Meeting>("POST", "/meetings", b),
   deleteMeeting: (id: number) => req<void>("DELETE", `/meetings/${id}`),
+  leftovers: (id: number) => req<Leftovers>("GET", `/meetings/${id}/leftovers`),
+  /** 지난 회의에서 못 정한 것에 답하기 */
+  carry: (id: number, b: { item_id: number; to: "decided" | "open" | "closed"; text?: string; match_id?: number }) => req<Meeting>("POST", `/meetings/${id}/carry`, b),
+  undoCarry: (itemId: number) => req<Meeting>("DELETE", `/meeting-items/${itemId}/carry`),
   /** 고치거나 빼지 않은 결론을 맞는 것으로 */
   confirmMeeting: (id: number) => req<Meeting>("POST", `/meetings/${id}/confirm`),
   addMeetingItem: (id: number, kind: ItemKind, text: string) => req<Meeting>("POST", `/meetings/${id}/items`, { kind, text }),
-  editMeetingItem: (itemId: number, b: { kind?: ItemKind; text?: string; status?: Exclude<MeetingItem["status"], "growing"> }) =>
+  editMeetingItem: (itemId: number, b: { kind?: ItemKind; text?: string; status?: "new" | "ok" | "dropped" | "checked" | "skipped" }) =>
     req<Meeting>("PATCH", `/meeting-items/${itemId}`, b),
   startMeetingItem: (itemId: number, b: { to: "discover" | "develop"; hmw_text?: string }) =>
     req<{ idea: Idea; definition_id: number | null }>("POST", `/meeting-items/${itemId}/start`, b),

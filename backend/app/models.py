@@ -446,6 +446,7 @@ class Meeting(Base):
     held_on: Mapped[date] = mapped_column(Date)
     people: Mapped[list] = mapped_column(JSON, default=list)  # 참석자 이름
     mindmap_id: Mapped[int | None] = mapped_column(ForeignKey("mindmaps.id", ondelete="SET NULL"), nullable=True)
+    prev_id: Mapped[int | None] = mapped_column(ForeignKey("meetings.id", ondelete="SET NULL"), nullable=True)  # 이어지는 지난 회의
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     items: Mapped[list["MeetingItem"]] = relationship(cascade="all, delete-orphan", order_by="MeetingItem.id")
@@ -466,9 +467,12 @@ class MeetingItem(Base):
     due_on: Mapped[date | None] = mapped_column(Date)
     # new(아직 안 봄) | ok(맞아요) | dropped(빼기) | checked(가정: 이미 확인함) | skipped(넘어가기·나중에)
     # | todo(할 일로 남김) | growing(더블 다이아몬드로 보냄)
+    # 다음 회의에서 다룬 못 정한 것: settled(정해짐) | carried(또 못 정해서 넘김) | closed(필요 없어짐)
     status: Mapped[str] = mapped_column(String(10), default="new")
-    source: Mapped[str] = mapped_column(String(10), default="user")  # ai | user(직접 쓰거나 고침)
+    source: Mapped[str] = mapped_column(String(10), default="user")  # ai | user(직접 쓰거나 고침) | carry(지난 회의에서 넘어옴)
     idea_id: Mapped[int | None] = mapped_column(ForeignKey("ideas.id", ondelete="SET NULL"), nullable=True)
+    # 지난 회의의 못 정한 것에 답한 항목이면 그 항목
+    from_item_id: Mapped[int | None] = mapped_column(ForeignKey("meeting_items.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

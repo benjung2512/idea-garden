@@ -24,6 +24,7 @@ def upgrade() -> None:
         sa.Column('held_on', sa.Date(), nullable=False),
         sa.Column('people', sa.JSON(), nullable=False),
         sa.Column('mindmap_id', sa.Integer(), sa.ForeignKey('mindmaps.id', ondelete='SET NULL'), nullable=True),
+        sa.Column('prev_id', sa.Integer(), sa.ForeignKey('meetings.id', ondelete='SET NULL'), nullable=True),
         sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
     )
     op.create_index('ix_meetings_user_id', 'meetings', ['user_id'])
@@ -39,6 +40,7 @@ def upgrade() -> None:
         sa.Column('status', sa.String(length=10), nullable=False),
         sa.Column('source', sa.String(length=10), nullable=False),
         sa.Column('idea_id', sa.Integer(), sa.ForeignKey('ideas.id', ondelete='SET NULL'), nullable=True),
+        sa.Column('from_item_id', sa.Integer(), sa.ForeignKey('meeting_items.id', ondelete='SET NULL'), nullable=True),
         sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
     )
     op.create_index('ix_meeting_items_meeting_id', 'meeting_items', ['meeting_id'])
