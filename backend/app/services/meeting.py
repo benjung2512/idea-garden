@@ -13,9 +13,9 @@ from app.services.mindmap.words import split_spoken
 KINDS = ("decided", "open", "assumption", "todo", "idea")
 MOST = {"assumption": 3}  # 한 번에 물어볼 가정은 적게
 MOST_EACH = 15
-# 못 정한 것의 상황: 무엇이 문제인지 모름 | 방법이 없음 | 나온 것 가운데 못 고름 | 알아봐야 정할 수 있음 | 사람끼리 더 맞춰야 함
-WAYS = ("problem", "ideas", "choose", "info", "talk")
-UNSURE = "ideas"  # 애매하면: 안건을 그대로 풀 문제로 두고 바로 적을 수 있고, 거기서 문제부터 다시 찾을 수도 있다
+# 못 정한 것의 상황: 무엇이 문제인지 모름 | 방법이 없음 | 나온 것 가운데 못 고름 | 알아봐야 정할 수 있음 | 사람끼리 더 맞춰야 함 | 생각이 뒤섞여 정리가 먼저
+WAYS = ("think", "ideas", "choose", "info", "talk", "problem")  # "다른 방법으로"를 누르면 이 차례로 돈다
+UNSURE = "think"  # 애매하면: 아는 것과 모르는 것부터 차분히 나눈다
 CHOICES_MAX = 5
 QUOTE_LINES = 3
 QUOTE_MAX = 400
@@ -77,9 +77,6 @@ def either(text: str) -> list[str]:
     return found[:CHOICES_MAX] if len(found) >= 2 else []
 
 
-ACTIVE = ("problem", "ideas", "choose")  # 사용자가 여기서 생각을 이어 갈 수 있는 상황
-
-
 def filled(r: dict | None) -> dict:
     return {"way": UNSURE, "second": "", "why": "", "next": "", "choices": [], **(r or {})}
 
@@ -94,23 +91,25 @@ def seen(text: str, was: dict | None) -> dict | None:
     if was is None and not either(text):
         return None
     r = filled(was)
-    found = either(text) if unjudged(was) and r["way"] in ("ideas", "problem") else []
+    found = either(text) if unjudged(was) and r["way"] in ("ideas", "problem", "think") else []
     if found:
         r |= {"way": "choose", "second": r["way"], "next": "", "choices": found}
     return r
 
 
 def turn(text: str, was: dict | None, way: str) -> dict:
-    """"이게 아니에요": 다른 상황으로 바꾼다. 다시 누르면 돌아올 수 있게, 앞 상황에 맞춰 만든 글은 넣어 둔다."""
+    """"다른 방법으로": 상황을 바꾼다. 누를 때마다 아직 안 본 것으로 넘어가고, 앞 상황에 맞춰 만든 글은 돌아올 때 쓰게 넣어 둔다."""
     r = filled(seen(text, was))
     if r["way"] == way:
         return r
     mine = ("why", "next")
-    back = r.get("other") if r["second"] == way else None
-    out = {**r, **{k: "" for k in mine}, **(back or {}), "way": way, "second": r["way"], "other": {k: r[k] for k in mine}}
-    if way == "choose":
-        out["choices"] = r["choices"] or either(text)
-    return out
+    kept = {**r.get("other", {}), r["way"]: {k: r[k] for k in mine}}
+    choices = r["choices"] or either(text)
+    tried = [w for w in [*r.get("tried", []), r["way"]] if w != way]
+    left = [w for w in WAYS if w != way and w not in tried and (w != "choose" or len(choices) >= 2)]
+    if not left:
+        tried, left = [], [tried[0]]  # 다 보았으면 처음 것부터 다시
+    return {**r, **{k: "" for k in mine}, **kept.get(way, {}), "way": way, "second": left[0], "choices": choices, "tried": tried, "other": kept}
 
 
 def judge(data: dict, items: list[tuple[int, str, str]]) -> dict[int, dict]:
@@ -136,15 +135,15 @@ def route(item: dict, lines: list[str]) -> dict:
             choices.append(text)
     choices = choices[:CHOICES_MAX]
     way, second = item.get("way"), item.get("second")
-    if len(choices) < 2 or way not in WAYS or way in ("problem", "ideas"):
+    if len(choices) < 2 or way not in WAYS or way in ("problem", "ideas", "think"):
         choices = either(line(item.get("text"), TEXT_MAX)) or choices
         if len(choices) >= 2 and way not in ("info", "talk", "choose") and either(line(item.get("text"), TEXT_MAX)):
             way, second, item = "choose", way, {**item, "next": ""}  # 낮이냐 저녁이냐처럼 답이 이미 적힌 안건
     if way not in WAYS or (way == "choose" and len(choices) < 2):
         way, second, item = UNSURE, "", {}
-    fits = second in WAYS and second != way and (second != "choose" or len(choices) >= 2) and (way in ACTIVE or second in ACTIVE)
+    fits = second in WAYS and second != way and (second != "choose" or len(choices) >= 2)
     if not fits:
-        second = "choose" if way != "choose" and len(choices) >= 2 else "problem" if way == "ideas" else "ideas"
+        second = "choose" if way != "choose" and len(choices) >= 2 else "ideas" if way == "think" else "think"
     return {
         "way": way, "second": second, "why": line(item.get("why"), 60),
         "next": line(item.get("next"), TEXT_MAX) if way in ("ideas", "info") else "",
@@ -249,10 +248,7 @@ def said(quote: str | None, text: str) -> list[str]:
 
 
 # ---------------- 안건 하나를 펼치고 추려 한 줄로 남기는 공간 ----------------
-# 쓸 수 있는 칸. 마인드맵은 칸이 하나(""), 비교는 답마다 좋은 점과 걱정되는 점, 의견은 네 칸
-SIDES = {"ideas": ("",), "info": ("",), "choose": ("choice", "good", "worry"), "talk": ("mine", "why", "other", "give")}
-SIDE_KO = {"choice": "답", "good": "좋은 점", "worry": "걱정되는 점", "mine": "내 생각", "why": "그렇게 생각하는 이유", "other": "상대가 걱정하는 점", "give": "양보할 수 있는 점"}
-ENDS = {"ideas": "해 볼 아이디어", "choose": "고른 것과 이유", "info": "알아낸 것", "talk": "다음 회의에서 할 말"}
+ENDS = {"ideas": "해 볼 아이디어", "choose": "고른 것", "think": "내 결론", "info": "알아낸 것", "talk": "다음 회의에서 할 말"}
 NOTES_MAX = 80
 
 
@@ -260,44 +256,9 @@ def centre(text: str, r: dict | None, way: str) -> str:
     return (r or {}).get("next") or text if way == "ideas" else text
 
 
-def planted(text: str, quote: str | None, r: dict | None, way: str) -> dict:
-    """처음 여는 공간. 회의에서 나온 말과 답을 미리 놓아 둔다."""
-    if way == "choose":
-        found = [("choice", c) for c in (r or {}).get("choices") or either(text)]
-    elif way == "talk":
-        found = []  # 누구의 어느 칸인지는 사용자가 안다
-    else:
-        found = [("", t) for t in said(quote, text)]
-    return {"notes": [{"id": n, "text": t, "side": s, "under": None, "link": "", "source": "said"} for n, (s, t) in enumerate(found, start=1)], "line": ""}
-
-
-def wrong(way: str, notes: list[dict]) -> bool:
-    """가지가 없는 곳에 달렸거나, 이 유형에 없는 칸이면 True."""
-    at: dict[int, dict] = {}
-    for n in notes:  # 위 가지가 늘 앞에 온다
-        up = at.get(n["under"]) if n["under"] is not None else None
-        if n["id"] in at or n["side"] not in SIDES[way] or (n["under"] is not None and up is None):
-            return True
-        if way == "choose" and (n["side"] == "choice") != (up is None) or (up and way == "choose" and up["side"] != "choice"):
-            return True
-        at[n["id"]] = n
-    return False
-
-
 def outline(notes: list[dict]) -> str:
     """AI에 줄 글."""
-    kids: dict[int | None, list[dict]] = {}
-    for n in notes:
-        kids.setdefault(n["under"], []).append(n)
-
-    def walk(under: int | None, deep: int) -> list[str]:
-        out = []
-        for n in kids.get(under, []):
-            name = f"{SIDE_KO[n['side']]}: " if n["side"] else "회의에서 나온 말: " if n["source"] == "said" else ""
-            out += [f"{'  ' * deep}- {name}{n['text']}", *walk(n["id"], deep + 1)]
-        return out
-
-    return "\n".join(walk(None, 0))
+    return "\n".join(f"- {n['card']}: {n['text']}" if n["card"] else f"- {n['text']}" for n in notes)
 
 
 def one_line(v, most: int = TEXT_MAX) -> str:

@@ -28,7 +28,6 @@ import type {
   BoardNote,
   BoardWay,
   ItemWay,
-  Stuck,
   MeetingItem,
   Leftovers,
   MeetingOptions,
@@ -145,6 +144,7 @@ export const api = {
   grow: (id: number) => req<Idea>("POST", `/ideas/${id}/grow`),
   quick: (ideaId: number) => req<Quick>("GET", `/ideas/${ideaId}/quick`),
   quickOptions: (ideaId: number, step: QuickStep, more = false) => req<Quick>("POST", `/ideas/${ideaId}/quick/${step}/options${more ? "?more=true" : ""}`),
+  quickCards: (ideaId: number, asked: boolean) => req<Quick>("POST", `/ideas/${ideaId}/quick/ideas/cards${asked ? "?asked=true" : ""}`),
   quickAdd: (ideaId: number, step: QuickGather, text: string) => req<Quick>("POST", `/ideas/${ideaId}/quick/${step}/branches`, { text }),
   /** 막 적은 글을 마인드맵 가지로 */
   quickWrite: (ideaId: number, step: QuickGather, text: string) => req<Quick>("POST", `/ideas/${ideaId}/quick/${step}/write`, { text }),
@@ -210,8 +210,8 @@ export const api = {
   judgeItems: (id: number) => req<Meeting>("POST", `/meetings/${id}/routes`),
   /** 안건 하나를 펼치는 공간 */
   board: (itemId: number, way: BoardWay) => req<Board>("GET", `/meeting-items/${itemId}/board/${way}`),
+  boardCards: (itemId: number, way: BoardWay, asked: boolean) => req<Board>("POST", `/meeting-items/${itemId}/board/${way}/cards${asked ? "?asked=true" : ""}`),
   saveBoard: (itemId: number, way: BoardWay, notes: BoardNote[]) => req<void>("PUT", `/meeting-items/${itemId}/board/${way}`, { notes }),
-  boardStuck: (itemId: number, way: BoardWay, shown: string[]) => req<Stuck>("POST", `/meeting-items/${itemId}/board/${way}/stuck`, { shown }),
   boardLine: (itemId: number, way: BoardWay) => req<{ line: string }>("POST", `/meeting-items/${itemId}/board/${way}/line`),
   finishBoard: (itemId: number, way: BoardWay, line: string) => req<Meeting>("POST", `/meeting-items/${itemId}/board/${way}/done`, { line }),
   /** 풀 문제를 정하고 안건으로 돌아간다 */
@@ -289,7 +289,7 @@ export const api = {
   deleteSolution: (sid: number) => req<void>("DELETE", `/solutions/${sid}`),
   scamperList: (did: number) => req<Question[]>("GET", `/definitions/${did}/scamper`),
   /** 생각 넓히기 질문 10개 (문제 정의에 맞게 다시 쓴 것, 정의마다 한 번 만들고 저장) */
-  widenQuestions: (did: number) => req<Question[]>("POST", `/definitions/${did}/widen`),
+  widenQuestions: (did: number, more = false) => req<Question[]>("POST", `/definitions/${did}/widen${more ? "?more=true" : ""}`),
   scamperCards: (did: number, count = 4) => req<Question[]>("POST", `/definitions/${did}/scamper`, { count }),
   groupSolutions: (did: number) =>
     req<{ group_id: number; solutions: Solution[] }[]>("POST", `/definitions/${did}/solutions/group`),

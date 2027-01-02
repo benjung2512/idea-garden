@@ -42,6 +42,7 @@ from app.schemas import (
     QuickStepOut,
     QuickWriteIn,
 )
+from app.services import decks
 from app.services import quick as service
 from app.services.mindmap.keywords import hide_private
 from app.services.questions import generate_structured
@@ -189,6 +190,7 @@ def out(db: Session, idea: Idea) -> QuickOut:
     return QuickOut(
         steps=[QuickStepOut(key=s, used=s in used, pick=q["picks"].get(s), options=options(s), asked=bool(q["options"].get(s))) for s in service.STEPS],
         now=service.now(q), branches=have, map_id=topic.mindmap_id if topic else None,
+        cards=q["cards"], deck=decks.size("ideas"),
         auto=may_send(db, idea, m), meeting_id=m.id if m else None,
         mission_id=mission.id if mission and mission.status == "todo" else None,
     )
@@ -333,7 +335,7 @@ def add_branch(idea_id: int, step: QuickGather, body: QuickBranchIn, db: Session
     q = began(db, idea)
     need_first(q, step)
     if not any(service.same(text, b["text"]) for b in listed(db, idea, q)[step]):  # 두 번 담아도 하나
-        from_ai = any(service.same(text, o["text"]) for o in q["options"].get(step, []))
+        from_ai = any(service.same(text, o["text"]) for o in q["options"].get(step, []) + [{"text": c["example"]} for c in q["cards"]])
         grow_branch(db, place(db, idea, q, step), text, "ai" if from_ai else "user")
         changed(db, idea, q, step)
     return out(db, idea)
@@ -437,6 +439,78 @@ def keep(idea_id: int, db: Session = Depends(get_db), user: User = Depends(curre
     return out(db, idea)
 
 
+async def draw(
+    db: Session, state: AppState, user: User, way: str, cards: list[dict], *, ai: bool, asked: bool, private: bool,
+    target: tuple[str, int], topic: str, notes: str, decided: str, shown: list[str], tier: str | None = None,
+) -> list[dict]:
+    """이 상황의 카드를 더 쌓는다. ai가 아니거나 AI가 안 되면 정해 둔 질문으로. asked면 정해 둔 질문을 안건에 맞춰 달라고 누른 것이다.
+
+    private면 회의에서 나온 말이라, 충전한 금액을 다 썼을 때 부르지 않고 AI가 낸 글도 기록에 남기지 않는다.
+    """
+    if asked:
+        while cards and cards[-1]["fixed"]:
+            cards = cards[:-1]
+    want = decks.hand(way, len(cards))
+    if not want:
+        return cards
+    data = None
+    if ai and not (private and state.llm.credit()[2] == "out"):
+        try:
+            data, _ = await asyncio.wait_for(
+                generate_structured(
+                    db, state, user, "cards", *target,
+                    {
+                        "topic": hide_private(topic), "need": decks.DECKS[way]["need"], "example": decks.DECKS[way]["example"],
+                        "notes": hide_private(notes) or "(없음)", "decided": hide_private(decided) or "(없음)", "cards": decks.listed(want),
+                        "shown": hide_private("\n".join(f"- {s}" for s in [*shown, *(c["example"] for c in cards)] if s)) or "(없음)",
+                    },
+                    f"안건 카드: {way}", lambda d: None if sum(c["fixed"] for c in decks.deal(d, want)) < len(want) / 2 else "쓸 카드가 모자람",
+                    tier=tier, keep_output=not private,
+                ),
+                timeout=state.settings.meeting_options_wait_sec,
+            )
+        except Exception as e:  # noqa: BLE001  시간 초과 등
+            log.warning("안건 카드 실패: %s", type(e).__name__)
+            db.rollback()
+    if asked and data is None:
+        raise HTTPException(503, {"code": "ai_failed", "message": "지금은 맞춘 카드를 받지 못했어요. 이 질문으로 이어 가거나 잠시 뒤 다시 눌러 주세요."})
+    return cards + decks.deal(data, want)
+
+
+def material(db: Session, idea: Idea, m: Meeting | None, item: MeetingItem | None, have: dict) -> tuple[list[str], list[str]]:
+    """AI에 함께 줄 자료: (회의에서 나온 말과 카드, 그 회의에서 정한 것)."""
+    cards = db.scalars(
+        select(ProblemCard.text).where(ProblemCard.idea_id == idea.id, ProblemCard.text != idea.raw_text).order_by(ProblemCard.id.desc()).limit(NOTES)
+    ).all()
+    known = {b["text"] for b in have["pain"]}
+    notes = ([item.quote] if item and item.quote else []) + [f"- {t}" for t in cards if t not in known]
+    return notes, [f"- {i.text}" for i in m.items if i.kind == "decided" and i.status != "dropped" and i.id != item.id] if m else []
+
+
+@router.post("/ideas/{idea_id}/quick/ideas/cards", response_model=QuickOut)
+async def more_cards(
+    idea_id: int, asked: bool = False, db: Session = Depends(get_db), user: User = Depends(current_user), state: AppState = Depends(get_state),
+):
+    """풀 문제에 맞춘 아이디어 카드를 세 장 더."""
+    idea = growing_idea(db, user, idea_id)
+    q = began(db, idea)
+    need_first(q, "ideas")
+    leaning, have = service.before(q, "ideas"), listed(db, idea, q)
+    m, item = source_item(db, idea)
+    notes, decided = material(db, idea, m, item, have)
+    cards = await draw(
+        db, state, user, "ideas", q["cards"], ai=asked or may_send(db, idea, m), asked=asked, private=idea.from_meeting, target=("idea", idea.id),
+        topic=leaning["problem"], notes="\n".join([f"- 주제: {idea.raw_text}", *notes]), decided="\n".join(decided), shown=[b["text"] for b in have["ideas"]],
+    )
+    db.refresh(idea)  # 기다리는 동안 담은 것을 덮지 않게
+    q = began(db, idea)
+    if service.before(q, "ideas") == leaning:  # 그사이 풀 문제를 바꿨으면 맞지 않는 카드다
+        q["cards"] = cards
+        idea.quick = q
+        db.commit()
+    return out(db, idea)
+
+
 @router.post("/ideas/{idea_id}/quick/{step}/options", response_model=QuickOut)
 async def suggest(
     idea_id: int, step: QuickStep, more: bool = False,
@@ -444,8 +518,8 @@ async def suggest(
 ):
     """이 단계에서 고를 추천 3개. 한 번 받은 것은 남겨 두고, more일 때만 새로 받는다."""
     idea = growing_idea(db, user, idea_id)
-    if step == "solution":
-        raise HTTPException(400, "모은 것 가운데 하나를 골라 주세요")
+    if step in ("ideas", "solution"):
+        raise HTTPException(400, "이 단계에는 추천이 없어요")
     q = began(db, idea)
     need_first(q, step)
     if q["options"].get(step) and not more:
@@ -456,14 +530,9 @@ async def suggest(
     have = listed(db, idea, q)
     shown = q["shown"].get(step, []) + [b["text"] for b in have.get(step, [])]
     m, item = source_item(db, idea)
-    cards = db.scalars(
-        select(ProblemCard.text).where(ProblemCard.idea_id == idea.id, ProblemCard.text != idea.raw_text).order_by(ProblemCard.id.desc()).limit(NOTES)
-    ).all()
-    known = {b["text"] for b in have["pain"]}
-    notes = ([item.quote] if item and item.quote else []) + [f"- {t}" for t in cards if t not in known]
+    notes, decided = material(db, idea, m, item, have)
     if step in service.GATHER:
         notes += [f"- 사용자가 모은 것: {b['text']}" for b in have[step][:NOTES] if not b["head"]]
-    decided = [f"- {i.text}" for i in m.items if i.kind == "decided" and i.status != "dropped" and i.id != item.id] if m else []
     data = None
     try:
         data, _ = await asyncio.wait_for(
@@ -474,7 +543,6 @@ async def suggest(
                     "notes": hide_private("\n".join(notes)) or "(없음)",
                     "decided": hide_private("\n".join(decided)) or "(없음)",
                     "picks": hide_private("\n".join(f"- {NAMES[s]}: {t}" for s, t in leaning.items())) or "(없음)",
-                    "angles": ", ".join(service.angles(q, step)),
                     "shown": hide_private("\n".join(f"- {s}" for s in shown)) or "(없음)",
                 },
                 f"짧은 길: {NAMES[step]}",

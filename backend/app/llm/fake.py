@@ -27,7 +27,7 @@ class FakeProvider(Provider):
         if m:
             return {**got, "way": "choose", "why": "(가짜) 두 가지 답이 나왔어요", "choices": [f"알림은 {w.rstrip('?')}에 보낸다" for w in m.groups()],
                     "second": "ideas"}
-        for word, way in (("답답", "problem"), ("얼마", "info"), ("허락", "talk")):
+        for word, way in (("답답", "problem"), ("얼마", "info"), ("허락", "talk"), ("순서", "think")):
             if word in text:
                 return {**got, "way": way, "why": "(가짜) 상황 판단", "next": "(가짜) 비슷한 곳의 가격 알아보기" if way == "info" else ""}
         return {**got, "way": "ideas", "why": "(가짜) 답이 안 나왔어요", "next": "(가짜) 어떻게 하면 더 많이 알릴 수 있을까?"}
@@ -51,8 +51,9 @@ class FakeProvider(Provider):
             types = [t.strip() for t in prompt.user.rsplit("만들 카드 유형:", 1)[-1].split(",")]
             out = {"cards": [{"type": t, "question": f"(가짜 {t}) 이걸 바꿔 본다면 어떨까요? #{random.randint(1, 999)}"} for t in types]}
         elif pid == "widen":
-            keys = [line.split(":", 1)[0].lstrip("- ").strip() for line in prompt.user.split("기본 질문:", 1)[-1].strip().splitlines()]
-            out = {"cards": [{"type": k, "question": f"(가짜 {k}) 이 상황이라면 어떻게 풀 수 있을까요?"} for k in keys]}
+            decks = re.split(r"^\s*\[(\w+)\] ", prompt.user.split("고를 수 있는 묶음:", 1)[-1], flags=re.MULTILINE)[1:]
+            names = re.findall(r"^\s*- (.+?): .+$", decks[1], re.MULTILINE)
+            out = {"deck": decks[0], "cards": [{"name": n, "ask": f"(가짜 {n}) 이 상황이라면 어떻게 풀 수 있을까요?"} for n in names]}
         elif pid == "map_focus":
             ids = re.findall(r"^\[(\d+)\] ", prompt.user, re.MULTILINE)
             out = {"focuses": [{"label": f"가짜 중점 {n}", "ids": part} for n, part in enumerate((ids[::2], ids[1::2]), start=1)]}
@@ -86,10 +87,9 @@ class FakeProvider(Provider):
         elif pid == "meeting_route":
             found = re.findall(r"^\[(\d+)\] (.+)$", prompt.user, re.MULTILINE)
             out = {"items": [{"id": int(n), **self._way(t, "open")} for n, t in found]}
-        elif pid == "board_stuck":
-            n = random.randint(1, 999)
-            idea = "비튼 아이디어" in prompt.user
-            out = {"text": f"(가짜 {n}) 학생 식당 영수증에 한 줄 소개를 넣는다" if idea else f"(가짜 {n}) 이 일을 가장 자주 겪는 사람은 누구인가요?"}
+        elif pid == "cards":
+            names = re.findall(r"^\s*- (.+?): .+$", prompt.user.split("만들 카드:", 1)[-1], re.MULTILINE)
+            out = {"cards": [{"name": n, "ask": f"(가짜) {n}: 이 안건에서는 무엇인가요?", "example": f"(가짜) {n}의 예 하나"} for n in names]}
         elif pid == "board_line":
             notes = re.findall(r"^\s*- (.+)$", prompt.user, re.MULTILINE)
             out = {"line": f"(가짜) {notes[-1][:60]}" if notes else "(가짜) 한 줄"}
@@ -98,10 +98,9 @@ class FakeProvider(Provider):
             texts = {
                 "quick_pain": ("신입생이 어떤 동아리가 있는지 몰라 3월을 그냥 보낸다", "관심은 있는데 혼자 찾아가기가 어색해 미룬다", "홍보를 맡은 사람이 매번 같은 글을 다시 쓴다"),
                 "quick_problem": ("어떻게 하면 신입생이 동아리를 한눈에 둘러볼 수 있을까?", "어떻게 하면 혼자 온 신입생도 편하게 들를 수 있을까?", "어떻게 하면 홍보 글을 매번 새로 쓰지 않을 수 있을까?"),
-                "quick_ideas": ("학과 단톡방에 동아리 소개 한 장을 올린다", "선배가 점심시간에 함께 둘러보는 시간을 연다", "관심사 세 개를 고르면 맞는 동아리를 알려 준다"),
                 "quick_next": ("신입생 3명에게 소개 한 장을 보여 주고 반응을 듣는다", "점심시간에 한 번만 열어 보고 몇 명 오는지 센다", "다른 학교는 어떻게 알리는지 세 곳을 찾아본다"),
             }[pid]
-            out = {"options": [{"angle": a, "text": f"(가짜 {n}) {t}", "why": "가짜 응답"} for a, t in zip(("바꾸면", "합치면", "뒤집으면") if pid == "quick_ideas" else ("다른 사람", "다른 때", "뒤집어 보기"), texts)]}
+            out = {"options": [{"angle": a, "text": f"(가짜 {n}) {t}", "why": "가짜 응답"} for a, t in zip(("다른 사람", "다른 때", "뒤집어 보기"), texts)]}
         elif pid == "assumptions":
             out = {"assumptions": ["(가짜) 사람들이 이 문제를 자주 겪는다", "(가짜) 사람들이 기꺼이 써 본다", "(가짜) 적은 비용으로 만들 수 있다"]}
         elif pid == "one_line_card":
@@ -109,8 +108,9 @@ class FakeProvider(Provider):
         elif pid == "story":
             out = {"text": "(가짜) 입문자는 와인을 고를 때 묻기가 부담스럽다. 그래서 음식만 고르면 근처에서 살 수 있는 와인을 알려 주는 방법을 시험했다."}
         elif pid == "discover":
+            topic = prompt.user.split('주제: "', 1)[-1].split('"', 1)[0].split()[0]
             lens = prompt.user.split("갈래:", 1)[-1].split("—", 1)[0].strip()
-            out = {"question": f"(가짜 {lens}) 이 주제에서 아직 못 본 쪽은 어디일까요? #{random.randint(1, 999)}", "reason": "가짜 응답"}
+            out = {"question": f"(가짜 {lens}) {topic}에서 아직 못 본 쪽은 어디일까요? #{random.randint(1, 999)}", "reason": "가짜 응답"}
         elif pid == "revert":
             out = {
                 "question": _QUESTIONS["revert"],

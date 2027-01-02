@@ -1,6 +1,7 @@
 """짧은 길: 마인드맵에 모으고 하나로 좁히며 결론까지."""
 from app.core.db import get_db
 from app.models import Idea, QuestionLog
+from app.services import decks
 from app.services.meeting import said
 from tests.test_meetings import make
 
@@ -42,7 +43,11 @@ def walk(client, auth, i, steps=STEPS):
         if step == "solution":  # 추천을 새로 받지 않고 모은 것에서 고른다
             path = put(client, auth, i, step, texts(read(client, auth, i), "ideas")[0]).json()
             continue
-        options = at(suggest(client, auth, i, step).json(), step)["options"]
+        if step == "ideas":
+            cards = client.post(f"/api/ideas/{i}/quick/ideas/cards", headers=auth).json()["cards"]
+            options = [{"text": c["example"]} for c in cards]
+        else:
+            options = at(suggest(client, auth, i, step).json(), step)["options"]
         assert len(options) == 3
         if step in GATHER:
             for o in options[:2]:
@@ -266,12 +271,33 @@ def test_free_writing_works_without_ai_and_twice(client, auth, monkeypatch):
 
 
 def test_sorting_keeps_only_what_the_person_wrote():
-    from app.services.quick import angles, sort
+    from app.services.quick import sort
 
     data = {"groups": [{"title": "글", "items": ["글쓰기가 힘들다", "내가 안 쓴 말"]}, {"title": "둘", "items": ["사진이 없다", "돈도 없다"]}]}
     got = sort(data, "글쓰기가 힘들다. 근데 사진이 없다\n돈도 없다\n시간이 모자라다")
     assert got == [("", ["글쓰기가 힘들다"]), ("둘", ["사진이 없다", "돈도 없다"]), ("", ["시간이 모자라다"])]
-    assert angles({"shown": {"ideas": ["a"] * 6}}, "ideas") == ["뒤집으면", "바꾸면", "합치면"]
+
+
+def test_cards_fall_back_to_fixed_questions():
+    want = decks.hand("ideas", 9)
+    assert [c["name"] for c in want] == ["SCAMPER · 다르게 쓰면"] and decks.hand("ideas", 10) == []
+    got = decks.deal({"cards": [{"name": "이미 아는 것", "ask": "가격을 아는 곳이 있나요?", "example": "가"}, {"name": "확인할 곳", "ask": "묻지 않는 말", "example": "나"}]}, decks.hand("info", 0))
+    assert [c["fixed"] for c in got] == [False, True, True] and got[2]["example"] == ""
+    assert all(c["ask"].endswith("?") for d in decks.DECKS.values() for c in d["cards"])
+
+
+def test_idea_cards_pile_up(client, auth):
+    i = planted(client, auth)["id"]
+    walk(client, auth, i, ("pain", "problem"))
+    more = lambda: client.post(f"/api/ideas/{i}/quick/ideas/cards", headers=auth).json()  # noqa: E731
+    first = more()["cards"]
+    assert len(first) == 3 and all(c["example"] and not c["fixed"] for c in first)
+    path = add(client, auth, i, "ideas", first[0]["example"]).json()
+    assert path["cards"] == first and path["deck"] == 10
+    for n in (6, 9, 10, 10):
+        assert len(more()["cards"]) == n
+    put(client, auth, i, "problem", "어떻게 하면 다르게 알릴까?")
+    assert read(client, auth, i)["cards"] == []  # 풀 문제가 바뀌면 카드도 새로
 
 
 def test_solutions_hang_under_the_problem_and_one_needs_no_choice(client, auth):

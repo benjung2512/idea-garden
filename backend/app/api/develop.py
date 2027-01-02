@@ -11,7 +11,7 @@ from app.core.limits import check_daily_limit
 from app.core.security import current_user
 from app.deps import AppState
 from app.ml.embedder import cosine
-from app.models import ProblemDefinition, QuestionLog, Solution, User
+from app.models import Cluster, Idea, ProblemDefinition, QuestionLog, Solution, User
 from app.schemas import (
     QuestionOut,
     ScamperIn,
@@ -20,6 +20,7 @@ from app.schemas import (
     SolutionOut,
     SolutionPatch,
 )
+from app.services import decks
 from app.services.questions import SCAMPER_TYPES, ask_scamper, ask_widen
 
 router = APIRouter(tags=["develop"])
@@ -166,30 +167,34 @@ async def scamper_cards(
 @router.post("/definitions/{definition_id}/widen", response_model=list[QuestionOut])
 async def widen_questions(
     definition_id: int,
+    more: bool = False,
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
     state: AppState = Depends(get_state),
 ):
-    """'생각 넓히기' 질문 10개를 이 문제 정의에 맞게 다시 쓴 것. 정의마다 한 번만 만들고 이후엔 저장된 것을 준다.
+    """'생각 넓히기' 질문. 이 풀 문제에 맞는 묶음을 AI가 골라 사용자의 말로 다시 쓴 것이고, 만든 것은 저장해 둔다.
 
-    하루 질문 한도는 새로 만들 때만 본다 (10개 묶음을 한 번의 호출로 만들기 때문).
+    다 보고 more로 부르면 아직 안 쓴 묶음에서 더 만든다. 하루 질문 한도는 새로 만들 때만 본다.
     """
     d = own_definition(db, user, definition_id)
-    saved = db.scalars(
-        select(QuestionLog)
-        .where(
-            QuestionLog.question_type == "widen",
-            QuestionLog.target_type == "definition",
-            QuestionLog.target_id == d.id,
-        )
-        .order_by(QuestionLog.id)
-    ).all()
-    if saved:
-        return saved
+    saved = [
+        q for q in db.scalars(
+            select(QuestionLog)
+            .where(QuestionLog.question_type == "widen", QuestionLog.target_type == "definition", QuestionLog.target_id == d.id)
+            .order_by(QuestionLog.id)
+        ).all()
+        if (q.raw_output or {}).get("deck")  # 정해 둔 질문을 돌려 쓰던 때의 것은 쓰지 않는다
+    ]
+    good = {q.raw_output["deck"] for q in saved if q.model_provider != "fixed"}
+    made = [q for q in saved if q.raw_output["deck"] in good]  # AI가 안 돼서 정해 둔 질문만 나온 묶음은 다음에 다시 만든다
+    left = [k for k in decks.DECKS if k not in good]
+    if made and not (more and left):
+        return made
     check_daily_limit(db, user.id, state.settings.daily_ai_question_limit)
-    variables = {"definition": definition_text(d), "hmw": d.hmw_text}
+    topic = db.scalar(select(Idea.raw_text).join(Cluster, Cluster.idea_id == Idea.id).where(Cluster.id == d.cluster_id)) or d.need
+    variables = {"topic": topic, "definition": definition_text(d), "hmw": d.hmw_text}
     summary = f"[정의] {variables['definition']}\n[HMW] {d.hmw_text}"
-    return await ask_widen(db, state, user, d.id, variables, summary)
+    return made + await ask_widen(db, state, user, d.id, variables, summary, left)
 
 
 # ---------------- 중복 해결책 정리 (light) ----------------

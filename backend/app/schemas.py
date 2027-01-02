@@ -621,8 +621,8 @@ class MeetingItemIn(BaseModel):
     text: str = Field(min_length=1, max_length=500)
 
 
-ItemWay = Literal["problem", "ideas", "choose", "info", "talk"]
-BoardWay = Literal["ideas", "choose", "info", "talk"]  # 문제가 흐린 안건은 공간 대신 더블 다이아몬드의 발견 질문으로 간다
+ItemWay = Literal["problem", "ideas", "choose", "think", "info", "talk"]
+BoardWay = Literal["ideas", "choose", "think", "info", "talk"]  # 문제가 흐린 안건은 공간 대신 더블 다이아몬드의 발견 질문으로 간다
 
 
 class ItemRoute(BaseModel):
@@ -636,34 +636,35 @@ class ItemRoute(BaseModel):
 
 
 class BoardNote(BaseModel):
-    """안건을 펼치는 공간의 생각 하나. 마인드맵의 가지이거나, 비교와 의견 정리의 칸에 적은 것."""
+    """안건을 펼치며 적은 것 하나."""
 
     id: int
     text: str = Field(min_length=1, max_length=300)
-    side: Literal["", "choice", "good", "worry", "mine", "why", "other", "give"] = ""
-    under: int | None = None
-    link: str = Field(default="", max_length=2000, pattern=r"^(https?://\S+)?$")  # 알아본 곳
-    source: Literal["said", "user", "ai"] = "user"  # said: 회의에서 나온 말
+    card: str = Field(default="", max_length=40)  # 어느 카드를 보고 적었나
+    source: Literal["user", "ai"] = "user"  # ai: 카드의 예를 그대로 담은 것
 
 
 class BoardIn(BaseModel):
     notes: list[BoardNote] = Field(max_length=80)
 
 
+class Card(BaseModel):
+    """한 장씩 넘겨 보는 카드 (services/decks.py)."""
+
+    name: str
+    ask: str
+    example: str = ""  # 눌러서 담을 수 있는 예
+    fixed: bool = False  # 안건에 맞추지 못해 정해 둔 질문 그대로인가
+
+
 class BoardOut(BaseModel):
     centre: str
+    choices: list[str] = []  # 회의에서 나온 답. 고르는 안건에만
     notes: list[BoardNote]
     line: str = ""  # 전에 남긴 한 줄
-
-
-class StuckIn(BaseModel):
-    shown: list[str] = Field(default=[], max_length=20)  # 이미 보여 준 것
-
-
-class StuckOut(BaseModel):
-    kind: Literal["ask", "idea"]  # ask: 생각할 거리를 묻는 말, idea: 담을 수 있는 아이디어
-    text: str
-    angle: str = ""
+    cards: list[Card]
+    deck: int  # 이 묶음의 카드 수. cards는 그만큼 찰 때까지 쌓인다
+    auto: bool  # 누르지 않아도 AI에게 도움을 받아도 되나
 
 
 class LineOut(BaseModel):
@@ -675,7 +676,7 @@ class LineIn(BaseModel):
 
 
 class MeetingItemPatch(BaseModel):
-    way: ItemWay | None = None  # 사용자가 "이게 아니에요"를 눌렀을 때
+    way: ItemWay | None = None  # 사용자가 "다른 방법으로"를 눌렀을 때
     kind: ItemKind | None = None
     text: str | None = Field(default=None, min_length=1, max_length=500)
     status: ItemStatus | None = None
@@ -844,6 +845,8 @@ class QuickOut(BaseModel):
     steps: list[QuickStepOut]
     now: QuickStep | None
     branches: dict[QuickGather, list[QuickBranch]]  # 이 주제의 마인드맵에 모은 것
+    cards: list[Card]  # 아이디어 카드
+    deck: int
     map_id: int | None
     auto: bool  # 누르지 않아도 추천을 받아 둬도 되나 (AI에 보내도 된다고 한 글인가)
     meeting_id: int | None  # 회의에서 온 안건이면 그 회의

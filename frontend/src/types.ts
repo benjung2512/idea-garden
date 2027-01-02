@@ -84,6 +84,8 @@ export interface Quick {
   }[];
   branches: Record<QuickGather, QuickBranch[]>;
   map_id: number | null;
+  cards: Card[];
+  deck: number;
   now: QuickStep | null;
   auto: boolean;
   meeting_id: number | null;
@@ -349,7 +351,7 @@ export interface ItemOption {
   why: string;
 }
 /** 문제를 모름 | 방법이 없음 | 나온 답 가운데 못 고름 | 알아봐야 함 | 사람끼리 더 맞춰야 함 */
-export type ItemWay = "problem" | "ideas" | "choose" | "info" | "talk";
+export type ItemWay = "problem" | "ideas" | "choose" | "think" | "info" | "talk";
 /** 안건 화면에서 펼치는 유형. 문제가 흐린 안건은 첫 번째 다이아의 질문으로 간다 */
 export type BoardWay = Exclude<ItemWay, "problem">;
 export interface MeetingItem {
@@ -372,25 +374,33 @@ export interface MeetingItem {
   /** 알아낸 것이나 다음 회의에서 할 말 */
   line: string;
 }
-/** 안건을 펼치는 공간의 생각 하나 */
-export type BoardSide = "" | "choice" | "good" | "worry" | "mine" | "why" | "other" | "give";
-export interface BoardNote {
+/** 카드를 보고 담은 것 */
+export interface CardNote {
   id: number;
   text: string;
-  side: BoardSide;
-  under: number | null;
-  link: string;
-  source: "said" | "user" | "ai";
+  /** 어느 카드를 보고 적었나 */
+  card?: string;
+}
+export interface BoardNote extends CardNote {
+  card: string;
+  source: "user" | "ai";
+}
+/** 안건에 맞춘 질문 카드. example은 눌러서 담을 수 있는 예, fixed면 정해 둔 질문 그대로다 */
+export interface Card {
+  name: string;
+  ask: string;
+  example: string;
+  fixed: boolean;
 }
 export interface Board {
   centre: string;
+  choices: string[];
   notes: BoardNote[];
   line: string;
-}
-export interface Stuck {
-  kind: "ask" | "idea";
-  text: string;
-  angle: string;
+  cards: Card[];
+  deck: number;
+  /** 누르지 않아도 AI에게 도움을 받아도 되나 */
+  auto: boolean;
 }
 export interface Todo {
   id: number;

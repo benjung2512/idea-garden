@@ -10,18 +10,20 @@ export const day = (iso: string) => {
   return `${m}월 ${d}일`;
 };
 
-/** 못 정한 것의 상황마다 갈 곳. 회의를 읽을 때 AI가 판단해 두고, 틀리면 사용자가 "다르게 하기"에서 바꾼다 */
 /** 못 정한 것의 유형 이름. 버튼과 화면 글은 Board.tsx의 SPACE에 있다 */
 const FIND = "문제부터 찾기";
 const WAYS: Record<ItemWay, string> = {
   problem: "무엇이 문제인지 흐려요",
   ideas: "아이디어가 필요해요",
   choose: "답은 나왔는데 못 골랐어요",
+  think: "생각 정리가 먼저예요",
   info: "알아봐야 정할 수 있어요",
   talk: "의견이 부딪혀요",
 };
 
-const wayOf = (i: MeetingItem): ItemWay => i.route?.way ?? "ideas";
+const wayOf = (i: MeetingItem): ItemWay => i.route?.way ?? "think";
+/** "다른 방법으로"를 누르면 갈 유형 */
+const otherOf = (i: MeetingItem): ItemWay => i.route?.second || (wayOf(i) === "think" ? "ideas" : "think");
 const todoLine = (t: Todo) => [t.text, t.who, t.due_on && `${day(t.due_on)}까지`, t.done_at && "끝냄"].filter(Boolean).join(" · ");
 
 /** 회의 하나를 한 화면에서 본다. 넘어가는 단계는 없고, 줄을 누르면 그 자리에서 고친다. */
@@ -189,12 +191,20 @@ export default function MeetingView({
         item={spread}
         way={board.way}
         onBack={() => setBoard(null)}
+        onOther={() => {
+          const to = otherOf(spread);
+          return run(async () => {
+            const got = await api.editMeetingItem(spread.id, { way: to });
+            setBoard(to === "problem" ? null : { item: spread.id, way: to });
+            return got;
+          });
+        }}
         onDone={(x) => {
           setM(x);
           window.scrollTo({ top: 0 });
           setBoard(null);
           setOpen(null);
-          const made = board.way === "ideas" || board.way === "choose";
+          const made = !["info", "talk"].includes(board.way);
           setUndo({
             done: made ? "정한 것에 넣었어요." : "다음 회의에서 볼 수 있게 남겼어요.",
             back: () => api.editMeetingItem(board.item, made ? { kind: "open" } : { status: "ok" }),
@@ -263,8 +273,7 @@ export default function MeetingView({
   const toNext = (i: MeetingItem) =>
     settle("다음 회의에서 정하기로 했어요.", () => api.editMeetingItem(i.id, { status: "skipped" }), () => api.editMeetingItem(i.id, { status: "ok" }));
 
-  const otherOf = (i: MeetingItem): ItemWay => i.route?.second || (wayOf(i) === "ideas" ? "problem" : "ideas");
-  /** 두 번째로 맞아 보이는 유형으로 바꾼다. 되돌리면 앞 유형으로 돌아온다 */
+  /** 문제부터 찾을 안건이 아닐 때 다음 방법으로. 다른 유형에서는 카드 화면 안에 같은 버튼이 있다 */
   const swap = (i: MeetingItem) => {
     const was = wayOf(i);
     const to = otherOf(i);
@@ -278,7 +287,7 @@ export default function MeetingView({
   const openBody = (i: MeetingItem) => {
     const r = i.route;
     const way = wayOf(i);
-    if (judging.includes(i.id) && way === "ideas" && !i.idea_id)
+    if (judging.includes(i.id) && way !== "choose" && !i.idea_id)
       return (
         <p className="small muted" role="status">
           이 안건에 맞는 방법을 찾는 중이에요…
@@ -299,9 +308,9 @@ export default function MeetingView({
         </button>
         <Rest
           lead={
-            (!i.idea_id || way === "problem") && (
+            way === "problem" && (
               <button className="link small" disabled={busy} onClick={() => swap(i)}>
-                이게 아니에요
+                다른 방법으로
               </button>
             )
           }

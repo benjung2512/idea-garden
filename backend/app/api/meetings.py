@@ -12,7 +12,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
-from app.api import mindmaps
+from app.api import mindmaps, quick
 from app.api.common import get_state
 from app.api.discover import idea_out
 from app.core.db import get_db
@@ -45,16 +45,14 @@ from app.schemas import (
     MindmapStartIn,
     MindmapStartOut,
     OpenTodoOut,
-    StuckIn,
-    StuckOut,
     TodoIn,
     TodoOut,
     TodoPatch,
 )
+from app.services import decks
 from app.services import meeting as service
 from app.services.mindmap import keywords
 from app.services.questions import generate_structured
-from app.services.quick import SCAMPER
 
 router = APIRouter(tags=["meeting"])
 log = logging.getLogger("meeting")
@@ -533,27 +531,60 @@ def open_item(db: Session, user: User, item_id: int) -> tuple[Meeting, MeetingIt
 
 
 def board_of(item: MeetingItem, way: str) -> dict:
-    return (item.board or {}).get(way) or service.planted(item.text, item.quote, service.seen(item.text, item.route), way)
+    """적은 것은 방법을 바꿔도 그대로 있고, 카드와 한 줄은 방법마다 따로 둔다."""
+    board = item.board or {}
+    return {"line": "", "cards": [], "about": "", **board.get(way, {}), "notes": board.get("notes", [])}
 
 
 def keep_board(item: MeetingItem, way: str, **change) -> None:
-    item.board = {**(item.board or {}), way: {**board_of(item, way), **change}}
+    item.board = {**(item.board or {}), way: {**(item.board or {}).get(way, {}), **change}}
+
+
+def may_help(state: AppState, m: Meeting) -> bool:
+    return available(state) and ai_was_used(m) and state.llm.credit()[2] != "out"
+
+
+def board_out(state: AppState, m: Meeting, item: MeetingItem, way: str) -> BoardOut:
+    board, centre, r = board_of(item, way), service.centre(item.text, item.route, way), service.seen(item.text, item.route)
+    return BoardOut(
+        centre=centre, notes=board["notes"], line=board["line"], deck=decks.size(way), auto=may_help(state, m),
+        cards=board["cards"] if board["about"] == centre else [],  # 풀 문제가 바뀌었으면 카드도 새로
+        choices=(r or {}).get("choices", []) if way == "choose" else [],
+    )
+
+
+@router.post("/meeting-items/{item_id}/board/{way}/cards", response_model=BoardOut)
+async def more_cards(
+    item_id: int, way: BoardWay, asked: bool = False, db: Session = Depends(get_db), user: User = Depends(current_user), state: AppState = Depends(get_state),
+):
+    """이 상황에 맞는 묶음에서 안건에 맞춘 카드를 더. AI 없이 넣은 회의면 사용자가 눌렀을 때만 보낸다."""
+    m, item = open_item(db, user, item_id)
+    now = board_out(state, m, item, way)
+    cards = await quick.draw(
+        db, state, user, way, [c.model_dump() for c in now.cards], ai=available(state) and (asked or now.auto), asked=asked, private=True,
+        target=("meeting", m.id), topic=now.centre, notes="\n".join([item.quote or "", *(f"- 나온 답: {c}" for c in now.choices)]).strip(),
+        decided="\n".join(f"- {i.text}" for i in m.items if i.kind == "decided" and i.status != "dropped"),
+        shown=[n.text for n in now.notes], tier=TIER,
+    )
+    db.refresh(item)  # 기다리는 동안 적은 것을 덮지 않게
+    keep_board(item, way, cards=cards, about=now.centre)
+    db.commit()
+    return board_out(state, m, item, way)
 
 
 @router.get("/meeting-items/{item_id}/board/{way}", response_model=BoardOut)
-def read_board(item_id: int, way: BoardWay, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    """처음 열면 회의에서 나온 말이 놓여 있다. AI는 부르지 않는다."""
-    _, item = open_item(db, user, item_id)
-    return BoardOut(centre=service.centre(item.text, item.route, way), **board_of(item, way))
+def read_board(
+    item_id: int, way: BoardWay, db: Session = Depends(get_db), user: User = Depends(current_user), state: AppState = Depends(get_state),
+):
+    """적어 둔 것과 받아 둔 카드. AI는 부르지 않는다."""
+    m, item = open_item(db, user, item_id)
+    return board_out(state, m, item, way)
 
 
 @router.put("/meeting-items/{item_id}/board/{way}", status_code=204)
 def save_board(item_id: int, way: BoardWay, body: BoardIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     _, item = open_item(db, user, item_id)
-    notes = [n.model_dump() for n in body.notes]
-    if service.wrong(way, notes):
-        raise HTTPException(400, "적은 것을 저장하지 못했어요. 화면을 다시 열어 주세요.")
-    keep_board(item, way, notes=notes)
+    item.board = {**(item.board or {}), "notes": [n.model_dump() for n in body.notes]}
     db.commit()
 
 
@@ -579,29 +610,6 @@ async def ask_board(db: Session, state: AppState, user: User, m: Meeting, item: 
         return None
 
 
-@router.post("/meeting-items/{item_id}/board/{way}/stuck", response_model=StuckOut)
-async def stuck(
-    item_id: int, way: BoardWay, body: StuckIn, db: Session = Depends(get_db), user: User = Depends(current_user), state: AppState = Depends(get_state),
-):
-    """"막혔어요"를 눌렀을 때만. 아이디어 안건에는 SCAMPER로 비튼 아이디어 하나, 나머지에는 질문 하나."""
-    m, item = open_item(db, user, item_id)
-    if state.llm.credit()[2] == "out":
-        raise HTTPException(503, {"code": "no_credit", "message": "충전해 둔 AI 사용 금액을 다 써서 도움을 받을 수 없어요."})
-    angle = SCAMPER[len(body.shown) % len(SCAMPER)] if way == "ideas" else ""
-
-    def bad(d: dict) -> str | None:
-        text = service.one_line(d.get("text"))
-        return "빈 글이거나 이미 보여 준 것" if not text or text in body.shown or (way != "ideas" and not text.endswith("?")) else None
-
-    data = await ask_board(
-        db, state, user, m, item, way, "board_stuck", bad,
-        want=f'"{angle}" 관점으로 비튼 아이디어 하나' if angle else "질문 하나", shown=keywords.hide_private("\n".join(f"- {s[:200]}" for s in body.shown)) or "(없음)",
-    )
-    if data is None:
-        raise HTTPException(503, {"code": "ai_failed", "message": "도움을 받지 못했어요. 잠시 뒤 다시 눌러 주세요."})
-    return StuckOut(kind="idea" if way == "ideas" else "ask", text=service.one_line(data["text"]), angle=angle)
-
-
 @router.post("/meeting-items/{item_id}/board/{way}/line", response_model=LineOut)
 async def draft_line(
     item_id: int, way: BoardWay, db: Session = Depends(get_db), user: User = Depends(current_user), state: AppState = Depends(get_state),
@@ -609,7 +617,7 @@ async def draft_line(
     """펼친 것을 한 줄로 정리한 초안. AI 없이 넣은 회의이거나 적은 것이 없으면 빈 글로 두고 사용자가 적는다."""
     m, item = open_item(db, user, item_id)
     notes = board_of(item, way)["notes"]
-    if not any(n["source"] != "said" for n in notes) or not ai_was_used(m) or state.llm.credit()[2] == "out":
+    if not notes or not ai_was_used(m) or state.llm.credit()[2] == "out":
         return LineOut(line="")
     data = await ask_board(db, state, user, m, item, way, "board_line", lambda d: None if service.one_line(d.get("line")) else "빈 글")
     return LineOut(line=service.one_line((data or {}).get("line")))
@@ -617,7 +625,7 @@ async def draft_line(
 
 @router.post("/meeting-items/{item_id}/board/{way}/done", response_model=MeetingOut)
 def finish_board(item_id: int, way: BoardWay, body: LineIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    """한 줄로 남긴다. 아이디어와 고른 것은 정한 것으로, 알아낸 것과 할 말은 다음 회의로."""
+    """한 줄로 남긴다. 아이디어, 고른 것, 결론은 정한 것으로, 알아낸 것과 할 말은 다음 회의로."""
     m, item = open_item(db, user, item_id)
     line = service.one_line(body.line, 500)
     if not line:
@@ -626,7 +634,7 @@ def finish_board(item_id: int, way: BoardWay, body: LineIn, db: Session = Depend
     take_back(db, item)
     if item.kind == "idea":
         item.kind = "open"
-    if way in ("ideas", "choose"):
+    if way in ("ideas", "choose", "think"):
         item.kind, item.asked, item.text, item.status = "decided", item.text, line, "ok"
     else:
         item.route = service.turn(item.text, item.route, way)

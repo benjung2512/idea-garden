@@ -2541,12 +2541,6 @@ main {
 .board-head .link {
   margin: 0;
 }
-.board-ask {
-  margin: 0;
-  padding: var(--s-3);
-  border: 1.5px dashed var(--action);
-  border-radius: var(--r-md);
-}
 .board-search {
   display: flex;
   gap: var(--s-4);
@@ -2557,125 +2551,59 @@ main {
   align-items: center;
   min-height: 44px;
 }
-.board-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--s-3);
-}
-.board-col {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-3);
-  padding: var(--s-3);
-  border: 1.5px solid var(--line-strong);
-  border-radius: var(--r-md);
-}
-.board-col.on {
-  border-color: var(--action);
-  background: var(--soft);
-}
-.board-pick {
-  display: flex;
-  gap: var(--s-2);
-  min-height: 44px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--ink);
-  font: inherit;
-  font-weight: 600;
-  text-align: left;
-}
-.board-pick > span {
-  color: var(--action);
-}
-.board-stack {
-  display: grid;
-  gap: var(--s-3);
-}
-.board-stack .board-slot {
-  padding: var(--s-3);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-md);
-}
-.board-slot {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--s-2);
-  min-width: 0;
-}
-.board-slot > p {
-  margin: 0;
-}
-.board-slot .meet-form {
-  width: 100%;
-}
-.board-slot .link {
-  padding-left: 0;
-  padding-right: 0;
-  margin: 0;
-}
-.board-note {
-  width: 100%;
-  min-height: 44px;
-  padding: var(--s-2) var(--s-3);
-  border: 0;
-  border-radius: var(--r-sm);
-  background: var(--soft);
-  color: var(--ink);
-  font: inherit;
-  font-size: var(--t-small);
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-.board-col.on .board-note {
-  background: var(--paper);
-}
-.quick-branch.board-node {
-  flex-direction: column;
-  align-items: stretch;
-  padding: 0;
-}
-.quick-branch.board-node > button {
-  flex: 1 1 auto;
-  width: 100%;
-  height: auto;
-  min-height: 46px;
-  padding: var(--s-2) var(--s-3);
-  color: var(--ink);
-  font-size: inherit;
-  text-align: left;
-}
-.quick-branch.board-node.on {
-  border-width: 3px;
-}
-.board-node > a {
-  display: flex;
-  align-items: center;
-  min-height: 44px;
-  padding: 0 var(--s-3);
-  color: var(--action);
-  font-size: var(--t-small);
-}
-.board-on {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s-3);
-  margin: 0;
-}
-.board-on > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.board-on > .link {
-  flex: none;
-}
 .board-line label {
   font-weight: 600;
 }
 .board-head .meet-badge {
   align-self: center;
+}
+
+/* 아이디어 카드: 한 장씩 넘기고, 담은 것은 아래에 쌓는다 */
+.idea-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.idea-cards p {
+  margin: 0;
+}
+.idea-cards .scamper {
+  gap: var(--s-3);
+}
+.idea-cards .scamper .meet-form {
+  margin: 0;
+}
+.idea-added {
+  color: var(--action);
+}
+.idea-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.idea-list .quick-branch {
+  border-color: var(--line);
+  background: var(--paper);
+}
+.idea-list .quick-branch.on {
+  border: 3px solid var(--action);
+}
+.idea-list > li > span {
+  padding: var(--s-2) 0;
+}
+.quick-branch > .idea-pick {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 46px;
+  padding: var(--s-2) 0;
+  color: var(--ink);
+  font-size: inherit;
+  text-align: left;
+}
+.board-item {
+  margin: 0;
+  color: var(--muted);
 }

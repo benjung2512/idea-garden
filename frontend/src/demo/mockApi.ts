@@ -166,7 +166,7 @@ const FIXED: Record<string, string[]> = {
     "한 묶음이 해결되면 다른 묶음에는 어떤 일이 생길까요?",
   ],
 };
-// 갈래별 첫 질문: 이 중 하나를 무작위로 (backend/prompts/discover.yaml 의 openers 와 같게)
+// 갈래별 첫 질문: 이 중 하나를 무작위로 (실제 앱은 AI가 주제에 맞춰 만든다)
 const OPENERS: Record<string, string[]> = {
   assumption: [
     "이 아이디어가 떠오른 순간, 무슨 일이 있었어요?",
@@ -795,7 +795,7 @@ on("POST", "/definitions/:id/scamper", (m, b, db, uid) => {
   const types = [...shuffle(all.filter((t) => !used.has(t))), ...shuffle(all.filter((t) => used.has(t)))].slice(0, b.count ?? 4);
   return types.map((t) => qOut(newQuestion(db, uid, "scamper", "definition", d.id, SCAMPER[t], { type: t })));
 });
-// 생각 넓히기: 실제 앱은 AI가 문제 정의에 맞게 다시 쓴다. 체험판은 고정 질문 그대로 (backend/prompts/widen.yaml fixed_map)
+// 생각 넓히기: 실제 앱은 AI가 풀 문제에 맞는 묶음을 골라 다시 쓴다. 체험판은 고정 질문 그대로
 on("POST", "/definitions/:id/widen", (m, _b, db, uid) => {
   const d = own(db.defs, uid, +m[1], "풀 문제");
   const saved = db.questions.filter((q) => q.question_type === "widen" && q.target_id === d.id);

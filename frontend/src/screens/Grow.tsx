@@ -191,7 +191,7 @@ const MET = [
 const MET_KO = { yes: "기준 넘음", no: "기준 못 미침", unclear: "애매함" } as const;
 
 /** 막혔을 때 받은 '생각 넓히기' 질문. id가 없으면 서버에서 받지 못해 보여 주는 고정 문구 */
-type WidenQ = { text: string; id?: number };
+type WidenQ = { text: string; id?: number; name?: string };
 
 type Screen =
   | { s: "write" }
@@ -895,7 +895,7 @@ function Story({ def, links }: { def: Definition; links: React.ReactNode }) {
 }
 
 /**
- * 막혔을 때 '생각 넓히기' 질문 하나. 풀 문제에 맞춘 질문이고, 이미 적은 해결책에는 이어 붙이지 않는다 (2026-12-27 사용자 결정).
+ * 막혔을 때 '생각 넓히기' 질문 하나. 풀 문제에 맞는 카드 묶음(backend/config/decks.yaml)을 AI가 골라 다시 쓴 질문이고, 이미 적은 해결책에는 이어 붙이지 않는다 (2026-12-27 사용자 결정).
  * 서버에서 받지 못하면 고정 문구를 쓴다.
  */
 function WidenFocus({
@@ -922,10 +922,10 @@ function WidenFocus({
     const pick = <T,>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];
     try {
       if (q?.id) await api.feedback(q.id, "skip"); // 넘긴 질문: 좋은 질문 판별 재료
-      const all = (await api.widenQuestions(def.id)).filter((x) => x.id !== q?.id);
-      const fresh = all.filter((x) => !x.answer_text && x.feedback !== "skip");
-      const n = pick(fresh.length ? fresh : all);
-      setQ({ text: n.question_text, id: n.id });
+      const fresh = (qs: Question[]) => qs.find((x) => x.id !== q?.id && !x.answer_text && x.feedback !== "skip");
+      const all = await api.widenQuestions(def.id);
+      const n = fresh(all) ?? fresh(await api.widenQuestions(def.id, true)) ?? pick(all); // 다 보았으면 다른 묶음에서 더
+      setQ({ text: n.question_text, id: n.id, name: String(n.raw_output?.deck ? n.raw_output.type : "") });
     } catch {
       setQ({ text: pick(WIDEN_QUESTIONS.filter((x) => x !== q?.text)) });
     } finally {
@@ -941,7 +941,7 @@ function WidenFocus({
 
   if (!q || busy) return <Loading text="질문을 고르는 중…" />;
   return (
-    <Focus kicker="아이디어 만들기 · 생각 넓히기" title={q.text} sub={`풀 문제: ${def.hmw_text}`} links={links}>
+    <Focus kicker={`아이디어 만들기 · ${q.name || "생각 넓히기"}`} title={q.text} sub={`풀 문제: ${def.hmw_text}`} links={links}>
       <Answer
         key={q.id ?? q.text}
         initial={half}

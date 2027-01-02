@@ -17,9 +17,10 @@ from app.core.db import get_db
 from app.core.limits import check_daily_limit
 from app.core.security import current_user
 from app.deps import AppState
-from app.models import Cluster, ClusterMember, Idea, MeetingItem, MindmapNode, ProblemCard, ProblemDefinition, QuestionLog, User
+from app.models import Cluster, ClusterMember, Idea, Meeting, MeetingItem, MindmapNode, ProblemCard, ProblemDefinition, QuestionLog, User
 from app.services import new_area, rewards
 from app.schemas import CardOut, DiscoverAskIn, IdeaIn, IdeaOut, IdeaPatch, MemoIn, ProblemCardIn, QuestionOut, RevertIn
+from app.services.mindmap.keywords import hide_private
 from app.services.questions import ask, classify_solution_form
 
 router = APIRouter(tags=["discover"])
@@ -217,6 +218,22 @@ def _lens_of(q: QuestionLog) -> str | None:
     return (q.raw_output or {}).get("lens")
 
 
+def meeting_words(db: Session, idea: Idea) -> str:
+    """회의 안건에서 온 주제면 그 회의에서 나온 말. 안건 글은 짧아서 이것이 없으면 어디에나 맞는 질문이 나온다."""
+    row = db.execute(
+        select(Meeting, MeetingItem).join(MeetingItem, MeetingItem.meeting_id == Meeting.id)
+        .where(MeetingItem.idea_id == idea.id, Meeting.user_id == idea.user_id).order_by(MeetingItem.id.desc()).limit(1)
+    ).first() if idea.from_meeting else None
+    if row is None:
+        return ""
+    m, item = row
+    others = [f"- {i.text}" for i in m.items if i.id != item.id and i.kind in ("decided", "open") and i.status != "dropped"][:6]
+    return hide_private("\n".join(filter(None, [
+        f"회의 이름: {m.title}", item.quote and f"이 안건에서 나온 말:\n{item.quote}", (item.route or {}).get("why") and f"못 정한 까닭: {item.route['why']}",
+        others and "같은 회의의 다른 안건:\n" + "\n".join(others),
+    ])))
+
+
 @router.get("/ideas/{idea_id}/discover", response_model=list[QuestionOut])
 def discover_questions(idea_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
     idea = own_idea(db, user, idea_id)
@@ -249,9 +266,10 @@ async def discover_ask(
     same_lens = [q.question_text for q in logs if _lens_of(q) == lens]
     spec = state.prompts.get("discover")
     pool = spec.fixed_map.get(lens) or []
-    # 갈래의 첫 질문은 AI 없이, 사용자와 고른 가벼운 후보 중 하나를 무작위로
     openers = (idea.from_meeting and spec.openers.get(f"{lens}_meeting")) or spec.openers.get(lens) or []
-    opener = random.choice(openers) if openers and not same_lens else None
+    if openers and not same_lens:  # AI가 안 될 때 첫 질문은 가벼운 후보 중에서
+        pool = [random.choice(openers)]
+    told = meeting_words(db, idea)
 
     asked = await ask(
         db,
@@ -266,12 +284,13 @@ async def discover_ask(
             "lens_goal": goal,
             "cards": "\n".join(f"- {t}" for t in cards) or "(아직 없음)",
             "qa": qa,
+            "meeting": told or "(없음)",
         },
         context_summary=f"[{lens}] {idea.raw_text}",
         previous_questions=[q.question_text for q in logs],
         fixed_index=len(same_lens),
         fixed_pool=list(pool) if isinstance(pool, list) else [pool],
-        opener=opener,
+        about="\n".join([idea.raw_text, *cards, told]),
     )
     asked.log.raw_output = {**(asked.log.raw_output or {}), "lens": lens}
     db.commit()

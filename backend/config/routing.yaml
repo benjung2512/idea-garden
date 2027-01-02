@@ -34,10 +34,6 @@ routes:
     stage: meeting
     tier: meeting
     prompt: meeting_route
-  board_stuck:       # 안건을 펼치다 "막혔어요"를 눌렀을 때만: 질문 하나 또는 아이디어 하나
-    stage: meeting
-    tier: meeting
-    prompt: board_stuck
   board_line:        # 펼친 것을 한 줄로 정리한 초안
     stage: meeting
     tier: meeting
@@ -60,10 +56,10 @@ routes:
     stage: define
     tier: cheap
     prompt: quick_problem
-  quick_ideas:       # 해결책 모으기
+  cards:             # 안건에 맞춘 카드 묶음 (config/decks.yaml). 회의 안건은 meeting 등급으로 부른다
     stage: develop
     tier: cheap
-    prompt: quick_ideas
+    prompt: cards
   quick_next:        # 먼저 해 볼 작은 일
     stage: deliver
     tier: cheap

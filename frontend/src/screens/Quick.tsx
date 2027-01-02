@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api";
 import { Focus, Loading } from "../components/Focus";
+import Cards from "../components/Cards";
 import SpreadMap from "../components/SpreadMap";
 import { useSaved } from "../resume";
 import type { Idea, Quick as Path, QuickBranch, QuickGather, QuickStep, Stage } from "../types";
@@ -85,8 +86,8 @@ export default function Quick({
     setOpen(s);
   }
 
-  // 고르는 단계는 추천을 바로 받는다. 모으는 단계는 내 생각이 먼저라, 아이디어를 적은 뒤에만 비틀어 본 것을 낸다
-  const ready = step === "problem" || step === "next" || (step === "ideas" && !!path?.branches.ideas.length);
+  // 고르는 단계는 추천을 바로 받는다. 아이디어 카드는 Cards가 넘길 때마다 받는다
+  const ready = step === "problem" || step === "next";
   useEffect(() => {
     if (path?.auto && step && ready && !busy && !asking && !askError && !here?.asked) suggest(step);
   }, [step, !path, busy, ready]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -139,7 +140,7 @@ export default function Quick({
       {error}
     </p>
   );
-  const order = path.steps.filter((s) => s.used).map((s) => s.key);
+  const order = path.steps.filter((s) => s.used && s.key !== "solution").map((s) => s.key);
   const picked = path.steps.filter((s) => s.used && s.pick && s.key !== step);
   const has = (k: QuickStep) => path.steps.find((s) => s.key === k)?.pick;
   const longStage: JourneyStage = step ? ASK[step].long : "grow";
@@ -153,12 +154,43 @@ export default function Quick({
             {order.includes(step) ? `${order.indexOf(step) + 1}/${order.length} · ` : ""}
             {ASK[step].badge}
           </p>
-          <h2>{ASK[step].title}</h2>
-          {gathers(step) ? (
+          {step !== "ideas" && <h2>{ASK[step].title}</h2>}
+          {step === "ideas" ? (
+            <>
+              <p className="board-item">{has("problem")?.text}</p>
+            <Cards
+              id={`idea-${idea.id}`}
+              cards={path.cards}
+              deck={path.deck}
+              notes={path.branches.ideas}
+              onMore={async (asked) => {
+                const p = await api.quickCards(idea.id, asked);
+                setPath(p);
+                return p.cards;
+              }}
+              onAdd={(t) => run(() => api.quickAdd(idea.id, "ideas", t))}
+              onDrop={(id) => run(() => api.quickDrop(idea.id, id))}
+              picked={has("solution")?.text ?? null}
+              onPick={(t) =>
+                run(
+                  async () => {
+                    await api.quickPick(idea.id, "ideas");
+                    return api.quickPick(idea.id, "solution", t);
+                  },
+                  () => {
+                    go(null);
+                    window.scrollTo({ top: 0 });
+                  },
+                )
+              }
+              busy={busy}
+            />
+            </>
+          ) : step === "pain" ? (
             <Branches
               key={step}
               step={step}
-              centre={step === "ideas" ? (has("problem")?.text ?? "") : idea.raw_text}
+              centre={idea.raw_text}
               have={path.branches[step]}
               options={here?.options ?? []}
               asking={asking}
@@ -169,7 +201,6 @@ export default function Quick({
               onAdd={(t) => run(() => api.quickAdd(idea.id, step, t))}
               onWrite={(t) => run(() => api.quickWrite(idea.id, step, t))}
               onChoose={(id, on) => run(() => api.quickChoose(idea.id, id, on))}
-              onDrop={(id) => run(() => api.quickDrop(idea.id, id))}
               onMore={() => suggest(step, !!here?.asked)}
               onDone={() => pick(step)}
               onMap={path.map_id !== null ? () => onMap(path.map_id!) : undefined}
@@ -306,7 +337,6 @@ function Branches(p: {
   onWrite: (text: string) => Promise<boolean>;
   onAdd: (text: string) => void;
   onChoose: (id: number, on: boolean) => void;
-  onDrop: (id: number) => void;
   onMore: () => void;
   onDone: () => void;
   onMap?: () => void;
@@ -315,27 +345,18 @@ function Branches(p: {
   const [sending, setSending] = useState(false);
   const [all, setAll] = useState(false);
   const [look, setLook] = useSaved<"map" | "list">("map-view", "map"); // 마인드맵 탭과 같이 쓴다
-  const choosing = p.step === "pain";
   const leaves = p.have.filter((b) => !b.head);
   const count = leaves.filter((b) => b.on).length;
   const spare = leaves.filter((b) => !b.on).slice(0, SHOWN);
   const shown = all ? leaves : leaves.filter((b) => b.on || spare.includes(b));
-  const face = (b: QuickBranch) =>
-    choosing ? (
-      <button className={`quick-branch${b.on ? "" : " off"}`} aria-pressed={b.on} disabled={p.busy} onClick={() => p.onChoose(b.id, !b.on)}>
-        <span>{b.text}</span>
-        <span className="quick-mark" aria-hidden="true">
-          {b.on ? "✓" : ""}
-        </span>
-      </button>
-    ) : (
-      <div className="quick-branch">
-        <span>{b.text}</span>
-        <button aria-label={`${b.text} 빼기`} disabled={p.busy} onClick={() => p.onDrop(b.id)}>
-          ×
-        </button>
-      </div>
-    );
+  const face = (b: QuickBranch) => (
+    <button className={`quick-branch${b.on ? "" : " off"}`} aria-pressed={b.on} disabled={p.busy} onClick={() => p.onChoose(b.id, !b.on)}>
+      <span>{b.text}</span>
+      <span className="quick-mark" aria-hidden="true">
+        {b.on ? "✓" : ""}
+      </span>
+    </button>
+  );
   const leaf = (b: QuickBranch) => <li key={b.id}>{face(b)}</li>;
   const maybe = (o: { text: string; why: string; angle: string }) => (
     <button className="quick-branch maybe" disabled={p.busy} onClick={() => p.onAdd(o.text)}>
@@ -405,7 +426,7 @@ function Branches(p: {
       {!leaves.length && form}
       {look === "map" && around.length > 1 ? (
         <>
-          {leaves.length > 0 && choosing && <p className="small muted">풀어 볼 만한 것만 골라요. 여러 개여도 돼요.</p>}
+          {leaves.length > 0 && <p className="small muted">풀어 볼 만한 것만 골라요. 여러 개여도 돼요.</p>}
           <SpreadMap inline nodes={around} node={(n) => n.face} onList={() => setLook("list")} />
           {leaves.length > shown.length && (
             <button className="link small" onClick={() => setAll(true)}>
@@ -422,7 +443,7 @@ function Branches(p: {
               맵으로 보기
             </button>
           )}
-          {leaves.length > 0 && choosing && <p className="small muted">풀어 볼 만한 것만 골라요. 여러 개여도 돼요.</p>}
+          {leaves.length > 0 && <p className="small muted">풀어 볼 만한 것만 골라요. 여러 개여도 돼요.</p>}
           <p className="quick-centre">{p.centre}</p>
           <ul>
             {heads.map((h) => (
@@ -451,7 +472,7 @@ function Branches(p: {
         <>
           {p.changed && <p className="small muted">앞에서 정한 것이나 모은 것이 바뀌었어요. 살펴보고 다시 눌러 주세요.</p>}
           <button className="primary wide quick-done" disabled={p.busy || !count} onClick={p.onDone}>
-            {!count ? "하나 이상 골라 주세요" : choosing ? `고른 ${count}개로 문제 정하기` : count > 1 ? `${count}개 중에서 고르기` : "이 아이디어로 하기"}
+            {count ? `고른 ${count}개로 문제 정하기` : "하나 이상 골라 주세요"}
           </button>
         </>
       )}
