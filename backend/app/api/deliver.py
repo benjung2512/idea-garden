@@ -1,16 +1,18 @@
-"""Deliver: NUF 점수(사용자), 가정 체크리스트(AI 초안 + 사용자 체크), 한 문장 카드(AI 초안 → 사용자 수정)."""
+"""Deliver: 결론 고르기(시험은 선택), NUF 점수(사용자), 가정 체크리스트(AI 초안 + 사용자 체크), 한 문장 카드(AI 초안 → 사용자 수정)."""
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.api import quick
 from app.api.common import get_state, own_question
 from app.api.develop import _solutions, definition_text, own_definition, own_solution
 from app.core.db import get_db
 from app.core.security import current_user
 from app.deps import AppState
-from app.models import OneLineCard, Solution, SolutionScore, User
-from app.schemas import Assumption, CardDraft, CardIn, CardOutFinal, ScoreIn, ScoreOut
+from app.models import Cluster, Idea, OneLineCard, Solution, SolutionScore, User
+from app.schemas import Assumption, CardDraft, CardIn, CardOutFinal, ScoreIn, ScoreOut, TrialOut
+from app.services import trial
 from app.services.questions import generate_structured
 
 router = APIRouter(tags=["deliver"])
@@ -34,6 +36,19 @@ def _get_score(db: Session, solution_id: int) -> SolutionScore:
         sc = SolutionScore(solution_id=solution_id, assumptions=[])
         db.add(sc)
     return sc
+
+
+@router.post("/solutions/{solution_id}/trial", response_model=TrialOut)
+async def advise(solution_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), state: AppState = Depends(get_state)):
+    """결론으로 고른 아이디어를 작게 시험해 볼 만한가."""
+    s = own_solution(db, user, solution_id)
+    d = own_definition(db, user, s.definition_id)
+    idea = db.get(Idea, db.get(Cluster, d.cluster_id).idea_id)
+    m, item = quick.source_item(db, idea)
+    if not quick.may_send(db, idea, m):
+        return trial.NONE
+    return await trial.advise(
+        db, state, user, ("solution", s.id), topic=d.hmw_text, conclusion=s.text, notes=item.quote or "" if item else "", private=idea.from_meeting)
 
 
 # ---------------- NUF ----------------

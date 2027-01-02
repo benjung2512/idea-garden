@@ -48,6 +48,7 @@ class IdeaOut(BaseModel):
     map_id: int | None = None  # 이 기록을 중심에 둔 마인드맵
     map_branches: int = 0  # 그 맵의 가지 수 (중심 주제는 빼고)
     quick: bool = False  # 짧은 길로 키우는 주제
+    from_item: int | None = None  # 문제가 흐린 회의 안건에서 왔으면 그 안건. 문제를 정하면 거기로 돌아간다
     created_at: datetime
 
 
@@ -620,20 +621,62 @@ class MeetingItemIn(BaseModel):
     text: str = Field(min_length=1, max_length=500)
 
 
-ItemWay = Literal["problem", "ideas", "choose", "info", "talk"]
+ItemWay = Literal["problem", "ideas", "choose", "think", "info", "talk"]
+BoardWay = Literal["ideas", "choose", "think", "info", "talk"]  # 문제가 흐린 안건은 공간 대신 더블 다이아몬드의 발견 질문으로 간다
 
 
 class ItemRoute(BaseModel):
     """못 정한 것의 상황. 이 값대로 맞는 화면을 바로 연다."""
 
     way: ItemWay
+    second: ItemWay | Literal[""] = ""  # way가 아니라고 하면 바꿀 상황
     why: str = ""
     next: str = ""  # ideas면 풀 문제 한 문장, info면 남길 할 일
     choices: list[str] = []  # choose면 회의에서 나온 선택지
 
 
+class BoardNote(BaseModel):
+    """안건을 펼치며 적은 것 하나."""
+
+    id: int
+    text: str = Field(min_length=1, max_length=300)
+    card: str = Field(default="", max_length=40)  # 어느 카드를 보고 적었나
+    source: Literal["user", "ai"] = "user"  # ai: 카드의 예를 그대로 담은 것
+
+
+class BoardIn(BaseModel):
+    notes: list[BoardNote] = Field(max_length=80)
+
+
+class Card(BaseModel):
+    """한 장씩 넘겨 보는 카드 (services/decks.py)."""
+
+    name: str
+    ask: str
+    example: str = ""  # 눌러서 담을 수 있는 예
+    fixed: bool = False  # 안건에 맞추지 못해 정해 둔 질문 그대로인가
+
+
+class BoardOut(BaseModel):
+    centre: str
+    choices: list[str] = []  # 회의에서 나온 답. 고르는 안건에만
+    notes: list[BoardNote]
+    line: str = ""  # 전에 남긴 한 줄
+    cards: list[Card]
+    deck: int  # 이 묶음의 카드 수. cards는 그만큼 찰 때까지 쌓인다
+    auto: bool  # 누르지 않아도 AI에게 도움을 받아도 되나
+
+
+class LineOut(BaseModel):
+    line: str
+
+
+class LineIn(BaseModel):
+    line: str = Field(min_length=1, max_length=500)
+
+
 class MeetingItemPatch(BaseModel):
-    way: ItemWay | None = None  # AI가 잘못 판단했을 때
+    way: ItemWay | None = None  # 사용자가 "다른 방법으로"를 눌렀을 때
     kind: ItemKind | None = None
     text: str | None = Field(default=None, min_length=1, max_length=500)
     status: ItemStatus | None = None
@@ -661,6 +704,7 @@ class MeetingItemOut(BaseModel):
     asked: str | None
     options: list[ItemOption]
     route: ItemRoute | None
+    line: str = ""  # 알아낸 것이나 다음 회의에서 할 말
 
 
 class TodoIn(BaseModel):
@@ -751,6 +795,7 @@ class MeetingOut(BaseModel):
     mindmap_id: int | None
     items: list[MeetingItemOut]
     todos: list[TodoOut]
+    unread: list[int] = []  # 아직 상황을 판단하지 않은 못 정한 것. 회의를 열 때 한 번에 판단한다
     before: LeftoversOut | None = None  # 이어지는 지난 회의가 있을 때
 
 
@@ -762,7 +807,7 @@ class ItemStartIn(BaseModel):
 
 
 # ---------------- 짧은 길 ----------------
-QuickStep = Literal["pain", "problem", "ideas", "solution", "next"]
+QuickStep = Literal["pain", "problem", "ideas", "solution", "next"]  # next: 결론 뒤에 원할 때만 하는 작은 시험
 QuickGather = Literal["pain", "ideas"]  # 여러 개를 마인드맵에 모으는 단계
 
 
@@ -800,10 +845,19 @@ class QuickOut(BaseModel):
     steps: list[QuickStepOut]
     now: QuickStep | None
     branches: dict[QuickGather, list[QuickBranch]]  # 이 주제의 마인드맵에 모은 것
+    cards: list[Card]  # 아이디어 카드
+    deck: int
     map_id: int | None
     auto: bool  # 누르지 않아도 추천을 받아 둬도 되나 (AI에 보내도 된다고 한 글인가)
     meeting_id: int | None  # 회의에서 온 안건이면 그 회의
-    mission_id: int | None  # 결론까지 왔고 '먼저 해 볼 일'이 아직 남아 있으면
+    mission_id: int | None  # 작게 해 볼 일이 아직 남아 있으면
+
+
+class TrialOut(BaseModel):
+    """정한 결론을 작게 시험해 볼까."""
+
+    why: str  # 권하는 까닭. 권할 만큼 위험하지 않으면 빈 글
+    tries: list[str]
 
 
 class QuickPickIn(BaseModel):

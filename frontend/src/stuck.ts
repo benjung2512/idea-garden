@@ -39,8 +39,8 @@ export const DEVELOP_TOOLS = (onScamper: () => void, onSimilar: () => void): Stu
 
 /**
  * 발전: 해결책을 쓰다 막혔을 때 받는 "생각 넓히기" 질문. 조건을 바꿔 묻는다.
- * 보통은 서버가 문제 정의에 맞게 다시 쓴 질문(POST /definitions/{id}/widen)을 쓰고,
- * 이 고정 문구는 서버에서 받지 못했을 때만 쓴다 (backend/prompts/widen.yaml fixed_map과 같은 내용).
+ * 보통은 서버가 풀 문제에 맞는 묶음을 골라 다시 쓴 질문(POST /definitions/{id}/widen)을 쓰고,
+ * 이 고정 문구는 서버에 닿지 못했을 때만 쓴다.
  */
 export const WIDEN_QUESTIONS: string[] = [
   "돈이 하나도 없다면, 이 문제를 어떻게 풀 수 있을까요?",

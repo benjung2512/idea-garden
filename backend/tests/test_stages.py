@@ -2,6 +2,7 @@
 import pytest
 from sqlalchemy import select
 
+from app.services import decks
 from app.api.develop import group_solutions
 from app.core.db import get_db
 from app.llm.client import AllProvidersFailed
@@ -135,15 +136,17 @@ def test_scamper_falls_back_to_fixed_map(client, auth, definition, monkeypatch):
         assert c["question_text"] == spec.fixed_map[c["raw_output"]["type"]]
 
 
-def test_widen_questions_made_once_and_linked(client, auth, definition):
-    from app.services.questions import WIDEN_KEYS
-
-    qs = client.post(f"/api/definitions/{definition}/widen", headers=auth).json()
-    assert [q["raw_output"]["type"] for q in qs] == list(WIDEN_KEYS)
+def test_widen_picks_a_deck_once_and_links(client, auth, definition):
+    url = f"/api/definitions/{definition}/widen"
+    qs = client.post(url, headers=auth).json()
+    names = [c["name"] for c in decks.DECKS["ideas"]["cards"]]
+    assert [q["raw_output"] for q in qs] == [{"type": n, "deck": "ideas"} for n in names]
     assert all(q["question_type"] == "widen" and q["model_provider"] != "fixed" for q in qs)
-    # 두 번째 부르면 새로 만들지 않고 저장된 것을 준다
-    again = client.post(f"/api/definitions/{definition}/widen", headers=auth).json()
+    # 두 번째 부르면 새로 만들지 않고 저장된 것을 준다. 다 보고 더 달라고 하면 다른 묶음에서
+    again = client.post(url, headers=auth).json()
     assert [q["id"] for q in again] == [q["id"] for q in qs]
+    more = client.post(url + "?more=true", headers=auth).json()
+    assert more[: len(qs)] == again and {q["raw_output"]["deck"] for q in more[len(qs):]} == {"choose"}
     # 질문에 답해 심은 해결책은 그 질문과 이어지고, SCAMPER 유형은 붙지 않는다
     s = client.post(f"/api/definitions/{definition}/solutions",
                     json={"text": "편의점 계산대 옆 안주 추천 카드", "question_log_id": qs[0]["id"]}, headers=auth).json()
@@ -175,12 +178,11 @@ def test_widen_falls_back_to_fixed_map(client, auth, definition, monkeypatch):
         raise AllProvidersFailed(["테스트"])
 
     monkeypatch.setattr(state.llm, "generate", boom)
-    qs = client.post(f"/api/definitions/{definition}/widen", headers=auth).json()
-    spec = state.prompts.get("widen")
-    assert len(qs) == 10
-    for q in qs:
-        assert q["model_provider"] == "fixed"
-        assert q["question_text"] == spec.fixed_map[q["raw_output"]["type"]]
+    url = f"/api/definitions/{definition}/widen"
+    qs = client.post(url, headers=auth).json()
+    assert [q["question_text"] for q in qs] == [c["ask"] for c in decks.DECKS["think"]["cards"]] and {q["model_provider"] for q in qs} == {"fixed"}
+    monkeypatch.undo()
+    assert all(q["model_provider"] != "fixed" for q in client.post(url, headers=auth).json())  # 정해 둔 질문은 남겨 쓰지 않는다
 
 
 def test_group_solutions_unit():
@@ -254,19 +256,26 @@ def test_other_user_cannot_access_definition(client, auth, definition):
     assert client.post(f"/api/definitions/{definition}/scamper", json={}, headers=h).status_code == 404
 
 
-def test_discover_openers_random_first_question(client, auth):
-    """갈래의 첫 질문은 AI 없이 여는 질문 후보 중 하나, 두 번째부터는 평소대로."""
-    from tests.helpers import grow
+def test_discover_first_question_is_about_the_topic(client, auth, monkeypatch):
+    """첫 질문부터 AI가 주제에 맞춰 만들고, 정해 둔 가벼운 질문은 AI가 안 될 때만."""
+    idea = client.post("/api/ideas", json={"raw_text": "혼술할 때 안주 고르기 귀찮다"}, headers=auth).json()["id"]
+    client.post(f"/api/ideas/{idea}/grow", headers=auth)
+    q = client.post(f"/api/ideas/{idea}/discover", json={"lens": "assumption"}, headers=auth).json()
+    assert q["model_provider"] != "fixed" and "혼술" in q["question_text"]
 
-    idea_id, _ = grow(client, auth, ["와인 고를 때 뭘 사야 할지 모르겠다"])
-    openers = [
-        "이 아이디어가 떠오른 순간, 무슨 일이 있었어요?",
-        "이 불편함, 왜 생기는 것 같아요? 짐작이라도 괜찮아요.",
-        "이게 잘 될 것 같다고 느낀 이유를 한 줄로 적어 볼래요?",
-    ]
-    q1 = client.post(f"/api/ideas/{idea_id}/discover", json={"lens": "assumption"}, headers=auth).json()
-    assert q1["question_text"] in openers and q1["model_provider"] == "fixed"
-    q2 = client.post(f"/api/ideas/{idea_id}/discover", json={"lens": "assumption"}, headers=auth).json()
-    assert q2["question_text"] not in openers
-    v = client.post(f"/api/ideas/{idea_id}/discover", json={"lens": "verify"}, headers=auth).json()
-    assert "밖에서 확인" in v["question_text"]
+    async def boom(*a, **k):
+        raise AllProvidersFailed(["테스트"])
+
+    state = client.app.state.app_state
+    monkeypatch.setattr(state.llm, "generate", boom)
+    q = client.post(f"/api/ideas/{idea}/discover", json={"lens": "verify"}, headers=auth).json()
+    assert q["model_provider"] == "fixed" and q["question_text"] in state.prompts.get("discover").openers["verify"]
+
+
+def test_question_has_to_name_something_from_the_topic():
+    from app.services.questions import names_it
+
+    about = "앱 이름을 무엇으로 할지\n하은: 이름이 어려우면 친구한테 말하기 힘들어요."
+    assert names_it("친구한테 앱 이름을 말할 때 어디서 막혔어요?", about)
+    assert not names_it("이 불편함, 왜 생기는 것 같아요?", about)
+    assert names_it("무엇이든 물어도 돼요?", "그냥 왜?")

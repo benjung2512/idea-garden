@@ -1,12 +1,12 @@
 """짧은 길: 더블 다이아몬드를 넓히고 좁히며 결론까지 간다.
 
 힘든 점을 막 적으면 마인드맵으로(넓히기) → 필요한 것만 골라 풀 문제 하나로(좁히기)
-→ 떠오르는 방법을 먼저 적고 SCAMPER로 더(넓히기) → 하나 고르기(좁히기) → 먼저 해 볼 일.
+→ 아이디어 카드를 넘기며 떠오른 것 담기(넓히기) → 하나 고르기(좁히기) → 먼저 해 볼 일.
 모은 것은 이 주제의 마인드맵 가지다. 문제가 이미 분명하면 힘든 점 모으기는 건너뛴다.
 
 ideas.quick = {
   "picks": {단계: {text, why, source, stale}},  모으는 단계의 text는 골라 둔 것을 " / "로 이은 글
-  "options": {단계: [{text, why, angle}]}, "shown": {단계: [글]}, "ids": {만든 기록의 번호},
+  "options": {단계: [{text, why, angle}]}, "cards": [아이디어 카드] (services/decks.py),  "shown": {단계: [글]}, "ids": {만든 기록의 번호},
   "out": [가지 번호],  맵에는 있지만 고르지 않은 가지
   "heads": [가지 번호],  비슷한 생각을 묶은 제목
   "kept": {단계: [{text, source, on}]},  맵을 지워도 모은 것을 잃지 않게 남긴 사본
@@ -22,12 +22,11 @@ GATHER = ("pain", "ideas")
 SHOWN_MAX = 15
 _BULLET = re.compile(r"^\s*(?:[-*•·]|\d+[.)])\s+")
 SORT_FROM = 4  # 이보다 적으면 묶을 것이 없다
-SCAMPER = ("바꾸면", "합치면", "빌려 오면", "키우거나 줄이면", "다르게 쓰면", "없애면", "뒤집으면")
 
 
 def parts(q: dict | None) -> dict:
     """고쳐 써도 되는 사본. 빠진 칸은 채운다."""
-    return {"picks": {}, "options": {}, "shown": {}, "ids": {}, "out": [], "heads": [], "kept": {}, **copy.deepcopy(q or {})}
+    return {"picks": {}, "options": {}, "cards": [], "shown": {}, "ids": {}, "out": [], "heads": [], "kept": {}, **copy.deepcopy(q or {})}
 
 
 def same(a: str, b: str) -> bool:
@@ -35,8 +34,8 @@ def same(a: str, b: str) -> bool:
 
 
 def used(q: dict) -> list[str]:
-    """거쳐야 하는 단계. 힘든 점을 모으지 않고 풀 문제를 정했으면 묻지 않는다."""
-    return [s for s in STEPS if s != "pain" or "pain" in q["picks"] or "problem" not in q["picks"]]
+    """거쳐야 하는 단계. 힘든 점을 모으지 않고 풀 문제를 정했으면 묻지 않는다. 작은 시험(next)은 하고 싶을 때만 한다."""
+    return [s for s in STEPS[:-1] if s != "pain" or "pain" in q["picks"] or "problem" not in q["picks"]]
 
 
 def now(q: dict) -> str | None:
@@ -56,7 +55,11 @@ def put(q: dict | None, step: str, text: str) -> dict:
     for later in STEPS[STEPS.index(step) + 1:]:
         q["options"].pop(later, None)
         q["shown"].pop(later, None)
-        if later in q["picks"]:
+        if later == "ideas":
+            q["cards"] = []
+        if later == "next":  # 결론이 바뀌면 그 결론을 시험하려던 일도 맞지 않는다
+            q["picks"].pop(later, None)
+        elif later in q["picks"]:
             q["picks"][later]["stale"] = True
     return q
 
@@ -86,12 +89,6 @@ def options(data: dict, shown: list[str]) -> list[dict]:
         seen.add(key)
         out.append({"text": text, "why": " ".join(str(o.get("why") or "").split())[:100], "angle": " ".join(str(o.get("angle") or "").split())[:12]})
     return out[:3]
-
-
-def angles(q: dict, step: str) -> list[str]:
-    """이번에 쓸 SCAMPER 관점 셋. 더 받을 때마다 다음 것으로 넘어간다."""
-    start = len(q["shown"].get(step, [])) % len(SCAMPER)
-    return [SCAMPER[(start + i) % len(SCAMPER)] for i in range(3)]
 
 
 def bare(s: str) -> str:

@@ -4,6 +4,7 @@ import Scale from "../components/Scale";
 import OneLine from "../components/OneLine";
 import FeedCard from "../components/FeedCard";
 import { Answer, Choice, Focus, Loading, StuckScreen } from "../components/Focus";
+import TrialLink from "../components/TrialLink";
 import { looksStuck } from "../components/StuckHelp";
 import type { Definition, FailStage, FeedItem, OneLineCard, Question, Score, Solution, SolutionTest } from "../types";
 import { SCAMPER_KO } from "../types";
@@ -191,7 +192,7 @@ const MET = [
 const MET_KO = { yes: "기준 넘음", no: "기준 못 미침", unclear: "애매함" } as const;
 
 /** 막혔을 때 받은 '생각 넓히기' 질문. id가 없으면 서버에서 받지 못해 보여 주는 고정 문구 */
-type WidenQ = { text: string; id?: number };
+type WidenQ = { text: string; id?: number; name?: string };
 
 type Screen =
   | { s: "write" }
@@ -271,6 +272,20 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
     setSolutions((ss) => [...(ss ?? []), s]);
     setNote(`🌱 아이디어를 심었어요 (${solutions!.length + 1}개)`);
   }
+  /** 아이디어를 고르면 그대로 결론이 된다. 시험은 결론 화면에서 하고 싶을 때만 (2027-01-02 사용자 결정) */
+  async function end(s: Solution) {
+    setNote("");
+    try {
+      const last = (await api.cardVersions(def.id))[0];
+      const card =
+        last?.solution_ids.length === 1 && last.solution_ids[0] === s.id ? last : await api.saveCard(def.id, { sentence: s.text.slice(0, 200), solution_ids: [s.id], style: { theme: "forest", emoji: "🌱" } });
+      if (picked !== s.id) setDraft(EMPTY_DRAFT);
+      setPicked(s.id);
+      setScreen({ s: "planted", card });
+    } catch (e) {
+      setNote(e instanceof ApiError ? e.message : "저장하지 못했어요. 다시 눌러 주세요.");
+    }
+  }
   const replaceTest = (t: SolutionTest) => setTests((ts) => (ts.some((x) => x.id === t.id) ? ts.map((x) => (x.id === t.id ? t : x)) : [...ts, t]));
   const backToList = (
     <button className="link small" onClick={onBack}>
@@ -310,7 +325,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
               )}
               {solutions.length > 0 && (
                 <button className="link small" onClick={() => setScreen({ s: "pick" })}>
-                  충분해요 → 테스트할 것 고르기
+                  충분해요 → 하나 고르기
                 </button>
               )}
               {open.length > 0 && (
@@ -417,8 +432,9 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
     case "pick":
       return (
         <Focus
-          kicker="아이디어 확인하기 · 고르기"
-          title="먼저 테스트해 볼 아이디어 하나를 고르세요"
+          note={note}
+          kicker="결론 내기 · 고르기"
+          title="어떤 아이디어로 할까요?"
           links={
             <>
               <button className="link small" onClick={() => setScreen({ s: "nuf" })}>
@@ -431,11 +447,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
           {solutions.map((s) => (
             <Choice
               key={s.id}
-              onClick={() => {
-                setPicked(s.id);
-                setDraft(EMPTY_DRAFT);
-                setScreen({ s: "test", sid: s.id, i: 0 });
-              }}
+              onClick={() => end(s)}
             >
               {s.text}
             </Choice>
@@ -804,12 +816,32 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
         </Focus>
       );
 
-    case "planted":
+    case "planted": {
+      const chosen = sol(screen.card.solution_ids[0]);
       return (
-        <Focus kicker="아이디어 확인하기 · 한 문장 카드" title="🌳 정원에 심었어요" links={backToList}>
+        <Focus
+          kicker="결론이 나왔어요"
+          title="🌳 정원에 심었어요"
+          sub={`풀 문제: ${def.hmw_text}`}
+          links={
+            <>
+              <button className="link small" onClick={() => setScreen({ s: "card" })}>
+                문장 다듬기
+              </button>
+              <button className="link small" onClick={() => setScreen({ s: "pick" })}>
+                다른 아이디어로 바꾸기
+              </button>
+              {backToList}
+            </>
+          }
+        >
           <OneLine sentence={screen.card.sentence} style={screen.card.style} />
+          {chosen && !tests.some((t) => t.solution_id === chosen.id) && (
+            <TrialLink key={chosen.id} id={`sol-${chosen.id}`} conclusion={chosen.text} auto load={() => api.solutionTrial(chosen.id)} onStart={() => setScreen({ s: "test", sid: chosen.id, i: 0 })} />
+          )}
         </Focus>
       );
+    }
 
     case "story":
       return <Story def={def} links={<>{toWrite}{backToList}</>} />;
@@ -895,7 +927,7 @@ function Story({ def, links }: { def: Definition; links: React.ReactNode }) {
 }
 
 /**
- * 막혔을 때 '생각 넓히기' 질문 하나. 풀 문제에 맞춘 질문이고, 이미 적은 해결책에는 이어 붙이지 않는다 (2026-12-27 사용자 결정).
+ * 막혔을 때 '생각 넓히기' 질문 하나. 풀 문제에 맞는 카드 묶음(backend/config/decks.yaml)을 AI가 골라 다시 쓴 질문이고, 이미 적은 해결책에는 이어 붙이지 않는다 (2026-12-27 사용자 결정).
  * 서버에서 받지 못하면 고정 문구를 쓴다.
  */
 function WidenFocus({
@@ -922,10 +954,10 @@ function WidenFocus({
     const pick = <T,>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];
     try {
       if (q?.id) await api.feedback(q.id, "skip"); // 넘긴 질문: 좋은 질문 판별 재료
-      const all = (await api.widenQuestions(def.id)).filter((x) => x.id !== q?.id);
-      const fresh = all.filter((x) => !x.answer_text && x.feedback !== "skip");
-      const n = pick(fresh.length ? fresh : all);
-      setQ({ text: n.question_text, id: n.id });
+      const fresh = (qs: Question[]) => qs.find((x) => x.id !== q?.id && !x.answer_text && x.feedback !== "skip");
+      const all = await api.widenQuestions(def.id);
+      const n = fresh(all) ?? fresh(await api.widenQuestions(def.id, true)) ?? pick(all); // 다 보았으면 다른 묶음에서 더
+      setQ({ text: n.question_text, id: n.id, name: String(n.raw_output?.deck ? n.raw_output.type : "") });
     } catch {
       setQ({ text: pick(WIDEN_QUESTIONS.filter((x) => x !== q?.text)) });
     } finally {
@@ -941,7 +973,7 @@ function WidenFocus({
 
   if (!q || busy) return <Loading text="질문을 고르는 중…" />;
   return (
-    <Focus kicker="아이디어 만들기 · 생각 넓히기" title={q.text} sub={`풀 문제: ${def.hmw_text}`} links={links}>
+    <Focus kicker={`아이디어 만들기 · ${q.name || "생각 넓히기"}`} title={q.text} sub={`풀 문제: ${def.hmw_text}`} links={links}>
       <Answer
         key={q.id ?? q.text}
         initial={half}

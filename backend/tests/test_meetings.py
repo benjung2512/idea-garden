@@ -6,7 +6,8 @@ import pytest
 from app.core.db import get_db
 from app.llm.base import Provider, ProviderResult
 from app.llm.client import LLMClient, ModelsConfig
-from app.models import Meeting, QuestionLog
+from app.models import Cluster, Meeting, MeetingItem, ProblemDefinition, QuestionLog
+from app.services import decks
 from app.services import meeting as service
 from tests.test_llm_client import PROMPT, Scripted, cfg
 
@@ -345,6 +346,14 @@ def test_open_items_know_where_to_go(client, auth):
     ways = {i["text"].split(": ")[1].split()[0]: i["route"] for i in of(m, "open")}
     assert {k: v["way"] for k, v in ways.items()} == {"알림은": "choose", "가격은": "info", "뭔가": "problem", "홍보는": "ideas", "학교": "talk"}
     assert len(ways["알림은"]["choices"]) == 2 and ways["가격은"]["next"]
+    # 아니라고 하면 두 번째 상황으로, 다시 누르면 제자리로. 할 일로 보냈던 것이면 꺼낸다
+    price = next(i for i in of(m, "open") if i["route"]["way"] == "info")
+    client.post(f"/api/meetings/{m['id']}/todos", json={"text": "알아보기", "item_id": price["id"]}, headers=auth)
+    m = client.patch(f"/api/meeting-items/{price['id']}", json={"way": price["route"]["second"]}, headers=auth).json()
+    got = next(i for i in m["items"] if i["id"] == price["id"])
+    assert m["todos"] == [] and got["status"] == "ok" and (got["route"]["way"], got["route"]["second"]) == ("think", "ideas")
+    m = client.patch(f"/api/meeting-items/{price['id']}", json={"way": "info"}, headers=auth).json()
+    assert next(i for i in m["items"] if i["id"] == price["id"])["route"]["next"] == price["route"]["next"]
     item = next(i for i in of(m, "open") if i["route"]["way"] == "ideas")
     url = f"/api/meeting-items/{item['id']}"
     now = client.patch(url, json={"way": "choose"}, headers=auth).json()
@@ -358,10 +367,172 @@ def test_open_items_know_where_to_go(client, auth):
 
 def test_route_uses_only_what_was_said():
     lines = ["지호: 알림은 아침에 보내자.", "하은: 저는 밤이 좋아요."]
-    r = service.route({"way": "choose", "why": "갈렸어요", "choices": ["알림은 아침에 보낸다", "알림은 밤에 보낸다", "이메일로 대신한다", 3], "next": "x"}, lines)
-    assert r == {"way": "choose", "why": "갈렸어요", "choices": ["알림은 아침에 보낸다", "알림은 밤에 보낸다"], "next": ""}
+    r = service.route({
+        "way": "choose", "second": "choose", "why": "갈렸어요", "next": "x",
+        "choices": ["알림은 아침에 보낸다", "알림은 밤에 보낸다", "이메일로 대신한다", 3],
+    }, lines)
+    assert r == {
+        "way": "choose", "second": "think", "why": "갈렸어요", "choices": ["알림은 아침에 보낸다", "알림은 밤에 보낸다"],
+        "next": ""}
+    assert service.route({"way": "talk", "second": "choose"}, lines)["second"] == "think"  # 고를 답이 없으면 고르기로 보내지 않는다
     assert service.route({"way": "choose", "choices": ["알림은 아침에 보낸다"]}, lines)["way"] == service.UNSURE  # 고를 것이 없다
     assert service.route({}, lines)["way"] == service.route({"way": "몰라"}, lines)["way"] == service.UNSURE
+
+
+def test_item_with_its_answers_written_never_asks_for_ideas():
+    for text, want in (
+        ("알림을 낮에 보낼지 저녁에 보낼지", ["알림을 낮에 보내기", "알림을 저녁에 보내기"]),
+        ("메모를 자동으로 묶을지, 아니면 직접 묶게 할지 정하지 못함", ["메모를 자동으로 묶기", "직접 묶게 하기"]),
+        ("로그인을 넣을지 말지", ["로그인을 넣기", "하지 않기"]),
+        ("앱을 직접 만들지 외주로 맡길지", ["앱을 직접 만들기", "외주로 맡기기"]),
+        ("알림 시간은 낮이냐 저녁이냐", ["낮", "저녁"]),
+        ("낮과 저녁 중 언제 알림을 보낼지", ["낮", "저녁"]),
+        ("무엇을 먼저 할지 언제 할지", []), ("앱 이름을 무엇으로 할지", []), ("공지를 어떻게 할지", []),
+        ("홍보 방법", []), ("회의와 개발 중 생긴 문제", []),
+    ):
+        assert service.either(text) == want, text
+    text = "알림을 낮에 보낼지 저녁에 보낼지"
+    r = service.route({"way": "ideas", "text": text}, [])
+    assert r["way"] == "choose" and len(r["choices"]) == 2
+    assert service.route({"way": "talk", "text": text}, [])["way"] == "talk"
+    assert service.seen(text, None)["way"] == service.seen(text, {"way": "ideas", "next": "x"})["way"] == "choose"
+    assert service.seen("홍보 방법", None) is None
+    # 사용자가 아니라고 해서 바꾼 것은 다시 고르기로 돌리지 않고, 또 누르면 돌아온다
+    turned = service.turn(text, r, "ideas")
+    assert service.seen(text, turned)["way"] == "ideas" and service.turn(text, turned, "choose")["choices"] == r["choices"]
+
+
+def test_old_and_handwritten_items_get_judged_once(client, auth, logs):
+    m = make(client, auth, text="민지: 홍보는 어떻게 하지?").json()
+    assert m["unread"] == []
+    for text in ("알림은 아침 아니면 밤?", "이름은?"):
+        m = client.post(f"/api/meetings/{m['id']}/items", json={"kind": "open", "text": text}, headers=auth).json()
+    db = next(get_db())
+    old = db.get(MeetingItem, of(m, "open")[0]["id"])
+    old.route = {"way": "ideas", "why": "", "next": "", "choices": []}  # 맞춘 질문이 없던 때 정리한 안건
+    db.commit()
+    db.close()
+    m = client.get(f"/api/meetings/{m['id']}", headers=auth).json()
+    assert m["unread"] == [i["id"] for i in of(m, "open")]
+    m = client.post(f"/api/meetings/{m['id']}/routes", headers=auth).json()
+    assert m["unread"] == [] and [i["route"]["way"] for i in of(m, "open")] == ["ideas", "choose", "ideas"]
+    client.post(f"/api/meetings/{m['id']}/routes", headers=auth)
+    q = [q for q in logs() if q.question_type == "meeting_route"]
+    assert len(q) == 1 and q[0].raw_output is None and "meeting→" in q[0].route_reason
+    # 글을 고치면 다시 판단하고, 사용자가 상황을 바꾸면 그대로 둔다
+    first, second = of(m, "open")[:2]
+    assert client.patch(f"/api/meeting-items/{first['id']}", json={"text": "전단을 뿌릴지 말지"}, headers=auth).json()["unread"] == [first["id"]]
+    assert client.patch(f"/api/meeting-items/{second['id']}", json={"way": "ideas"}, headers=auth).json()["unread"] == [first["id"]]
+
+
+def test_without_ai_nothing_is_sent_but_plain_choices_show(client, auth, logs):
+    m = make(client, auth, use_ai=False).json()
+    m = client.post(f"/api/meetings/{m['id']}/items", json={"kind": "open", "text": "전단을 뿌릴지 말지"}, headers=auth).json()
+    assert m["unread"] == [] and of(m, "open")[0]["route"]["way"] == "choose"
+    client.post(f"/api/meetings/{m['id']}/routes", headers=auth)
+    assert logs() == []
+
+
+def note(n, text, **more):
+    return {"id": n, "text": text, **more}
+
+
+def test_other_way_goes_through_every_way():
+    r, seen = {"way": "info", "second": "think"}, ["info"]
+    for _ in range(4):
+        r = service.turn("가격은 얼마로 하지?", r, r["second"])
+        seen.append(r["way"])
+    assert seen == ["info", "think", "ideas", "talk", "problem"] and r["second"] == "info"  # 고를 답이 없어 고르기는 건너뛴다
+    assert service.turn("가격은 얼마로 하지?", r, "talk")["way"] == "talk"  # 되돌리기
+
+
+def test_cards_fit_the_item_and_leave_one_line(client, auth, logs):
+    m = make(client, auth, text="민지: 알림은 아침 아니면 밤?\n준호: 발표 순서가 뒤죽박죽이네?\n민지: 가격은 얼마로 하지?\n준호: 학교 허락은 누가 받지?").json()
+    items = {i["route"]["way"]: i for i in of(m, "open")}
+    url = lambda way, rest="": f"/api/meeting-items/{items[way]['id']}/board/{way}{rest}"  # noqa: E731
+    before = len(logs())
+    got = client.get(url("choose"), headers=auth).json()
+    assert got["choices"] == items["choose"]["route"]["choices"] and got["cards"] == [] and got["auto"]
+    assert client.post(url("choose", "/line"), headers=auth).json() == {"line": ""} and len(logs()) == before  # 적은 것이 없으면 AI를 부르지 않는다
+    for way in ("choose", "think", "info", "talk"):
+        got = client.post(url(way, "/cards"), headers=auth).json()
+        assert {c["name"] for c in got["cards"]} == {c["name"] for c in decks.DECKS[way]["cards"]} and got["deck"] == len(got["cards"])
+        assert all(c["ask"].endswith("?") and c["example"] and not c["fixed"] for c in got["cards"])
+    calls = len(logs())
+    assert len(client.post(url("think", "/cards"), headers=auth).json()["cards"]) == 4 and len(logs()) == calls  # 다 만든 묶음은 더 부르지 않는다
+    notes = [note(1, "받는 사람이 여유롭다", card="가장 중요한 것"), note(2, "밤", source="ai")]
+    assert client.put(url("choose"), json={"notes": notes}, headers=auth).status_code == 204
+    other = client.get(url("choose").replace("/choose", "/think"), headers=auth).json()
+    assert [n["text"] for n in other["notes"]] == ["받는 사람이 여유롭다", "밤"] and other["cards"] == []  # 방법을 바꿔도 적은 것은 그대로
+    assert client.post(url("choose", "/line"), headers=auth).json()["line"]
+    assert all(q.raw_output is None and "meeting→" in q.route_reason for q in logs()[before:])
+
+    end = lambda way, line: client.post(url(way, "/done"), json={"line": line}, headers=auth).json()  # noqa: E731
+    pick = lambda m, way: next(i for i in m["items"] if i["id"] == items[way]["id"])  # noqa: E731
+    got = pick(end("choose", "알림은 밤에 보낸다 (여유로워서)"), "choose")
+    assert (got["kind"], got["text"], got["asked"]) == ("decided", "알림은 밤에 보낸다 (여유로워서)", items["choose"]["text"])
+    got = pick(client.patch(f"/api/meeting-items/{got['id']}", json={"kind": "open"}, headers=auth).json(), "choose")
+    assert got["text"] == items["choose"]["text"] and len(client.get(url("choose"), headers=auth).json()["notes"]) == 2  # 되돌려도 적은 것은 남는다
+    assert pick(end("think", "발표는 준호부터"), "think")["kind"] == "decided"
+    for way in ("info", "talk"):
+        got = pick(end(way, f"{way} 한 줄"), way)
+        assert (got["kind"], got["status"], got["line"]) == ("open", "skipped", f"{way} 한 줄")
+    assert client.get(url("info").replace("/board/info", "/board/problem"), headers=auth).status_code == 422  # 문제가 흐린 안건은 첫 번째 다이아로
+
+    after = make(client, auth, prev_id=m["id"]).json()  # 다음 회의로 이어진다
+    left = {x["item"]["text"]: x["item"]["line"] for x in after["before"]["opens"]}
+    assert left[items["info"]["text"]] == "info 한 줄"
+    after = client.post(f"/api/meetings/{after['id']}/carry", json={"item_id": items["talk"]["id"], "to": "open"}, headers=auth).json()
+    assert next(i for i in after["items"] if i["from_item_id"] == items["talk"]["id"])["line"] == "talk 한 줄"
+
+
+def test_idea_cards_without_ai(client, auth, logs):
+    m = make(client, auth, use_ai=False).json()
+    item = client.post(f"/api/meetings/{m['id']}/items", json={"kind": "open", "text": "홍보를 어떻게 하지"}, headers=auth).json()["items"][-1]
+    url, before = f"/api/meeting-items/{item['id']}/board/ideas/cards", len(logs())
+    cards = client.post(url, headers=auth).json()["cards"]
+    assert len(cards) == 3 and all(c["fixed"] and c["ask"] for c in cards) and len(logs()) == before  # AI에 보내지 않고 정해 둔 질문으로
+    cards = client.post(url + "?asked=true", headers=auth).json()["cards"]
+    assert len(cards) == 3 and not any(c["fixed"] for c in cards)  # 맞춰 달라고 누르면 그 자리를 바꾼다
+
+
+def test_unclear_problem_goes_through_first_diamond_and_back(client, auth, logs, monkeypatch):
+    m = make(client, auth, text="민지: 뭔가 답답한데 왜 그럴까?").json()
+    db = next(get_db())
+    item = of(m, "open")[0]
+    db.get(MeetingItem, item["id"]).quote = "민지: 뭔가 답답한데 왜 그럴까?\n준호: 회의가 늘 늦게 끝나서 다들 지쳐요."
+    db.commit()
+    go = lambda: client.post(f"/api/meeting-items/{item['id']}/start", json={"to": "discover"}, headers=auth).json()["idea"]  # noqa: E731
+    idea = go()
+    assert idea["quick"] is False and idea["from_item"] == item["id"]
+    cards = [c["text"] for c in client.get(f"/api/ideas/{idea['id']}/cards", headers=auth).json()]
+    assert "회의가 늘 늦게 끝나서 다들 지쳐요." in cards  # 회의에서 나온 말을 다시 적지 않는다
+    sent = []
+    real = client.app.state.app_state.llm.generate
+
+    async def spy(prompt, *a, **k):
+        sent.append(prompt.user)
+        return await real(prompt, *a, **k)
+
+    monkeypatch.setattr(client.app.state.app_state.llm, "generate", spy)
+    first = client.post(f"/api/ideas/{idea['id']}/discover", json={}, headers=auth).json()
+    assert first["model_provider"] != "fixed" and "meeting→" in logs()[-1].route_reason
+    assert all(s in sent[-1] for s in (m["title"], "준호: 회의가 늘 늦게 끝나서 다들 지쳐요.", item["text"]))  # 짧은 안건 글만으로 묻지 않는다
+    back = f"/api/meeting-items/{item['id']}/problem"
+    assert client.post(back, headers=auth).status_code == 400  # 아직 풀 문제가 없다
+    c = Cluster(idea_id=idea["id"], user_id=1, name="가", statement="나")
+    db.add(c)
+    db.flush()
+    db.add(ProblemDefinition(cluster_id=c.id, user_id=1, who="팀", need="나", insight="다", hmw_text="어떻게 하면 일찍 끝낼까?"))
+    db.commit()
+    db.close()
+    got = of(client.post(back, headers=auth).json(), "open")[0]
+    assert (got["route"]["way"], got["status"], got["idea_id"]) == ("ideas", "ok", None)
+    assert client.get(f"/api/meeting-items/{item['id']}/board/ideas", headers=auth).json()["centre"] == "어떻게 하면 일찍 끝낼까?"
+    client.patch(f"/api/meeting-items/{item['id']}", json={"way": "problem"}, headers=auth)
+    assert go()["id"] == idea["id"]  # 다시 찾으러 가면 하던 주제가 이어진다
+    got = of(client.patch(f"/api/meeting-items/{item['id']}", json={"way": "ideas"}, headers=auth).json(), "open")[0]
+    assert (got["status"], got["idea_id"], got["route"]["next"]) == ("ok", None, "어떻게 하면 일찍 끝낼까?")
 
 
 def test_way_checker_reads_script_and_grades():

@@ -57,6 +57,8 @@ export interface Idea {
   map_branches?: number;
   /** 추천을 모으고 고르는 짧은 길로 키우는 주제인가 */
   quick?: boolean;
+  /** 문제가 흐린 회의 안건에서 왔으면 그 안건 */
+  from_item?: number | null;
   created_at: string;
 }
 
@@ -71,6 +73,11 @@ export interface QuickBranch {
   head: boolean;
   under: number | null;
 }
+/** 정한 결론을 작게 시험해 볼까. why가 비면 권하지 않는다 */
+export interface Trial {
+  why: string;
+  tries: string[];
+}
 /** 짧은 길: 넓히고 좁히며 결론까지. now가 null이면 결론까지 왔다 */
 export interface Quick {
   steps: {
@@ -82,6 +89,8 @@ export interface Quick {
   }[];
   branches: Record<QuickGather, QuickBranch[]>;
   map_id: number | null;
+  cards: Card[];
+  deck: number;
   now: QuickStep | null;
   auto: boolean;
   meeting_id: number | null;
@@ -347,7 +356,9 @@ export interface ItemOption {
   why: string;
 }
 /** 문제를 모름 | 방법이 없음 | 나온 답 가운데 못 고름 | 알아봐야 함 | 사람끼리 더 맞춰야 함 */
-export type ItemWay = "problem" | "ideas" | "choose" | "info" | "talk";
+export type ItemWay = "problem" | "ideas" | "choose" | "think" | "info" | "talk";
+/** 안건 화면에서 펼치는 유형. 문제가 흐린 안건은 첫 번째 다이아의 질문으로 간다 */
+export type BoardWay = Exclude<ItemWay, "problem">;
 export interface MeetingItem {
   id: number;
   kind: ItemKind;
@@ -364,7 +375,37 @@ export interface MeetingItem {
   asked: string | null;
   options: ItemOption[];
   /** 못 정한 것의 상황. 이대로 맞는 화면을 바로 연다. 판단한 적이 없으면 null */
-  route: { way: ItemWay; why: string; next: string; choices: string[] } | null;
+  route: { way: ItemWay; second: ItemWay | ""; why: string; next: string; choices: string[]; } | null;
+  /** 알아낸 것이나 다음 회의에서 할 말 */
+  line: string;
+}
+/** 카드를 보고 담은 것 */
+export interface CardNote {
+  id: number;
+  text: string;
+  /** 어느 카드를 보고 적었나 */
+  card?: string;
+}
+export interface BoardNote extends CardNote {
+  card: string;
+  source: "user" | "ai";
+}
+/** 안건에 맞춘 질문 카드. example은 눌러서 담을 수 있는 예, fixed면 정해 둔 질문 그대로다 */
+export interface Card {
+  name: string;
+  ask: string;
+  example: string;
+  fixed: boolean;
+}
+export interface Board {
+  centre: string;
+  choices: string[];
+  notes: BoardNote[];
+  line: string;
+  cards: Card[];
+  deck: number;
+  /** 누르지 않아도 AI에게 도움을 받아도 되나 */
+  auto: boolean;
 }
 export interface Todo {
   id: number;
@@ -397,6 +438,8 @@ export interface Meeting {
   items: MeetingItem[];
   todos: Todo[];
   before: Leftovers | null;
+  /** 아직 상황을 판단하지 않은 못 정한 것 */
+  unread: number[];
 }
 /** 지난 회의에서 남은 것 (이어진 앞 회의 전부에서 모은다) */
 export interface Leftovers {

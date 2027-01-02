@@ -2099,6 +2099,24 @@ main {
   color: var(--action);
   font-weight: 600;
 }
+.meet-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.meet-foot .link[aria-expanded] {
+  min-width: 44px;
+  min-height: 44px;
+  text-decoration: none;
+}
+.meet-rest {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-2);
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--line);
+}
 .meet-section {
   border-top: 1px solid var(--line);
 }
@@ -2165,9 +2183,6 @@ main {
   padding: var(--s-3);
   border-radius: var(--r-md);
   background: var(--soft);
-}
-.meet-now .meet-extra {
-  margin-top: 0;
 }
 .quick-picked .meet-open .small {
   display: block;
@@ -2296,6 +2311,23 @@ main {
   justify-content: space-between;
   gap: var(--s-3);
   margin: 0 0 var(--s-2);
+}
+.meet-made {
+  margin: 0 0 var(--s-4);
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+.trial {
+  margin-top: var(--s-3);
+}
+.trial .meet-form {
+  margin-top: var(--s-3);
+}
+.trial-why {
+  margin: 0;
+  padding-left: var(--s-3);
+  border-left: 3px solid var(--warn);
 }
 .meet-extra .link {
   display: block;
@@ -2515,4 +2547,80 @@ main {
 }
 .sm-node .quick-mark {
   flex-basis: 32px;
+}
+
+/* 안건 하나를 펼치는 공간 */
+.board-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.board-head .link {
+  margin: 0;
+}
+.board-search {
+  display: flex;
+  gap: var(--s-4);
+  margin: 0;
+}
+.board-search a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.board-line label {
+  font-weight: 600;
+}
+.board-head .meet-badge {
+  align-self: center;
+}
+
+/* 아이디어 카드: 한 장씩 넘기고, 담은 것은 아래에 쌓는다 */
+.idea-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.idea-cards p {
+  margin: 0;
+}
+.idea-cards .scamper {
+  gap: var(--s-3);
+}
+.idea-cards .scamper .meet-form {
+  margin: 0;
+}
+.idea-added {
+  color: var(--action);
+}
+.idea-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.idea-list .quick-branch {
+  border-color: var(--line);
+  background: var(--paper);
+}
+.idea-list .quick-branch.on {
+  border: 3px solid var(--action);
+}
+.idea-list > li > span {
+  padding: var(--s-2) 0;
+}
+.quick-branch > .idea-pick {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 46px;
+  padding: var(--s-2) 0;
+  color: var(--ink);
+  font-size: inherit;
+  text-align: left;
+}
+.board-item {
+  margin: 0;
+  color: var(--muted);
 }

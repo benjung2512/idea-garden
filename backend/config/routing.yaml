@@ -30,6 +30,14 @@ routes:
     stage: meeting
     tier: meeting
     prompt: meeting_items
+  meeting_route:     # 못 정한 것의 상황. 예전에 정리했거나 직접 적은 안건에만, 회의를 열 때 한 번
+    stage: meeting
+    tier: meeting
+    prompt: meeting_route
+  board_line:        # 펼친 것을 한 줄로 정리한 초안
+    stage: meeting
+    tier: meeting
+    prompt: board_line
   meeting_options:   # 못 정한 것 하나에 고를 수 있는 답 3개. 그 줄을 펼칠 때 한 번
     stage: meeting
     tier: meeting
@@ -48,14 +56,14 @@ routes:
     stage: define
     tier: cheap
     prompt: quick_problem
-  quick_ideas:       # 해결책 모으기
+  cards:             # 안건에 맞춘 카드 묶음 (config/decks.yaml). 회의 안건은 meeting 등급으로 부른다
     stage: develop
     tier: cheap
-    prompt: quick_ideas
-  quick_next:        # 먼저 해 볼 작은 일
+    prompt: cards
+  trial:             # 정한 결론을 작게 시험해 볼 만한가, 해 본다면 무엇부터
     stage: deliver
     tier: cheap
-    prompt: quick_next
+    prompt: trial
 
   # ---- Discover ----
   solution_detect:   # 해결책형 입력 감지. 라벨 200~300개를 모은 뒤 light 분류기로 교체

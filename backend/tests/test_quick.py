@@ -1,6 +1,7 @@
 """짧은 길: 마인드맵에 모으고 하나로 좁히며 결론까지."""
 from app.core.db import get_db
 from app.models import Idea, QuestionLog
+from app.services import decks
 from app.services.meeting import said
 from tests.test_meetings import make
 
@@ -42,7 +43,13 @@ def walk(client, auth, i, steps=STEPS):
         if step == "solution":  # 추천을 새로 받지 않고 모은 것에서 고른다
             path = put(client, auth, i, step, texts(read(client, auth, i), "ideas")[0]).json()
             continue
-        options = at(suggest(client, auth, i, step).json(), step)["options"]
+        if step == "ideas":
+            cards = client.post(f"/api/ideas/{i}/quick/ideas/cards", headers=auth).json()["cards"]
+            options = [{"text": c["example"]} for c in cards]
+        elif step == "next":  # 결론 뒤에 하고 싶을 때만
+            options = [{"text": t} for t in client.post(f"/api/ideas/{i}/quick/trial", headers=auth).json()["tries"]]
+        else:
+            options = at(suggest(client, auth, i, step).json(), step)["options"]
         assert len(options) == 3
         if step in GATHER:
             for o in options[:2]:
@@ -75,7 +82,8 @@ def test_changing_an_earlier_pick_keeps_later_ones_for_review(client, auth):
     assert path["now"] == "ideas" and at(path, "ideas")["options"] == []
     assert texts(path, "ideas") == texts(was, "ideas")
     assert put(client, auth, i, "ideas").json()["now"] == "solution"  # 모은 것 그대로
-    put(client, auth, i, "solution", at(was, "solution")["pick"]["text"])
+    path = put(client, auth, i, "solution", at(was, "solution")["pick"]["text"]).json()
+    assert path["now"] is None and at(path, "next")["pick"] is None and path["mission_id"] is None  # 전에 시험하려던 일은 따라오지 않는다
     path = put(client, auth, i, "next", at(was, "next")["pick"]["text"]).json()
     assert path["now"] is None
     defs = client.get(f"/api/definitions?idea_id={i}", headers=auth).json()
@@ -87,7 +95,7 @@ def test_changing_an_earlier_pick_keeps_later_ones_for_review(client, auth):
 def test_clear_problem_skips_the_first_step(client, auth):
     i = planted(client, auth)["id"]
     path = put(client, auth, i, "problem", "어떻게 하면 홍보 글을 덜 쓸까?").json()
-    assert [s["key"] for s in path["steps"] if s["used"]] == ["problem", "ideas", "solution", "next"] and path["now"] == "ideas"
+    assert [s["key"] for s in path["steps"] if s["used"]] == ["problem", "ideas", "solution"] and path["now"] == "ideas"
     assert put(client, auth, i, "next", "먼저").status_code == 400  # 해결책을 건너뛸 수는 없다
     assert at(suggest(client, auth, i, "pain").json(), "pain")["options"]  # 건너뛴 단계도 다시 열면 추천이 나온다
     add(client, auth, i, "pain", "글쓰기가 힘들다")
@@ -183,8 +191,38 @@ def test_meeting_item_ends_as_decision_and_todo(client, auth):
     assert todos == ["포스터 시안 하나 만들기"]
     assert client.get("/api/missions/open", headers=auth).json() == []
     db = next(get_db())
-    logs = db.query(QuestionLog).filter(QuestionLog.question_type.like("quick_%")).all()
+    logs = db.query(QuestionLog).filter(QuestionLog.question_type.in_(("cards", "trial"))).all()
     assert logs and all(q.raw_output is None for q in logs)  # 회의에서 나온 말은 기록에 남기지 않는다
+    db.close()
+
+
+def test_choosing_an_idea_is_enough(client, auth):
+    i = planted(client, auth, "용돈 관리가 안 된다")["id"]
+    assert client.post(f"/api/ideas/{i}/quick/trial", headers=auth).json() == {"why": "", "tries": []}  # 아직 결론이 없다
+    put(client, auth, i, "problem", "어떻게 하면 용돈을 덜 쓸까?")
+    add(client, auth, i, "ideas", "저녁에 알림 보내기")
+    path = put(client, auth, i, "ideas").json()
+    assert path["now"] is None and path["mission_id"] is None
+    d = client.get(f"/api/definitions?idea_id={i}", headers=auth).json()[0]
+    assert [c["sentence"] for c in client.get(f"/api/definitions/{d['id']}/cards", headers=auth).json()] == ["저녁에 알림 보내기"]
+    got = client.post(f"/api/ideas/{i}/quick/trial", headers=auth).json()
+    assert got["why"] == "" and len(got["tries"]) == 3  # 쉽게 바꿀 수 있는 것에는 권하지 않는다
+    s = client.post(f"/api/definitions/{d['id']}/solutions", json={"text": "월 3천 원 유료 앱"}, headers=auth).json()
+    assert client.post(f"/api/solutions/{s['id']}/trial", headers=auth).json()["why"]
+
+
+def test_topic_stopped_at_the_old_last_step_is_finished(client, auth):
+    i = planted(client, auth)["id"]
+    put(client, auth, i, "problem", "어떻게 하면 글을 덜 쓸까?")
+    add(client, auth, i, "ideas", "사진으로 알리기")
+    db = next(get_db())
+    from app.services import quick as service
+    db.get(Idea, i).quick = service.put(service.put(db.get(Idea, i).quick, "ideas", "사진으로 알리기"), "solution", "사진으로 알리기")
+    db.commit()
+    assert client.get("/api/one-line-cards", headers=auth).json() == []
+    for _ in range(2):
+        assert read(client, auth, i)["now"] is None
+    assert len(client.get("/api/one-line-cards", headers=auth).json()) == 1
     db.close()
 
 
@@ -266,12 +304,43 @@ def test_free_writing_works_without_ai_and_twice(client, auth, monkeypatch):
 
 
 def test_sorting_keeps_only_what_the_person_wrote():
-    from app.services.quick import angles, sort
+    from app.services.quick import sort
 
     data = {"groups": [{"title": "글", "items": ["글쓰기가 힘들다", "내가 안 쓴 말"]}, {"title": "둘", "items": ["사진이 없다", "돈도 없다"]}]}
     got = sort(data, "글쓰기가 힘들다. 근데 사진이 없다\n돈도 없다\n시간이 모자라다")
     assert got == [("", ["글쓰기가 힘들다"]), ("둘", ["사진이 없다", "돈도 없다"]), ("", ["시간이 모자라다"])]
-    assert angles({"shown": {"ideas": ["a"] * 6}}, "ideas") == ["뒤집으면", "바꾸면", "합치면"]
+
+
+def test_cards_fall_back_to_fixed_questions():
+    names = [c["name"] for c in decks.DECKS["ideas"]["cards"]]
+    assert decks.hand("ideas", names[:9]) == (decks.DECKS["ideas"]["cards"][9:], 1) and decks.hand("ideas", names)[0] == []
+    left, count = decks.hand("info", [])
+    got = decks.deal({"cards": [{"name": "이미 아는 것", "ask": "가격을 아는 곳이 있나요?", "example": "가"}, {"name": "확인할 곳", "ask": "묻지 않는 말", "example": "나"}]}, left, count)
+    assert [c["fixed"] for c in got] == [False, True, True] and got[2]["example"] == ""
+    assert all(c["ask"].endswith("?") for d in decks.DECKS.values() for c in d["cards"])
+
+
+def test_best_card_comes_first():
+    left, count = decks.hand("ideas", [])
+    data = {"cards": [{"name": n, "ask": f"{n} 어떨까요?"} for n in ("SCAMPER · 뒤집으면", "없는 카드", "돈이 없다면")]}
+    assert [c["name"] for c in decks.deal(data, left, count)] == ["SCAMPER · 뒤집으면", "돈이 없다면", "SCAMPER · 바꾸면"]  # AI가 낸 순서, 모자라면 정해 둔 카드
+    left, count = decks.hand("think", [])
+    data = {"cards": [{"name": c["name"], "ask": "어떨까요?"} for c in reversed(left)]}
+    assert decks.deal(data, left, count, True)[0]["name"] == "지금 아는 것"  # 이어서 묻는 묶음은 순서를 지킨다
+
+
+def test_idea_cards_pile_up(client, auth):
+    i = planted(client, auth)["id"]
+    walk(client, auth, i, ("pain", "problem"))
+    more = lambda: client.post(f"/api/ideas/{i}/quick/ideas/cards", headers=auth).json()  # noqa: E731
+    first = more()["cards"]
+    assert len(first) == 3 and all(c["example"] and not c["fixed"] for c in first)
+    path = add(client, auth, i, "ideas", first[0]["example"]).json()
+    assert path["cards"] == first and path["deck"] == 10
+    for n in (6, 9, 10, 10):
+        assert len(more()["cards"]) == n
+    put(client, auth, i, "problem", "어떻게 하면 다르게 알릴까?")
+    assert read(client, auth, i)["cards"] == []  # 풀 문제가 바뀌면 카드도 새로
 
 
 def test_solutions_hang_under_the_problem_and_one_needs_no_choice(client, auth):
@@ -283,7 +352,7 @@ def test_solutions_hang_under_the_problem_and_one_needs_no_choice(client, auth):
     assert nodes["사진으로 알리기"]["parent_id"] == nodes["어떻게 하면 글을 덜 쓸까?"]["id"]
     assert texts(path, "pain") == []
     path = put(client, auth, i, "ideas").json()
-    assert path["now"] == "next" and at(path, "solution")["pick"]["text"] == "사진으로 알리기"
+    assert path["now"] is None and at(path, "solution")["pick"]["text"] == "사진으로 알리기"
     add(client, auth, i, "ideas", "짧은 영상")
     assert read(client, auth, i)["now"] == "ideas"  # 더 모으면 다시 좁힌다
     assert put(client, auth, i, "ideas").json()["now"] == "solution"
@@ -320,3 +389,18 @@ def test_what_was_said_becomes_branches():
     quote = "민지: 홍보는 어떻게 하지?\n준호: 작년엔 포스터를 붙였는데 아무도 안 봤어.\n민지: 글쎄."
     assert said(quote, "홍보는 어떻게 하지?") == ["작년엔 포스터를 붙였는데 아무도 안 봤어."]
     assert said(None, "홍보") == []
+
+
+def test_trial_is_offered_only_with_a_reason(client, auth):
+    from app.services.trial import read as shown
+
+    assert shown({"risky": False, "why": "그냥", "tries": ["하나", "하나", 3]}) == {"why": "", "tries": ["하나"]}
+    assert shown({"risky": "yes", "why": "그냥"})["why"] == ""
+    m, item = open_item(client, auth)
+    ask = lambda: client.post(f"/api/meeting-items/{item['id']}/trial", headers=auth)  # noqa: E731
+    assert ask().status_code == 400  # 아직 못 정했다
+    client.post(f"/api/meeting-items/{item['id']}/board/ideas/done", json={"line": "유료 앱을 만든다"}, headers=auth)
+    got = ask().json()
+    assert got["why"] and len(got["tries"]) == 3
+    now = client.post(f"/api/meetings/{m['id']}/todos", json={"text": got["tries"][0]}, headers=auth).json()
+    assert next(x for x in now["items"] if x["id"] == item["id"])["status"] == "ok"  # 정한 것은 그대로 정한 것

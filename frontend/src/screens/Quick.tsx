@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api";
 import { Focus, Loading } from "../components/Focus";
+import Cards from "../components/Cards";
+import TrialLink from "../components/TrialLink";
 import SpreadMap from "../components/SpreadMap";
 import { useSaved } from "../resume";
 import type { Idea, Quick as Path, QuickBranch, QuickGather, QuickStep, Stage } from "../types";
@@ -9,11 +11,11 @@ import type { JourneyStage } from "./Journeys";
 type Ask = { name: string; badge: string; title: string; write: string; stage: Stage; long: JourneyStage };
 /** 화면에 보이는 단계 이름과 질문은 모두 여기서 바꾼다 */
 const ASK: Record<QuickStep, Ask> = {
-  pain: { name: "힘든 점", badge: "막 적어 보기", title: "무엇이 답답한지 생각나는 대로 적어요", write: "누가, 언제, 무엇이 힘든지. 순서도 맞춤법도 신경 쓰지 말고 줄을 바꿔 가며 적어요.", stage: "discover", long: "discover" },
+  pain: { name: "힘든 점", badge: "막 적어 보기", title: "가장 최근에 불편했던 순간은 언제였나요?", write: "한 줄에 하나씩, 짧게 적어도 돼요.", stage: "discover", long: "discover" },
   problem: { name: "풀 문제", badge: "풀 문제 정하기", title: "그래서 어떤 문제를 풀까요?", write: "어떻게 하면 …할 수 있을까?", stage: "define", long: "define" },
-  ideas: { name: "아이디어", badge: "아이디어 모으기", title: "떠오르는 아이디어를 아무거나 적어요", write: "엉뚱해도 괜찮아요. 한 줄에 하나씩 적어요.", stage: "develop", long: "grow" },
+  ideas: { name: "아이디어", badge: "아이디어 모으기", title: "이 문제를 줄이려면 무엇 하나를 바꿔 볼까요?", write: "한 줄에 하나씩, 짧게 적어도 돼요.", stage: "develop", long: "grow" },
   solution: { name: "결론", badge: "하나 고르기", title: "어떤 아이디어로 할까요?", write: "", stage: "deliver", long: "grow" },
-  next: { name: "먼저 해 볼 일", badge: "먼저 해 볼 일", title: "무엇부터 해 볼까요?", write: "해 볼 일 직접 적기", stage: "deliver", long: "grow" },
+  next: { name: "작게 해 볼 일", badge: "작게 해 볼 일", title: "", write: "", stage: "deliver", long: "grow" }, // 결론 화면 안에서 고른다
 };
 const chosen = (p: Path, s: QuickGather) => p.branches[s].filter((b) => b.on && !b.head);
 const gathers = (s: QuickStep | null): s is QuickGather => s === "pain" || s === "ideas";
@@ -85,8 +87,8 @@ export default function Quick({
     setOpen(s);
   }
 
-  // 고르는 단계는 추천을 바로 받는다. 모으는 단계는 내 생각이 먼저라, 아이디어를 적은 뒤에만 비틀어 본 것을 낸다
-  const ready = step === "problem" || step === "next" || (step === "ideas" && !!path?.branches.ideas.length);
+  // 고르는 단계는 추천을 바로 받는다. 아이디어 카드는 Cards가 넘길 때마다 받는다
+  const ready = step === "problem";
   useEffect(() => {
     if (path?.auto && step && ready && !busy && !asking && !askError && !here?.asked) suggest(step);
   }, [step, !path, busy, ready]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -139,7 +141,7 @@ export default function Quick({
       {error}
     </p>
   );
-  const order = path.steps.filter((s) => s.used).map((s) => s.key);
+  const order = path.steps.filter((s) => s.used && s.key !== "solution").map((s) => s.key);
   const picked = path.steps.filter((s) => s.used && s.pick && s.key !== step);
   const has = (k: QuickStep) => path.steps.find((s) => s.key === k)?.pick;
   const longStage: JourneyStage = step ? ASK[step].long : "grow";
@@ -153,12 +155,43 @@ export default function Quick({
             {order.includes(step) ? `${order.indexOf(step) + 1}/${order.length} · ` : ""}
             {ASK[step].badge}
           </p>
-          <h2>{ASK[step].title}</h2>
-          {gathers(step) ? (
+          {step !== "ideas" && <h2>{ASK[step].title}</h2>}
+          {step === "ideas" ? (
+            <>
+              <p className="board-item">{has("problem")?.text}</p>
+            <Cards
+              id={`idea-${idea.id}`}
+              cards={path.cards}
+              deck={path.deck}
+              notes={path.branches.ideas}
+              onMore={async (asked) => {
+                const p = await api.quickCards(idea.id, asked);
+                setPath(p);
+                return p.cards;
+              }}
+              onAdd={(t) => run(() => api.quickAdd(idea.id, "ideas", t))}
+              onDrop={(id) => run(() => api.quickDrop(idea.id, id))}
+              picked={has("solution")?.text ?? null}
+              onPick={(t) =>
+                run(
+                  async () => {
+                    await api.quickPick(idea.id, "ideas");
+                    return api.quickPick(idea.id, "solution", t);
+                  },
+                  () => {
+                    go(null);
+                    window.scrollTo({ top: 0 });
+                  },
+                )
+              }
+              busy={busy}
+            />
+            </>
+          ) : step === "pain" ? (
             <Branches
               key={step}
               step={step}
-              centre={step === "ideas" ? (has("problem")?.text ?? "") : idea.raw_text}
+              centre={idea.raw_text}
               have={path.branches[step]}
               options={here?.options ?? []}
               asking={asking}
@@ -169,7 +202,6 @@ export default function Quick({
               onAdd={(t) => run(() => api.quickAdd(idea.id, step, t))}
               onWrite={(t) => run(() => api.quickWrite(idea.id, step, t))}
               onChoose={(id, on) => run(() => api.quickChoose(idea.id, id, on))}
-              onDrop={(id) => run(() => api.quickDrop(idea.id, id))}
               onMore={() => suggest(step, !!here?.asked)}
               onDone={() => pick(step)}
               onMap={path.map_id !== null ? () => onMap(path.map_id!) : undefined}
@@ -239,7 +271,15 @@ export default function Quick({
           )}
         </div>
       ) : (
-        <Ending path={path} onMeeting={onMeeting} onDone={() => api.quick(idea.id).then(setPath, () => {})} />
+        <Ending
+          path={path}
+          ideaId={idea.id}
+          busy={busy}
+          problem={problem}
+          onTry={(t) => pick("next", t)}
+          onMeeting={onMeeting}
+          onDone={() => api.quick(idea.id).then(setPath, () => {})}
+        />
       )}
 
       {picked.length > 0 && (
@@ -306,7 +346,6 @@ function Branches(p: {
   onWrite: (text: string) => Promise<boolean>;
   onAdd: (text: string) => void;
   onChoose: (id: number, on: boolean) => void;
-  onDrop: (id: number) => void;
   onMore: () => void;
   onDone: () => void;
   onMap?: () => void;
@@ -315,27 +354,18 @@ function Branches(p: {
   const [sending, setSending] = useState(false);
   const [all, setAll] = useState(false);
   const [look, setLook] = useSaved<"map" | "list">("map-view", "map"); // 마인드맵 탭과 같이 쓴다
-  const choosing = p.step === "pain";
   const leaves = p.have.filter((b) => !b.head);
   const count = leaves.filter((b) => b.on).length;
   const spare = leaves.filter((b) => !b.on).slice(0, SHOWN);
   const shown = all ? leaves : leaves.filter((b) => b.on || spare.includes(b));
-  const face = (b: QuickBranch) =>
-    choosing ? (
-      <button className={`quick-branch${b.on ? "" : " off"}`} aria-pressed={b.on} disabled={p.busy} onClick={() => p.onChoose(b.id, !b.on)}>
-        <span>{b.text}</span>
-        <span className="quick-mark" aria-hidden="true">
-          {b.on ? "✓" : ""}
-        </span>
-      </button>
-    ) : (
-      <div className="quick-branch">
-        <span>{b.text}</span>
-        <button aria-label={`${b.text} 빼기`} disabled={p.busy} onClick={() => p.onDrop(b.id)}>
-          ×
-        </button>
-      </div>
-    );
+  const face = (b: QuickBranch) => (
+    <button className={`quick-branch${b.on ? "" : " off"}`} aria-pressed={b.on} disabled={p.busy} onClick={() => p.onChoose(b.id, !b.on)}>
+      <span>{b.text}</span>
+      <span className="quick-mark" aria-hidden="true">
+        {b.on ? "✓" : ""}
+      </span>
+    </button>
+  );
   const leaf = (b: QuickBranch) => <li key={b.id}>{face(b)}</li>;
   const maybe = (o: { text: string; why: string; angle: string }) => (
     <button className="quick-branch maybe" disabled={p.busy} onClick={() => p.onAdd(o.text)}>
@@ -405,7 +435,7 @@ function Branches(p: {
       {!leaves.length && form}
       {look === "map" && around.length > 1 ? (
         <>
-          {leaves.length > 0 && choosing && <p className="small muted">풀어 볼 만한 것만 골라요. 여러 개여도 돼요.</p>}
+          {leaves.length > 0 && <p className="small muted">풀어 볼 만한 것만 골라요. 여러 개여도 돼요.</p>}
           <SpreadMap inline nodes={around} node={(n) => n.face} onList={() => setLook("list")} />
           {leaves.length > shown.length && (
             <button className="link small" onClick={() => setAll(true)}>
@@ -422,7 +452,7 @@ function Branches(p: {
               맵으로 보기
             </button>
           )}
-          {leaves.length > 0 && choosing && <p className="small muted">풀어 볼 만한 것만 골라요. 여러 개여도 돼요.</p>}
+          {leaves.length > 0 && <p className="small muted">풀어 볼 만한 것만 골라요. 여러 개여도 돼요.</p>}
           <p className="quick-centre">{p.centre}</p>
           <ul>
             {heads.map((h) => (
@@ -451,7 +481,7 @@ function Branches(p: {
         <>
           {p.changed && <p className="small muted">앞에서 정한 것이나 모은 것이 바뀌었어요. 살펴보고 다시 눌러 주세요.</p>}
           <button className="primary wide quick-done" disabled={p.busy || !count} onClick={p.onDone}>
-            {!count ? "하나 이상 골라 주세요" : choosing ? `고른 ${count}개로 문제 정하기` : count > 1 ? `${count}개 중에서 고르기` : "이 아이디어로 하기"}
+            {count ? `고른 ${count}개로 문제 정하기` : "하나 이상 골라 주세요"}
           </button>
         </>
       )}
@@ -483,31 +513,49 @@ function Write({ label, was, busy, onSave }: { label: string; was: string; busy:
   );
 }
 
-/** 결론 카드: 해결책 한 문장과 먼저 해 볼 일 */
-function Ending({ path, onMeeting, onDone }: { path: Path; onMeeting: (id: number) => void; onDone: () => void }) {
+/** 결론 카드. 고르면 여기서 끝이고, 작은 시험은 하고 싶을 때만 */
+function Ending({
+  path,
+  ideaId,
+  busy: saving,
+  problem,
+  onTry,
+  onMeeting,
+  onDone,
+}: {
+  path: Path;
+  ideaId: number;
+  busy: boolean;
+  problem: React.ReactNode;
+  onTry: (text: string) => Promise<boolean>;
+  onMeeting: (id: number) => void;
+  onDone: () => void;
+}) {
   const [copied, setCopied] = useState(false);
   const [telling, setTelling] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const at = (k: QuickStep) => path.steps.find((s) => s.key === k)?.pick?.text ?? "";
-  const text = `[풀 문제] ${at("problem")}\n[결론] ${at("solution")}\n[먼저 해 볼 일] ${at("next")}`;
+  const text = `[풀 문제] ${at("problem")}\n[결론] ${at("solution")}${at("next") && `\n[작게 해 볼 일] ${at("next")}`}`;
   return (
     <div className="meet-now done">
       <p className="meet-badge">결론이 나왔어요</p>
       <h2>{at("solution")}</h2>
-      <p>
-        <span className="small muted">먼저 해 볼 일</span>
-        <br />
-        {at("next")}
-      </p>
+      {at("next") && (
+        <p>
+          <span className="small muted">작게 해 볼 일</span>
+          <br />
+          {at("next")}
+        </p>
+      )}
       {path.meeting_id !== null ? (
         <>
-          <p className="small muted">결론은 회의의 정한 것에, 먼저 해 볼 일은 할 일에 넣었어요.</p>
+          <p className="small muted">{at("next") ? "결론은 회의의 정한 것에, 해 볼 일은 할 일에 넣었어요." : "회의의 정한 것에 넣었어요."}</p>
           <button className="primary wide" onClick={() => onMeeting(path.meeting_id!)}>
             회의로 돌아가기
           </button>
         </>
-      ) : path.mission_id === null ? (
+      ) : !at("next") ? null : path.mission_id === null ? (
         <p className="small muted">해 본 결과를 카드로 남겼어요.</p>
       ) : telling ? (
         <form
@@ -547,6 +595,8 @@ function Ending({ path, onMeeting, onDone }: { path: Path; onMeeting: (id: numbe
       >
         {copied ? "복사했어요" : "결론 복사하기"}
       </button>
+      {!at("next") && <TrialLink id={`idea-${ideaId}`} conclusion={at("solution")} auto={path.auto} busy={saving} load={(asked) => api.quickTrial(ideaId, asked)} onPick={onTry} />}
+      {problem}
       {error && (
         <p className="error" role="alert">
           {error}

@@ -27,8 +27,8 @@ export default function StartFromMap({
   const [keep, setKeep] = useState<number[]>(many ? [] : mine.map((b) => b.id)); // 몇 개 안 되면 묻지 않고 모두
   const [step, setStep] = useState<"pick" | "where" | "problem">(many ? "pick" : "where");
   const [hmw, setHmw] = useState("");
-  const [who, setWho] = useState("");
-  const [before, setBefore] = useState<{ hmw: string; who: string } | null>(null); // 예시를 누르기 전에 직접 쓴 글
+  const [who, setWho] = useState(""); // 묻지 않는다. 예시를 고치지 않고 쓸 때만 예시에 딸린 사람을 함께 보낸다
+  const [before, setBefore] = useState<string | null>(null); // 예시를 누르기 전에 직접 쓴 글
   const typed = useRef(false); // 지금 글이 직접 쓰거나 고친 글인가
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -37,7 +37,7 @@ export default function StartFromMap({
     setBusy(true);
     setError("");
     try {
-      const r = await api.startFromMap(map.id, { node_id: topic.id, keep_ids: keep, to, ...(to === "develop" ? { hmw_text: hmw.trim(), who: who.trim() || undefined } : {}) });
+      const r = await api.startFromMap(map.id, { node_id: topic.id, keep_ids: keep, to, ...(to === "develop" ? { hmw_text: hmw.trim(), who: who || undefined } : {}) });
       // 키우기 화면이 고른 단계에서 열리도록
       saveNow(`idea-${r.idea.id}-stage`, to === "develop" ? "grow" : "discover");
       if (r.definition_id) saveNow(`idea-${r.idea.id}-def`, r.definition_id);
@@ -50,7 +50,7 @@ export default function StartFromMap({
 
   /** 예시로 채운다. 직접 쓴 글이 있었으면 되돌릴 수 있게 남겨 둔다. */
   function fill(p: MapProblem) {
-    if (typed.current && hmw.trim()) setBefore({ hmw, who });
+    if (typed.current && hmw.trim()) setBefore(hmw);
     typed.current = false;
     setHmw(p.hmw);
     setWho(p.who ?? "");
@@ -123,22 +123,22 @@ export default function StartFromMap({
         onChange={(e) => {
           typed.current = true;
           setHmw(e.target.value);
+          setWho("");
         }}
       />
-      {before && (
+      {before !== null && (
         <button
           className="link small"
           onClick={() => {
             typed.current = true;
-            setHmw(before.hmw);
-            setWho(before.who);
+            setHmw(before);
+            setWho("");
             setBefore(null);
           }}
         >
           내가 쓰던 글로 되돌리기
         </button>
       )}
-      <input value={who} maxLength={200} aria-label="누구의 문제인지" placeholder="누구의 문제인가요? (비워도 돼요)" onChange={(e) => setWho(e.target.value)} />
       {err}
       <button className="primary wide" disabled={busy || !hmw.trim()} onClick={() => go("develop")}>
         아이디어 만들러 가기

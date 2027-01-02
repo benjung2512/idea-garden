@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
 
+from app.services import decks
 from app.deps import AppState
 from app.llm.client import AllProvidersFailed
 from app.models import Cluster, Idea, Mindmap, ProblemCard, ProblemDefinition, QuestionLog, Solution, User
@@ -62,6 +63,15 @@ def validate_question(data: dict, previous: list[str] | None = None) -> str | No
     return None
 
 
+_PLAIN = {"어떻", "무엇", "언제", "어디", "누가", "누구", "우리", "그거", "이거", "저는", "그냥", "지금", "그래", "하는", "있는", "없는", "때문", "생각", "문제", "불편", "주제", "이번", "정말", "진짜", "같은", "같아"}
+
+
+def names_it(question: str, about: str) -> bool:
+    """주제나 자료에 나온 낱말을 하나라도 짚었나. 어느 글에나 나오는 말은 세지 않는다. 짚을 낱말이 없는 글이면 묻지 않는다."""
+    stems = {w[:2] for w in re.findall(r"[가-힣A-Za-z0-9]{2,}", about)} - _PLAIN
+    return not stems or any(s in question for s in stems)
+
+
 def _norm(s: str) -> str:
     return re.sub(r"[\s?.!,]", "", s)
 
@@ -85,9 +95,9 @@ async def ask(
     previous_questions: list[str] | None = None,
     fixed_index: int | None = None,
     fixed_pool: list[str] | None = None,
-    opener: str | None = None,
+    about: str = "",
 ) -> Asked:
-    """opener가 있으면 AI를 부르지 않고 그 문장을 그대로 질문으로 쓴다 (갈래 첫 질문 등)."""
+    """about이 있으면 거기 나온 낱말을 하나도 짚지 않은 질문은 한 번 더 만들게 한다 (어느 주제에나 맞는 질문 막기)."""
     route = state.router.route(question_type)
     spec = state.prompts.get(route.prompt)
     prompt = state.prompts.build(route.prompt, **variables)
@@ -99,10 +109,7 @@ async def ask(
     tokens_in = tokens_out = 0
     cost = 0.0
 
-    if opener:
-        data = {"question": opener, "reason": "여는 질문 (고정 후보 중 무작위)"}
-        reason_parts.append("→ 여는 질문")
-    for attempt in (1, 2) if not opener else ():  # 검증 실패 시 한 번 더
+    for attempt in (1, 2):  # 검증 실패 시 한 번 더
         try:
             res = await state.llm.generate(prompt, tier, spec.output_schema)
         except AllProvidersFailed as e:
@@ -113,6 +120,8 @@ async def ask(
         tokens_out += res.tokens_out
         cost += res.cost_estimate
         problem = validate_question(res.data, previous_questions)
+        if problem is None and attempt == 1 and about and not names_it(res.data["question"], about):
+            problem = "주제의 낱말이 없음"
         if problem is None:
             data, provider, model = res.data, res.provider, res.model
             break
@@ -254,27 +263,44 @@ async def ask_scamper(
     user: User,
     definition_id: int,
     types: list[str],
+    count: int,
     variables: dict,
     context_summary: str,
 ) -> list[QuestionLog]:
-    """SCAMPER 카드 여러 장을 한 번의 호출로 만들고, 카드마다 question_logs 한 행씩 남긴다."""
+    """SCAMPER 카드 여러 장을 한 번의 호출로 만든다. types 가운데 이 문제에 가장 잘 맞는 것을 AI가 count개 골라 그 순서로 낸다."""
+    fixed = state.prompts.get(state.router.route("scamper").prompt).fixed_map
+
+    def read(data: dict | None) -> tuple[list[str], dict[str, str], dict[str, str], None]:
+        made: dict[str, str] = {}
+        for c in (data or {}).get("cards") or []:
+            t, q = (c.get("type"), c.get("question")) if isinstance(c, dict) else (None, None)
+            if t in types and t not in made and validate_question({"question": q}) is None:
+                made[t] = q.strip()
+        return [*made, *(t for t in types if t not in made)][:count], made, fixed, None
+
     return await ask_card_set(
-        db, state, user, "scamper", definition_id, types, {"types": ", ".join(types), **variables}, context_summary
+        db, state, user, "scamper", definition_id, {"types": ", ".join(types), "count": count, **variables}, context_summary, read
     )
-
-
-WIDEN_KEYS = ("no_money", "by_hand", "worse", "other_field", "child", "one_minute", "peers", "nearby", "million", "who_pays")
 
 
 async def ask_widen(
-    db: Session, state: AppState, user: User, definition_id: int, variables: dict, context_summary: str
+    db: Session, state: AppState, user: User, definition_id: int, variables: dict, context_summary: str, left: list[str],
 ) -> list[QuestionLog]:
-    """발전 '생각 넓히기' 질문 10개를 문제 정의에 맞게 한 번의 호출로 다시 쓴다."""
-    spec = state.prompts.get(state.router.route("widen").prompt)
-    base = "\n".join(f"- {k}: {spec.fixed_map[k]}" for k in WIDEN_KEYS)
-    return await ask_card_set(
-        db, state, user, "widen", definition_id, list(WIDEN_KEYS), {"base": base, **variables}, context_summary
-    )
+    """발전 '생각 넓히기': 아직 안 쓴 묶음(left) 가운데 풀 문제에 맞는 것을 AI가 고르고, 그 질문을 사용자의 말로 다시 쓴다.
+
+    정해 둔 질문은 AI가 안 될 때만 쓰고, 그때는 어느 문제에나 무리 없는 '생각 정리' 묶음으로 묻는다.
+    """
+    listed = "\n".join(f"[{k}] {decks.DECKS[k]['need']} (순서: {decks.order_rule(k)})\n{decks.listed(decks.DECKS[k]['cards'])}" for k in left)
+
+    def read(data: dict | None) -> tuple[list[str], dict[str, str], dict[str, str], str]:
+        way = (data or {}).get("deck")
+        if way not in left:
+            way, data = ("think" if "think" in left else left[0]), None
+        cards = decks.DECKS[way]["cards"]
+        dealt = decks.deal(data, cards, len(cards), decks.DECKS[way].get("in_order", False))
+        return [c["name"] for c in dealt], {c["name"]: c["ask"] for c in dealt if not c["fixed"]}, {c["name"]: c["ask"] for c in dealt}, way
+
+    return await ask_card_set(db, state, user, "widen", definition_id, {"decks": listed, **variables}, context_summary, read)
 
 
 async def ask_card_set(
@@ -283,9 +309,9 @@ async def ask_card_set(
     user: User,
     question_type: str,
     definition_id: int,
-    types: list[str],
     variables: dict,
     context_summary: str,
+    read: Callable[[dict | None], tuple[list[str], dict[str, str], dict[str, str], str | None]],
 ) -> list[QuestionLog]:
     """문제 정의 하나에 대한 질문 카드 여러 장(유형별 한 장)을 한 번의 호출로 만든다.
 
@@ -296,7 +322,7 @@ async def ask_card_set(
     prompt = state.prompts.build(route.prompt, **variables)
     tier = tier_for(db, route.tier, "definition", definition_id)
     notes = [route.reason]
-    by_type: dict[str, str] = {}
+    data: dict | None = None
     provider, model = "fixed", "fixed_questions"
     tokens_in = tokens_out = 0
     cost = 0.0
@@ -305,14 +331,10 @@ async def ask_card_set(
         notes += res.route_notes
         provider, model = res.provider, res.model
         tokens_in, tokens_out, cost = res.tokens_in, res.tokens_out, res.cost_estimate
-        for card in res.data.get("cards") or []:
-            if not isinstance(card, dict):
-                continue
-            t, q = card.get("type"), card.get("question")
-            if t in types and t not in by_type and validate_question({"question": q}) is None:
-                by_type[t] = q.strip()
+        data = res.data
     except AllProvidersFailed as e:
         notes += e.notes
+    types, by_type, asks, deck = read(data)  # (낼 순서, AI가 만든 질문, 정해 둔 질문, 묶음)
 
     logs = []
     for i, t in enumerate(types):
@@ -329,9 +351,9 @@ async def ask_card_set(
             model_provider="fixed" if fixed else provider,
             model_name="fixed_questions" if fixed else model,
             route_reason=" | ".join(notes + (["→ 고정 질문"] if fixed else [])),
-            question_text=spec.fixed_map.get(t, "다르게 바꿔 본다면 어떻게 할 수 있을까요?") if fixed else by_type[t],
+            question_text=asks.get(t, "다르게 바꿔 본다면 어떻게 할 수 있을까요?") if fixed else by_type[t],
             reason_text=None,
-            raw_output={"type": t},
+            raw_output={"type": t, **({"deck": deck} if deck else {})},
             tokens_in=tokens_in if i == 0 else 0,
             tokens_out=tokens_out if i == 0 else 0,
             cost_estimate=cost if i == 0 else 0.0,

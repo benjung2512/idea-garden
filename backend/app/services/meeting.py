@@ -13,9 +13,9 @@ from app.services.mindmap.words import split_spoken
 KINDS = ("decided", "open", "assumption", "todo", "idea")
 MOST = {"assumption": 3}  # 한 번에 물어볼 가정은 적게
 MOST_EACH = 15
-# 못 정한 것의 상황: 무엇이 문제인지 모름 | 방법이 없음 | 나온 것 가운데 못 고름 | 알아봐야 정할 수 있음 | 사람끼리 더 맞춰야 함
-WAYS = ("problem", "ideas", "choose", "info", "talk")
-UNSURE = "ideas"  # 애매하면: 안건을 그대로 풀 문제로 두고 바로 적을 수 있고, 거기서 문제부터 다시 찾을 수도 있다
+# 못 정한 것의 상황: 무엇이 문제인지 모름 | 방법이 없음 | 나온 것 가운데 못 고름 | 알아봐야 정할 수 있음 | 사람끼리 더 맞춰야 함 | 생각이 뒤섞여 정리가 먼저
+WAYS = ("think", "ideas", "choose", "info", "talk", "problem")  # "다른 방법으로"를 누르면 이 차례로 돈다
+UNSURE = "think"  # 애매하면: 아는 것과 모르는 것부터 차분히 나눈다
 CHOICES_MAX = 5
 QUOTE_LINES = 3
 QUOTE_MAX = 400
@@ -35,6 +35,92 @@ class Found:
     route: dict | None = None
 
 
+_TO_DO = re.compile(r"([가-힣]+)지$")
+_WH = re.compile(r"무엇|뭐|뭘|언제|누가|누구|어디|어떻|어떤|어느|얼마|몇|왜|무슨")
+_RIEUL = ("만들", "열", "팔", "늘", "풀", "돌", "밀", "놀", "알", "걸")  # 말의 줄기가 ㄹ로 끝나는 동사: 만들지 → 만들기
+
+
+def _doing(clause: str) -> str | None:
+    """"낮에 보낼지" → "낮에 보내기". ~ㄹ지로 끝나지 않으면 None."""
+    m = _TO_DO.search(clause)
+    if m is None or (ord(m.group(1)[-1]) - 0xAC00) % 28 != 8:  # 8 = 받침 ㄹ
+        return None
+    stem = m.group(1)
+    if not stem.endswith(_RIEUL):
+        stem = stem[:-1] if stem.endswith("을") and len(stem) > 1 else stem[:-1] + chr(ord(stem[-1]) - 8)
+    return f"{clause[: m.start()]}{stem}기"
+
+
+def either(text: str) -> list[str]:
+    """"낮에 보낼지 저녁에 보낼지", "낮이냐 저녁이냐", "낮과 저녁 중 언제"처럼 답이 이미 둘 이상 적힌 안건이면 그 답들. 아니면 []."""
+    text = " ".join(text.split())
+    parts = [p.strip(" ,") for p in re.findall(r".*?[가-힣]지(?=[\s,]|$)", text)]
+    parts = [re.sub(r"^(?:아니면|또는|혹은)\s+", "", p) for p in parts]
+    parts = [p for p in parts if _doing(p)]  # "정하지 못함"의 "정하지" 같은 말은 뺀다
+    doing = [_doing(p) for p in parts]
+    if len(parts) >= 2:
+        if any(_WH.search(p) for p in parts):  # "무엇을 할지 언제 할지"는 고를 답이 아니다
+            return []
+        if len(parts) == 2 and parts[1] == "말지":
+            return [doing[0], "하지 않기"]
+        first = parts[0].split()
+        for i, p in enumerate(parts[1:], start=1):  # "알림을 낮에 보낼지 저녁에 보낼지"의 뒤쪽에도 "알림을"을 붙인다
+            words = p.split()
+            if len(first) == len(words) + 1 and first[-1] == words[-1]:
+                doing[i] = f"{first[0]} {doing[i]}"
+        return list(dict.fromkeys(doing))[:CHOICES_MAX]
+    found = re.findall(r"(\S+?)(?:이냐|냐)(?=[\s,]|$)", text)
+    if len(found) < 2:
+        m = re.search(r"(\S+?)(?:와|과|이랑|랑|하고|,|\s또는|\s혹은|\s아니면)\s(\S+)\s중(?:에서?)?\s(?:무엇|뭐|뭘|언제|누구|어디|어떤|어느|하나)", text)
+        found = list(m.groups()) if m else []
+    found = [] if any(_WH.search(f) for f in found) else list(dict.fromkeys(found))
+    return found[:CHOICES_MAX] if len(found) >= 2 else []
+
+
+def filled(r: dict | None) -> dict:
+    return {"way": UNSURE, "second": "", "why": "", "next": "", "choices": [], **(r or {})}
+
+
+def unjudged(r: dict | None) -> bool:
+    """아직 판단하지 않았거나, 두 번째 상황까지 정하기 전에 정리한 안건."""
+    return r is None or "second" not in r
+
+
+def seen(text: str, was: dict | None) -> dict | None:
+    """화면에 줄 상황. 답이 이미 적힌 안건은 판단하기 전이라도 생각을 적는 화면으로 보내지 않는다."""
+    if was is None and not either(text):
+        return None
+    r = filled(was)
+    found = either(text) if unjudged(was) and r["way"] in ("ideas", "problem", "think") else []
+    if found:
+        r |= {"way": "choose", "second": r["way"], "next": "", "choices": found}
+    return r
+
+
+def turn(text: str, was: dict | None, way: str) -> dict:
+    """"다른 방법으로": 상황을 바꾼다. 누를 때마다 아직 안 본 것으로 넘어가고, 앞 상황에 맞춰 만든 글은 돌아올 때 쓰게 넣어 둔다."""
+    r = filled(seen(text, was))
+    if r["way"] == way:
+        return r
+    mine = ("why", "next")
+    kept = {**r.get("other", {}), r["way"]: {k: r[k] for k in mine}}
+    choices = r["choices"] or either(text)
+    tried = [w for w in [*r.get("tried", []), r["way"]] if w != way]
+    left = [w for w in WAYS if w != way and w not in tried and (w != "choose" or len(choices) >= 2)]
+    if not left:
+        tried, left = [], [tried[0]]  # 다 보았으면 처음 것부터 다시
+    return {**r, **{k: "" for k in mine}, **kept.get(way, {}), "way": way, "second": left[0], "choices": choices, "tried": tried, "other": kept}
+
+
+def judge(data: dict, items: list[tuple[int, str, str]]) -> dict[int, dict]:
+    """뒤늦게 판단한 안건들. items는 (번호, 안건, 그때 나온 말)."""
+    known = {n: [text, *quote.split("\n")] for n, text, quote in items}
+    return {
+        x["id"]: route({**x, "text": known[x["id"]][0]}, known[x["id"]])
+        for x in data.get("items") or [] if isinstance(x, dict) and type(x.get("id")) is int and x["id"] in known
+    }
+
+
 def route(item: dict, lines: list[str]) -> dict:
     """AI가 판단한 상황. 회의 낱말이 하나도 없는 선택지는 버리고, 고를 것이 둘이 안 되면 고르기로 보내지 않는다."""
     def line(v, most: int) -> str:
@@ -47,12 +133,21 @@ def route(item: dict, lines: list[str]) -> dict:
         words = [w[:2] for w in re.findall(r"\w{2,}", text)]
         if words and any(w in whole for w in words) and text not in choices:
             choices.append(text)
-    way = item.get("way")
+    choices = choices[:CHOICES_MAX]
+    way, second = item.get("way"), item.get("second")
+    if len(choices) < 2 or way not in WAYS or way in ("problem", "ideas", "think"):
+        choices = either(line(item.get("text"), TEXT_MAX)) or choices
+        if len(choices) >= 2 and way not in ("info", "talk", "choose") and either(line(item.get("text"), TEXT_MAX)):
+            way, second, item = "choose", way, {**item, "next": ""}  # 낮이냐 저녁이냐처럼 답이 이미 적힌 안건
     if way not in WAYS or (way == "choose" and len(choices) < 2):
-        return {"way": UNSURE, "why": "", "next": "", "choices": []}
+        way, second, item = UNSURE, "", {}
+    fits = second in WAYS and second != way and (second != "choose" or len(choices) >= 2)
+    if not fits:
+        second = "choose" if way != "choose" and len(choices) >= 2 else "ideas" if way == "think" else "think"
     return {
-        "way": way, "why": line(item.get("why"), 60), "next": line(item.get("next"), TEXT_MAX) if way in ("ideas", "info") else "",
-        "choices": choices[:CHOICES_MAX] if way == "choose" else [],
+        "way": way, "second": second, "why": line(item.get("why"), 60),
+        "next": line(item.get("next"), TEXT_MAX) if way in ("ideas", "info") else "",
+        "choices": choices if "choose" in (way, second) else [],
     }
 
 
@@ -150,3 +245,21 @@ def said(quote: str | None, text: str) -> list[str]:
         if len(bare(line)) >= 10 and bare(line) not in bare(text) and bare(text) not in bare(line):
             out.append(words)
     return out
+
+
+# ---------------- 안건 하나를 펼치고 추려 한 줄로 남기는 공간 ----------------
+ENDS = {"ideas": "해 볼 아이디어", "choose": "고른 것", "think": "내 결론", "info": "알아낸 것", "talk": "다음 회의에서 할 말"}
+NOTES_MAX = 80
+
+
+def centre(text: str, r: dict | None, way: str) -> str:
+    return (r or {}).get("next") or text if way == "ideas" else text
+
+
+def outline(notes: list[dict]) -> str:
+    """AI에 줄 글."""
+    return "\n".join(f"- {n['card']}: {n['text']}" if n["card"] else f"- {n['text']}" for n in notes)
+
+
+def one_line(v, most: int = TEXT_MAX) -> str:
+    return " ".join(v.split())[:most] if isinstance(v, str) else ""
