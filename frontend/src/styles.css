@@ -2300,3 +2300,28 @@ main {
 .meet-extra .link {
   display: block;
 }
+.meet-group > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-height: 44px;
+  cursor: pointer;
+  list-style: none;
+}
+.meet-group > summary::-webkit-details-marker {
+  display: none;
+}
+.meet-group > summary::after {
+  content: "▾";
+  color: var(--muted);
+}
+.meet-group[open] > summary::after {
+  content: "▴";
+}
+.meet-group > summary > span:first-child {
+  flex: 1;
+}
+.meet-group > summary strong,
+.meet-group > summary .small {
+  display: block;
+}

@@ -239,50 +239,60 @@ export default function Meetings({
         </button>
       )}
 
-      {todos.length > 0 && (
-        <>
-          <h3>남은 할 일</h3>
-          <ul className="meet-todos">
-            {todos.map(({ todo: t, meeting_title }) => (
-              <li key={t.id}>
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={false}
-                    onChange={async () => {
-                      try {
-                        await api.editTodo(t.id, { done: true });
-                        setTodos((xs) => xs.filter((x) => x.todo.id !== t.id));
-                      } catch {
-                        setError("끝냄으로 바꾸지 못했어요. 다시 눌러 주세요.");
-                      }
-                    }}
-                  />
-                  <span>
-                    {t.text}
-                    <br />
-                    <span className="muted">
-                      {[t.who, t.due_on && `${day(t.due_on)}까지`, meeting_title].filter(Boolean).join(" · ")}
-                    </span>
-                  </span>
-                </label>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-
       {list.length > 0 && (
         <>
-          <h3>지난 회의</h3>
-          {list.map((m) => (
-            <button key={m.id} className="def-item journey-item" onClick={() => onOpen(m.id)}>
-              <strong>{m.title}</strong>
-              <span className="small muted">
-                {day(m.held_on)} · {{ reading: "읽는 중", failed: "읽지 못했어요", ready: `못 정한 것 ${m.open} · 남은 할 일 ${m.todos_left}` }[m.state]}
-              </span>
-            </button>
-          ))}
+          <h3>내 회의</h3>
+          {list.map((m) => {
+            const mine = todos.filter((x) => x.todo.meeting_id === m.id).map((x) => x.todo);
+            const about = `${day(m.held_on)} · ${{ reading: "읽는 중", failed: "읽지 못했어요", ready: `못 정한 것 ${m.open} · 남은 할 일 ${mine.length}` }[m.state]}`;
+            if (!mine.length)
+              return (
+                <button key={m.id} className="def-item journey-item" onClick={() => onOpen(m.id)}>
+                  <strong>{m.title}</strong>
+                  <span className="small muted">{about}</span>
+                </button>
+              );
+            const late = mine.filter((t) => t.due_on && t.due_on < today()).length;
+            return (
+              <details key={m.id} className="def-item meet-group">
+                <summary>
+                  <span>
+                    <strong>{m.title}</strong>
+                    <span className="small muted">{about}</span>
+                  </span>
+                  {late > 0 && <span className="meet-alert">기한 지남 {late}</span>}
+                </summary>
+                <ul className="meet-todos">
+                  {mine.map((t) => (
+                    <li key={t.id}>
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          checked={false}
+                          onChange={async () => {
+                            try {
+                              await api.editTodo(t.id, { done: true });
+                              setTodos((xs) => xs.filter((x) => x.todo.id !== t.id));
+                            } catch {
+                              setError("끝냄으로 바꾸지 못했어요. 다시 눌러 주세요.");
+                            }
+                          }}
+                        />
+                        <span>
+                          {t.text}
+                          <br />
+                          <span className="muted">{[t.who ?? "담당자 없음", t.due_on ? `${day(t.due_on)}까지` : "날짜 없음"].join(" · ")}</span>
+                        </span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+                <button className="ghost wide" onClick={() => onOpen(m.id)}>
+                  회의 열기
+                </button>
+              </details>
+            );
+          })}
         </>
       )}
     </section>
