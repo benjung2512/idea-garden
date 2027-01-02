@@ -456,7 +456,7 @@ def test_cards_fit_the_item_and_leave_one_line(client, auth, logs):
     assert client.post(url("choose", "/line"), headers=auth).json() == {"line": ""} and len(logs()) == before  # 적은 것이 없으면 AI를 부르지 않는다
     for way in ("choose", "think", "info", "talk"):
         got = client.post(url(way, "/cards"), headers=auth).json()
-        assert [c["name"] for c in got["cards"]] == [c["name"] for c in decks.DECKS[way]["cards"]] and got["deck"] == len(got["cards"])
+        assert {c["name"] for c in got["cards"]} == {c["name"] for c in decks.DECKS[way]["cards"]} and got["deck"] == len(got["cards"])
         assert all(c["ask"].endswith("?") and c["example"] and not c["fixed"] for c in got["cards"])
     calls = len(logs())
     assert len(client.post(url("think", "/cards"), headers=auth).json()["cards"]) == 4 and len(logs()) == calls  # 다 만든 묶음은 더 부르지 않는다

@@ -154,14 +154,13 @@ async def scamper_cards(
     used = {(q.raw_output or {}).get("type") for q in scamper_list(definition_id, db, user)}
     fresh = [t for t in SCAMPER_TYPES if t not in used]
     rest = [t for t in SCAMPER_TYPES if t in used]
-    random.shuffle(fresh)
     random.shuffle(rest)
-    types = (fresh + rest)[: body.count]
+    types = fresh if len(fresh) >= body.count else (fresh + rest)[: body.count]  # 무엇부터 낼지는 AI가 문제에 맞춰 고른다
     sols = _solutions(db, d.id)
     sol_text = "\n".join(f"- {s.text}" for s in sols[-10:]) or "(아직 없음)"
     variables = {"definition": definition_text(d), "hmw": d.hmw_text, "solutions": sol_text}
     summary = f"[정의] {variables['definition']}\n[HMW] {d.hmw_text}\n[해결책]\n{sol_text}"
-    return await ask_scamper(db, state, user, d.id, types, variables, summary)
+    return await ask_scamper(db, state, user, d.id, types, body.count, variables, summary)
 
 
 @router.post("/definitions/{definition_id}/widen", response_model=list[QuestionOut])

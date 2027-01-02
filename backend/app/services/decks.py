@@ -15,29 +15,38 @@ def size(way: str) -> int:
     return len(DECKS[way]["cards"])
 
 
-def hand(way: str, had: int) -> list[dict]:
-    """다음에 만들 카드들. 다 만들었으면 빈 목록."""
-    cards = DECKS[way]["cards"]
-    return cards[had:] if len(cards) <= HAND + 1 else cards[had : had + HAND]
+def hand(way: str, had: list[str]) -> tuple[list[dict], int]:
+    """(아직 안 낸 카드들, 그중 이번에 낼 장수)."""
+    left = [c for c in DECKS[way]["cards"] if c["name"] not in had]
+    return left, len(left) if size(way) <= HAND + 1 else min(HAND, len(left))
+
+
+def order_rule(way: str) -> str:
+    return "적힌 순서대로 모두" if DECKS[way].get("in_order") else "안건에 가장 잘 맞는 것부터"
 
 
 def listed(want: list[dict]) -> str:
     return "\n".join(f"- {c['name']}: {c['ask']}" for c in want)
 
 
-def deal(data: dict | None, want: list[dict]) -> list[dict]:
-    """AI가 빠뜨렸거나 묻는 말이 아닌 카드는 정해 둔 질문으로 채운다."""
+def deal(data: dict | None, left: list[dict], count: int, in_order: bool = False) -> list[dict]:
+    """AI가 잘 맞는다고 본 순서로 count장. 모자라거나 묻는 말이 아닌 카드는 뒤에 정해 둔 질문으로 채운다. in_order면 묶음에 적힌 순서를 지킨다."""
     def line(v, most: int) -> str:
         return " ".join(v.split())[:most] if isinstance(v, str) else ""
 
     def key(v) -> str:
         return re.sub(r"\W", "", v) if isinstance(v, str) else ""
 
-    got = {key(c.get("name")): c for c in (data or {}).get("cards") or [] if isinstance(c, dict)}
-    out = []
-    for c in want:
-        mine = got.get(key(c["name"]), {})
-        ask = line(mine.get("ask"), 120)
-        ok = ask.endswith("?")
-        out.append({"name": c["name"], "ask": ask if ok else c["ask"], "example": line(mine.get("example"), 200) if ok else "", "fixed": not ok})
+    known = {key(c["name"]): c for c in left}
+    made: dict[str, dict] = {}
+    for c in (data or {}).get("cards") or []:
+        k = key(c.get("name")) if isinstance(c, dict) else ""
+        ask = line(c.get("ask"), 120) if k else ""
+        if k in known and k not in made and ask.endswith("?"):
+            made[k] = {"name": known[k]["name"], "ask": ask, "example": line(c.get("example"), 200), "fixed": False}
+    out = list(made.values())[:count]
+    out += [{"name": c["name"], "ask": c["ask"], "example": "", "fixed": True} for k, c in known.items() if k not in made][: count - len(out)]
+    if in_order:
+        names = [c["name"] for c in left]
+        out.sort(key=lambda c: names.index(c["name"]))
     return out

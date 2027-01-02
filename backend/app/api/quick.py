@@ -450,8 +450,9 @@ async def draw(
     if asked:
         while cards and cards[-1]["fixed"]:
             cards = cards[:-1]
-    want = decks.hand(way, len(cards))
-    if not want:
+    left, count = decks.hand(way, [c["name"] for c in cards])
+    dealt = lambda d: decks.deal(d, left, count, decks.DECKS[way].get("in_order", False))  # noqa: E731
+    if not left:
         return cards
     data = None
     if ai and not (private and state.llm.credit()[2] == "out"):
@@ -461,10 +462,11 @@ async def draw(
                     db, state, user, "cards", *target,
                     {
                         "topic": hide_private(topic), "need": decks.DECKS[way]["need"], "example": decks.DECKS[way]["example"],
-                        "notes": hide_private(notes) or "(없음)", "decided": hide_private(decided) or "(없음)", "cards": decks.listed(want),
+                        "notes": hide_private(notes) or "(없음)", "decided": hide_private(decided) or "(없음)", "cards": decks.listed(left),
+                        "count": count, "order": decks.order_rule(way),
                         "shown": hide_private("\n".join(f"- {s}" for s in [*shown, *(c["example"] for c in cards)] if s)) or "(없음)",
                     },
-                    f"안건 카드: {way}", lambda d: None if sum(c["fixed"] for c in decks.deal(d, want)) < len(want) / 2 else "쓸 카드가 모자람",
+                    f"안건 카드: {way}", lambda d: None if sum(c["fixed"] for c in dealt(d)) < count / 2 else "쓸 카드가 모자람",
                     tier=tier, keep_output=not private,
                 ),
                 timeout=state.settings.meeting_options_wait_sec,
@@ -474,7 +476,7 @@ async def draw(
             db.rollback()
     if asked and data is None:
         raise HTTPException(503, {"code": "ai_failed", "message": "지금은 맞춘 카드를 받지 못했어요. 이 질문으로 이어 가거나 잠시 뒤 다시 눌러 주세요."})
-    return cards + decks.deal(data, want)
+    return cards + dealt(data)
 
 
 def material(db: Session, idea: Idea, m: Meeting | None, item: MeetingItem | None, have: dict) -> tuple[list[str], list[str]]:

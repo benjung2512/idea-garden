@@ -48,7 +48,7 @@ class FakeProvider(Provider):
                 "hmw": "어떻게 하면 통학생이 기다리는 시간을 덜 불안하게 보낼 수 있을까?",
             }
         elif pid == "scamper":
-            types = [t.strip() for t in prompt.user.rsplit("만들 카드 유형:", 1)[-1].split(",")]
+            types = [t.strip() for t in prompt.user.rsplit("카드 후보 유형:", 1)[-1].split(",")]
             out = {"cards": [{"type": t, "question": f"(가짜 {t}) 이걸 바꿔 본다면 어떨까요? #{random.randint(1, 999)}"} for t in types]}
         elif pid == "widen":
             decks = re.split(r"^\s*\[(\w+)\] ", prompt.user.split("고를 수 있는 묶음:", 1)[-1], flags=re.MULTILINE)[1:]
@@ -88,7 +88,9 @@ class FakeProvider(Provider):
             found = re.findall(r"^\[(\d+)\] (.+)$", prompt.user, re.MULTILINE)
             out = {"items": [{"id": int(n), **self._way(t, "open")} for n, t in found]}
         elif pid == "cards":
-            names = re.findall(r"^\s*- (.+?): .+$", prompt.user.split("만들 카드:", 1)[-1], re.MULTILINE)
+            names = re.findall(r"^\s*- (.+?): .+$", prompt.user.split("카드 후보:", 1)[-1], re.MULTILINE)
+            names = names[1:] + names[:1]  # 적힌 순서와 다르게 골라 준다
+            names = names[: int(re.search(r"만들 장수: (\d+)", prompt.user)[1])]
             out = {"cards": [{"name": n, "ask": f"(가짜) {n}: 이 안건에서는 무엇인가요?", "example": f"(가짜) {n}의 예 하나"} for n in names]}
         elif pid == "board_line":
             notes = re.findall(r"^\s*- (.+)$", prompt.user, re.MULTILINE)

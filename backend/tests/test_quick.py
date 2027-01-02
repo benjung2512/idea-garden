@@ -279,11 +279,21 @@ def test_sorting_keeps_only_what_the_person_wrote():
 
 
 def test_cards_fall_back_to_fixed_questions():
-    want = decks.hand("ideas", 9)
-    assert [c["name"] for c in want] == ["SCAMPER · 다르게 쓰면"] and decks.hand("ideas", 10) == []
-    got = decks.deal({"cards": [{"name": "이미 아는 것", "ask": "가격을 아는 곳이 있나요?", "example": "가"}, {"name": "확인할 곳", "ask": "묻지 않는 말", "example": "나"}]}, decks.hand("info", 0))
+    names = [c["name"] for c in decks.DECKS["ideas"]["cards"]]
+    assert decks.hand("ideas", names[:9]) == (decks.DECKS["ideas"]["cards"][9:], 1) and decks.hand("ideas", names)[0] == []
+    left, count = decks.hand("info", [])
+    got = decks.deal({"cards": [{"name": "이미 아는 것", "ask": "가격을 아는 곳이 있나요?", "example": "가"}, {"name": "확인할 곳", "ask": "묻지 않는 말", "example": "나"}]}, left, count)
     assert [c["fixed"] for c in got] == [False, True, True] and got[2]["example"] == ""
     assert all(c["ask"].endswith("?") for d in decks.DECKS.values() for c in d["cards"])
+
+
+def test_best_card_comes_first():
+    left, count = decks.hand("ideas", [])
+    data = {"cards": [{"name": n, "ask": f"{n} 어떨까요?"} for n in ("SCAMPER · 뒤집으면", "없는 카드", "돈이 없다면")]}
+    assert [c["name"] for c in decks.deal(data, left, count)] == ["SCAMPER · 뒤집으면", "돈이 없다면", "SCAMPER · 바꾸면"]  # AI가 낸 순서, 모자라면 정해 둔 카드
+    left, count = decks.hand("think", [])
+    data = {"cards": [{"name": c["name"], "ask": "어떨까요?"} for c in reversed(left)]}
+    assert decks.deal(data, left, count, True)[0]["name"] == "지금 아는 것"  # 이어서 묻는 묶음은 순서를 지킨다
 
 
 def test_idea_cards_pile_up(client, auth):

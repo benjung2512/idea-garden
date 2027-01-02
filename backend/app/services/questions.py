@@ -263,12 +263,23 @@ async def ask_scamper(
     user: User,
     definition_id: int,
     types: list[str],
+    count: int,
     variables: dict,
     context_summary: str,
 ) -> list[QuestionLog]:
-    """SCAMPER 카드 여러 장을 한 번의 호출로 만들고, 카드마다 question_logs 한 행씩 남긴다."""
+    """SCAMPER 카드 여러 장을 한 번의 호출로 만든다. types 가운데 이 문제에 가장 잘 맞는 것을 AI가 count개 골라 그 순서로 낸다."""
+    fixed = state.prompts.get(state.router.route("scamper").prompt).fixed_map
+
+    def read(data: dict | None) -> tuple[list[str], dict[str, str], dict[str, str], None]:
+        made: dict[str, str] = {}
+        for c in (data or {}).get("cards") or []:
+            t, q = (c.get("type"), c.get("question")) if isinstance(c, dict) else (None, None)
+            if t in types and t not in made and validate_question({"question": q}) is None:
+                made[t] = q.strip()
+        return [*made, *(t for t in types if t not in made)][:count], made, fixed, None
+
     return await ask_card_set(
-        db, state, user, "scamper", definition_id, types, {"types": ", ".join(types), **variables}, context_summary
+        db, state, user, "scamper", definition_id, {"types": ", ".join(types), "count": count, **variables}, context_summary, read
     )
 
 
@@ -279,16 +290,17 @@ async def ask_widen(
 
     정해 둔 질문은 AI가 안 될 때만 쓰고, 그때는 어느 문제에나 무리 없는 '생각 정리' 묶음으로 묻는다.
     """
-    listed = "\n".join(f"[{k}] {decks.DECKS[k]['need']}\n{decks.listed(decks.DECKS[k]['cards'])}" for k in left)
+    listed = "\n".join(f"[{k}] {decks.DECKS[k]['need']} (순서: {decks.order_rule(k)})\n{decks.listed(decks.DECKS[k]['cards'])}" for k in left)
 
     def read(data: dict | None) -> tuple[list[str], dict[str, str], dict[str, str], str]:
         way = (data or {}).get("deck")
         if way not in left:
             way, data = ("think" if "think" in left else left[0]), None
-        dealt = decks.deal(data, decks.DECKS[way]["cards"])
+        cards = decks.DECKS[way]["cards"]
+        dealt = decks.deal(data, cards, len(cards), decks.DECKS[way].get("in_order", False))
         return [c["name"] for c in dealt], {c["name"]: c["ask"] for c in dealt if not c["fixed"]}, {c["name"]: c["ask"] for c in dealt}, way
 
-    return await ask_card_set(db, state, user, "widen", definition_id, [], {"decks": listed, **variables}, context_summary, read)
+    return await ask_card_set(db, state, user, "widen", definition_id, {"decks": listed, **variables}, context_summary, read)
 
 
 async def ask_card_set(
@@ -297,10 +309,9 @@ async def ask_card_set(
     user: User,
     question_type: str,
     definition_id: int,
-    types: list[str],
     variables: dict,
     context_summary: str,
-    read: Callable[[dict | None], tuple[list[str], dict[str, str], dict[str, str], str]] | None = None,
+    read: Callable[[dict | None], tuple[list[str], dict[str, str], dict[str, str], str | None]],
 ) -> list[QuestionLog]:
     """문제 정의 하나에 대한 질문 카드 여러 장(유형별 한 장)을 한 번의 호출로 만든다.
 
@@ -311,7 +322,6 @@ async def ask_card_set(
     prompt = state.prompts.build(route.prompt, **variables)
     tier = tier_for(db, route.tier, "definition", definition_id)
     notes = [route.reason]
-    by_type: dict[str, str] = {}
     data: dict | None = None
     provider, model = "fixed", "fixed_questions"
     tokens_in = tokens_out = 0
@@ -322,17 +332,9 @@ async def ask_card_set(
         provider, model = res.provider, res.model
         tokens_in, tokens_out, cost = res.tokens_in, res.tokens_out, res.cost_estimate
         data = res.data
-        for card in (data.get("cards") or []) if read is None else []:
-            if not isinstance(card, dict):
-                continue
-            t, q = card.get("type"), card.get("question")
-            if t in types and t not in by_type and validate_question({"question": q}) is None:
-                by_type[t] = q.strip()
     except AllProvidersFailed as e:
         notes += e.notes
-    asks, deck = spec.fixed_map, None
-    if read is not None:
-        types, by_type, asks, deck = read(data)
+    types, by_type, asks, deck = read(data)  # (낼 순서, AI가 만든 질문, 정해 둔 질문, 묶음)
 
     logs = []
     for i, t in enumerate(types):
