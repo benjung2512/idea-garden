@@ -30,10 +30,18 @@ routes:
     stage: meeting
     tier: meeting
     prompt: meeting_items
-  meeting_route:     # 못 정한 것의 상황과 맞춘 질문. 예전에 정리했거나 직접 적은 안건에만, 회의를 열 때 한 번
+  meeting_route:     # 못 정한 것의 상황. 예전에 정리했거나 직접 적은 안건에만, 회의를 열 때 한 번
     stage: meeting
     tier: meeting
     prompt: meeting_route
+  board_stuck:       # 안건을 펼치다 "막혔어요"를 눌렀을 때만: 질문 하나 또는 아이디어 하나
+    stage: meeting
+    tier: meeting
+    prompt: board_stuck
+  board_line:        # 펼친 것을 한 줄로 정리한 초안
+    stage: meeting
+    tier: meeting
+    prompt: board_line
   meeting_options:   # 못 정한 것 하나에 고를 수 있는 답 3개. 그 줄을 펼칠 때 한 번
     stage: meeting
     tier: meeting
@@ -48,10 +56,6 @@ routes:
     stage: discover
     tier: cheap
     prompt: quick_sort
-  quick_ask:         # 모으는 화면의 질문을 주제에 맞게 좁히기
-    stage: discover
-    tier: cheap
-    prompt: quick_ask
   quick_problem:     # 풀 문제 한 문장
     stage: define
     tier: cheap

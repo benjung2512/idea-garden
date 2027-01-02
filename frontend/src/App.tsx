@@ -6,7 +6,7 @@ import Journeys from "./screens/Journeys";
 import Mindmaps from "./screens/Mindmaps";
 import Meetings from "./screens/Meetings";
 import SparkButton from "./components/SparkButton";
-import { clearSaved } from "./resume";
+import { clearSaved, loadSaved } from "./resume";
 import type { Idea, Stage } from "./types";
 
 type Tab = "meet" | "notes" | "map" | "grow";
@@ -14,10 +14,10 @@ type Tab = "meet" | "notes" | "map" | "grow";
 export default function App() {
   const [nickname, setNickname] = useState<string | null>(null);
   const [checking, setChecking] = useState(!!auth.token);
-  const [tab, setTab] = useState<Tab>("notes");
+  const [tab, setTab] = useState<Tab>(() => (loadSaved("board-open") ? "meet" : "notes")); // 안건을 펼치다 찾으러 나갔다 왔으면 그 자리로
   const [growing, setGrowing] = useState<Idea | null>(null); // 키우기 탭에서 열어 둔 기록
   const [mapId, setMapId] = useState<number | null>(null); // 마인드맵 탭에서 연 맵. 기기에 남기지 않아 탭은 늘 첫 화면부터 연다
-  const [meetId, setMeetId] = useState<number | null>(null); // 회의 탭에서 연 회의
+  const [meetId, setMeetId] = useState<number | null>(() => loadSaved<number>("board-open") ?? null); // 회의 탭에서 연 회의
   const [stage, setStage] = useState<Stage | null>(null); // 키우는 주제의 지금 단계 (떠오른 아이디어 출처)
   const [limitHit, setLimitHit] = useState(false); // 체험판: 하루 질문 한도에 닿음
   const [memoRev, setMemoRev] = useState(0); // 생각 메모가 바뀔 때마다 올려, 열린 단계의 카드를 다시 읽는다

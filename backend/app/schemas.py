@@ -631,8 +631,45 @@ class ItemRoute(BaseModel):
     why: str = ""
     next: str = ""  # ideas면 풀 문제 한 문장, info면 남길 할 일
     choices: list[str] = []  # choose면 회의에서 나온 선택지
-    ask: str = ""  # 이 안건에 맞춘 좁은 질문
-    hints: list[str] = []  # 그 질문에 답하는 짧은 예시
+
+
+class BoardNote(BaseModel):
+    """안건을 펼치는 공간의 생각 하나. 마인드맵의 가지이거나, 비교와 의견 정리의 칸에 적은 것."""
+
+    id: int
+    text: str = Field(min_length=1, max_length=300)
+    side: Literal["", "choice", "good", "worry", "mine", "why", "other", "give"] = ""
+    under: int | None = None
+    link: str = Field(default="", max_length=2000, pattern=r"^(https?://\S+)?$")  # 알아본 곳
+    source: Literal["said", "user", "ai"] = "user"  # said: 회의에서 나온 말
+
+
+class BoardIn(BaseModel):
+    notes: list[BoardNote] = Field(max_length=80)
+
+
+class BoardOut(BaseModel):
+    centre: str
+    notes: list[BoardNote]
+    line: str = ""  # 전에 남긴 한 줄
+
+
+class StuckIn(BaseModel):
+    shown: list[str] = Field(default=[], max_length=20)  # 이미 보여 준 것
+
+
+class StuckOut(BaseModel):
+    kind: Literal["ask", "idea"]  # ask: 생각할 거리를 묻는 말, idea: 담을 수 있는 아이디어
+    text: str
+    angle: str = ""
+
+
+class LineOut(BaseModel):
+    line: str
+
+
+class LineIn(BaseModel):
+    line: str = Field(min_length=1, max_length=500)
 
 
 class MeetingItemPatch(BaseModel):
@@ -664,6 +701,7 @@ class MeetingItemOut(BaseModel):
     asked: str | None
     options: list[ItemOption]
     route: ItemRoute | None
+    line: str = ""  # 알아낸 것이나 다음 회의에서 할 말
 
 
 class TodoIn(BaseModel):
@@ -788,8 +826,6 @@ class QuickStepOut(BaseModel):
     pick: QuickPick | None
     options: list[QuickOption]
     asked: bool  # 추천을 받아 둔 적이 있나
-    ask: str = ""  # 모으는 단계: 이 주제에 맞춘 좁은 질문. 아직 없으면 화면의 기본 질문을 쓴다
-    hints: list[str] = []
 
 
 class QuickBranch(BaseModel):

@@ -27,7 +27,7 @@ SCAMPER = ("바꾸면", "합치면", "빌려 오면", "키우거나 줄이면", 
 
 def parts(q: dict | None) -> dict:
     """고쳐 써도 되는 사본. 빠진 칸은 채운다."""
-    return {"picks": {}, "options": {}, "shown": {}, "ids": {}, "out": [], "heads": [], "kept": {}, "asks": {}, **copy.deepcopy(q or {})}
+    return {"picks": {}, "options": {}, "shown": {}, "ids": {}, "out": [], "heads": [], "kept": {}, **copy.deepcopy(q or {})}
 
 
 def same(a: str, b: str) -> bool:
@@ -66,23 +66,6 @@ def with_problem(q: dict | None, hmw: str, definition_id: int) -> dict:
     q = put(q, "problem", hmw)
     q["ids"] = {k: v for k, v in q["ids"].items() if k == "hub"} | {"definition": definition_id}
     return q
-
-
-def asked_on(q: dict, step: str) -> str:
-    """질문이 기대는 글. 풀 문제를 바꾸면 전 질문은 쓰지 않는다."""
-    return q["picks"].get("problem", {}).get("text", "") if step == "ideas" else ""
-
-
-def with_ask(q: dict | None, step: str, made: dict) -> dict:
-    """모으는 화면에 띄울, 이 주제에 맞춘 질문."""
-    q = parts(q)
-    q["asks"][step] = {"on": asked_on(q, step), "ask": made["ask"], "hints": made.get("hints", [])}
-    return q
-
-
-def ask_of(q: dict, step: str) -> dict:
-    a = q["asks"].get(step)
-    return {"ask": a["ask"], "hints": a["hints"]} if a and a["on"] == asked_on(q, step) else {"ask": "", "hints": []}
 
 
 def before(q: dict, step: str) -> dict:

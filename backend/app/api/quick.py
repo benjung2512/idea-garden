@@ -43,7 +43,6 @@ from app.schemas import (
     QuickWriteIn,
 )
 from app.services import quick as service
-from app.services.meeting import question
 from app.services.mindmap.keywords import hide_private
 from app.services.questions import generate_structured
 
@@ -188,7 +187,7 @@ def out(db: Session, idea: Idea) -> QuickOut:
         return [o for o in q["options"].get(step, []) if not any(service.same(o["text"], t) for t in taken)]
 
     return QuickOut(
-        steps=[QuickStepOut(key=s, used=s in used, pick=q["picks"].get(s), options=options(s), asked=bool(q["options"].get(s)), **service.ask_of(q, s)) for s in service.STEPS],
+        steps=[QuickStepOut(key=s, used=s in used, pick=q["picks"].get(s), options=options(s), asked=bool(q["options"].get(s))) for s in service.STEPS],
         now=service.now(q), branches=have, map_id=topic.mindmap_id if topic else None,
         auto=may_send(db, idea, m), meeting_id=m.id if m else None,
         mission_id=mission.id if mission and mission.status == "todo" else None,
@@ -424,46 +423,6 @@ def drop_branch(idea_id: int, branch_id: int, db: Session = Depends(get_db), use
     else:
         q["out"].append(n.id)
     changed(db, idea, q, "ideas")
-    return out(db, idea)
-
-
-@router.post("/ideas/{idea_id}/quick/{step}/ask", response_model=QuickOut)
-async def narrow(
-    idea_id: int, step: QuickGather, db: Session = Depends(get_db), user: User = Depends(current_user), state: AppState = Depends(get_state),
-):
-    """모으는 화면의 질문을 이 주제에 맞게 좁힌다. 한 번 만든 것은 남겨 둔다. 못 만들면 화면의 기본 질문을 그대로 쓴다."""
-    idea = growing_idea(db, user, idea_id)
-    q = began(db, idea)
-    need_first(q, step)
-    m, item = source_item(db, idea)
-    if service.ask_of(q, step)["ask"] or not may_send(db, idea, m) or (idea.from_meeting and state.llm.credit()[2] == "out"):
-        return out(db, idea)
-    on = service.asked_on(q, step)
-    notes = ([item.quote] if item and item.quote else []) + [f"- {b['text']}" for b in chosen(listed(db, idea, q)["pain"])[:NOTES]]
-    made = None
-    try:
-        data, _ = await asyncio.wait_for(
-            generate_structured(
-                db, state, user, "quick_ask", "idea", idea.id,
-                {
-                    "step": "힘든 점" if step == "pain" else "아이디어", "topic": hide_private(idea.raw_text),
-                    "notes": hide_private("\n".join(notes)) or "(없음)", "problem": hide_private(on) or "(아직 정하지 않음)",
-                },
-                "짧은 길: 좁은 질문",
-                lambda d: None if question(d)["ask"] else "질문이 아님",
-                keep_output=not idea.from_meeting,
-            ),
-            timeout=state.settings.meeting_options_wait_sec,
-        )
-        made = question(data) if data else None
-    except Exception as e:  # noqa: BLE001  시간 초과 등
-        log.warning("좁은 질문 만들기 실패: %s", type(e).__name__)
-        db.rollback()
-    db.refresh(idea)
-    q = began(db, idea)
-    if made and service.asked_on(q, step) == on:
-        idea.quick = service.with_ask(q, step, made)
-        db.commit()
     return out(db, idea)
 
 

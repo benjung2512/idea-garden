@@ -320,24 +320,3 @@ def test_what_was_said_becomes_branches():
     quote = "민지: 홍보는 어떻게 하지?\n준호: 작년엔 포스터를 붙였는데 아무도 안 봤어.\n민지: 글쎄."
     assert said(quote, "홍보는 어떻게 하지?") == ["작년엔 포스터를 붙였는데 아무도 안 봤어."]
     assert said(None, "홍보") == []
-
-
-def test_question_fits_the_topic(client, auth):
-    i = planted(client, auth)["id"]
-    ask = lambda step: client.post(f"/api/ideas/{i}/quick/{step}/ask", headers=auth)  # noqa: E731
-    assert at(read(client, auth, i), "pain")["ask"] == ""
-    got = at(ask("pain").json(), "pain")
-    assert got["ask"].endswith("?") and got["hints"]
-    assert ask("ideas").status_code == 400
-    put(client, auth, i, "problem", "어떻게 하면 신입생이 쉽게 올까?")
-    assert at(ask("ideas").json(), "ideas")["ask"]
-    put(client, auth, i, "problem", "어떻게 하면 홍보를 쉽게 할까?")  # 풀 문제가 바뀌면 전 질문은 쓰지 않는다
-    assert at(read(client, auth, i), "ideas")["ask"] == ""
-
-
-def test_meeting_question_comes_along_without_waiting(client, auth):
-    m = make(client, auth, text="민지: 홍보는 어떻게 하지?\n준호: 뭔가 답답한데 왜 그럴까?").json()
-    for item, to, step in zip([i for i in m["items"] if i["kind"] == "open"], ("develop", "discover"), ("ideas", "pain")):
-        r = client.post(f"/api/meeting-items/{item['id']}/start", json={"to": to, "hmw_text": item["route"]["next"] or None}, headers=auth).json()
-        got = at(read(client, auth, r["idea"]["id"]), step)
-        assert got["ask"] == item["route"]["ask"] and got["hints"] == item["route"]["hints"]

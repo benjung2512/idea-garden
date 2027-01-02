@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, ApiError } from "../api";
+import Board, { boardAct, boardEnd } from "./Board";
 import { Focus, Loading } from "../components/Focus";
 import { loadSaved, saveNow, useSaved } from "../resume";
 import type { Idea, ItemKind, ItemWay, Leftovers, Meeting, MeetingItem, Todo } from "../types";
@@ -10,15 +11,16 @@ export const day = (iso: string) => {
 };
 
 /** 못 정한 것의 상황마다 갈 곳. 회의를 읽을 때 AI가 판단해 두고, 틀리면 사용자가 "다르게 하기"에서 바꾼다 */
-/** 못 정한 것의 유형. 이름과 버튼 글은 여기서 바꾼다 */
-const WAYS: Record<ItemWay, { name: string; act: string }> = {
-  problem: { name: "무엇이 문제인지 흐려요", act: "문제부터 찾기" },
-  ideas: { name: "아이디어가 필요해요", act: "아이디어 떠올리기" },
-  choose: { name: "답은 나왔는데 못 골랐어요", act: "답 고르기" },
-  info: { name: "알아봐야 정할 수 있어요", act: "할 일로 남기기" },
-  talk: { name: "사람끼리 더 이야기해야 해요", act: "다음 회의에서 정하기" },
+/** 못 정한 것의 유형 이름. 버튼과 화면 글은 Board.tsx의 SPACE에 있다 */
+const WAYS: Record<ItemWay, string> = {
+  problem: "무엇이 문제인지 흐려요",
+  ideas: "아이디어가 필요해요",
+  choose: "답은 나왔는데 못 골랐어요",
+  info: "알아봐야 정할 수 있어요",
+  talk: "의견이 부딪혀요",
 };
 
+const wayOf = (i: MeetingItem): ItemWay => i.route?.way ?? "ideas";
 const todoLine = (t: Todo) => [t.text, t.who, t.due_on && `${day(t.due_on)}까지`, t.done_at && "끝냄"].filter(Boolean).join(" · ");
 
 /** 회의 하나를 한 화면에서 본다. 넘어가는 단계는 없고, 줄을 누르면 그 자리에서 고친다. */
@@ -73,6 +75,11 @@ export default function MeetingView({
   }, [id]);
 
   // 예전에 정리했거나 직접 적은 안건은 열 때 한 번에 판단한다
+  const [board, setBoard] = useSaved<{ item: number; way: ItemWay } | null>(`meeting-${id}-board`, null); // 찾으러 나갔다 와도 펼치던 안건으로 돌아온다
+  useEffect(() => {
+    saveNow("board-open", board ? id : undefined);
+    return () => saveNow("board-open", undefined);
+  }, [id, !board]); // eslint-disable-line react-hooks/exhaustive-deps
   const [judging, setJudging] = useState<number[]>([]);
   const tried = useRef("");
   const unread = (m?.unread ?? []).join();
@@ -166,17 +173,36 @@ export default function MeetingView({
     );
   }
 
-  async function start(i: MeetingItem, to: "discover" | "develop", problem?: string) {
+  /** 전부터 키우기로 보낸 안건은 그 주제를 연다 */
+  async function start(i: MeetingItem) {
     let idea: Idea | null = null;
-    await run(async () => {
-      const r = await api.startMeetingItem(i.id, { to, hmw_text: problem });
-      // 이미 키우던 주제면 보던 자리에서 이어진다
-      if (!i.idea_id) saveNow(`idea-${r.idea.id}-stage`, to === "develop" ? "grow" : "discover");
-      if (r.definition_id) saveNow(`idea-${r.idea.id}-def`, r.definition_id);
-      idea = r.idea;
-    });
+    await run(async () => void (idea = (await api.startMeetingItem(i.id, { to: "discover" })).idea));
     if (idea) onStart(idea);
   }
+
+  const spread = board && m.items.find((i) => i.id === board.item && (i.kind === "open" || i.kind === "idea"));
+  if (spread)
+    return (
+      <Board
+        key={`${board.item}-${board.way}`}
+        item={spread}
+        way={board.way}
+        onBack={() => setBoard(null)}
+        onDone={(x) => {
+          setM(x);
+          window.scrollTo({ top: 0 });
+          setUndo(null);
+          if (board.way === "problem") return setBoard({ item: board.item, way: "ideas" }); // 문제를 정했으면 같은 화면에서 이어 펼친다
+          setBoard(null);
+          setOpen(null);
+          const made = board.way === "ideas" || board.way === "choose";
+          setUndo({
+            done: made ? "정한 것에 넣었어요." : "다음 회의에서 볼 수 있게 남겼어요.",
+            back: () => api.editMeetingItem(board.item, made ? { kind: "open" } : { status: "ok" }),
+          });
+        }}
+      />
+    );
 
   const alive = (kind: ItemKind) => m.items.filter((i) => i.kind === kind && i.status !== "dropped");
   const opens = [...alive("open"), ...alive("idea")];
@@ -217,7 +243,7 @@ export default function MeetingView({
 
   const parts = [
     { name: "정한 것", lines: decided.map((i) => i.text) },
-    { name: "못 정한 것", lines: alive("open").map((i) => i.text) },
+    { name: "못 정한 것", lines: alive("open").map((i) => i.text + (i.line ? ` (${boardEnd(wayOf(i))}: ${i.line})` : "")) },
     { name: "할 일", lines: m.todos.map(todoLine) },
     ...(late.length ? [{ name: "지난번부터 남은 할 일", lines: late.map(todoLine) }] : []),
   ];
@@ -238,14 +264,13 @@ export default function MeetingView({
   const toNext = (i: MeetingItem) =>
     settle("다음 회의에서 정하기로 했어요.", () => api.editMeetingItem(i.id, { status: "skipped" }), () => api.editMeetingItem(i.id, { status: "ok" }));
 
-  const wayOf = (i: MeetingItem): ItemWay => i.route?.way ?? "ideas";
   const otherOf = (i: MeetingItem): ItemWay => i.route?.second || (wayOf(i) === "ideas" ? "problem" : "ideas");
   /** 두 번째로 맞아 보이는 유형으로 바꾼다. 되돌리면 앞 유형으로 돌아온다 */
   const swap = (i: MeetingItem) => {
     const was = wayOf(i);
     const to = otherOf(i);
     return settle(
-      `"${WAYS[to].act}"로 바꿨어요.`,
+      `"${boardAct(to)}"로 바꿨어요.`,
       () => api.editMeetingItem(i.id, { way: to }),
       () => api.editMeetingItem(i.id, { way: was }),
     );
@@ -254,17 +279,7 @@ export default function MeetingView({
   const openBody = (i: MeetingItem) => {
     const r = i.route;
     const way = wayOf(i);
-    const away = (way === "info" && i.status === "todo") || (way === "talk" && i.status === "skipped");
-    const choosing = way === "choose" && (r?.choices.length ?? 0) > 1;
-    const act = () => {
-      if (i.idea_id) return start(i, "discover");
-      if (way === "problem") return start(i, "discover");
-      if (way === "ideas") return start(i, "develop", r?.next || i.text);
-      if (way === "info") return toTodo(i, r?.next || `알아보기: ${i.text}`);
-      return toNext(i);
-    };
-    const answer = <Add label="정한 답 직접 적기" button="정했어요" busy={busy} onAdd={(t) => decide(i, t).then(() => true)} />;
-    if (judging.includes(i.id) && !choosing && !i.idea_id)
+    if (judging.includes(i.id) && way === "ideas" && !i.idea_id)
       return (
         <p className="small muted" role="status">
           이 안건에 맞는 방법을 찾는 중이에요…
@@ -273,35 +288,32 @@ export default function MeetingView({
     return (
       <>
         {r?.why && <p className="small muted">{r.why}</p>}
-        {choosing ? (
-          <div className="meet-options">
-            <p className="small muted">회의에서 나온 답이에요. 하나 고르면 정한 것에 들어가요.</p>
-            {r!.choices.map((c) => (
-              <button key={c} className="choice" disabled={busy} onClick={() => decide(i, c)}>
-                <span>{c}</span>
-              </button>
-            ))}
-          </div>
-        ) : away ? (
-          <p>{i.status === "todo" ? "할 일에 들어 있어요." : "다음 회의에서 정하기로 했어요."}</p>
-        ) : way === "choose" ? (
-          answer
-        ) : (
-          <button className="primary wide" disabled={busy} onClick={act}>
-            {i.idea_id ? "이어서 키우기" : WAYS[way].act}
-          </button>
+        {i.line && (
+          <p>
+            <span className="small muted">{boardEnd(way)}</span>
+            <br />
+            {i.line}
+          </p>
         )}
+        <button className="primary wide" disabled={busy} onClick={() => (i.idea_id ? start(i) : setBoard({ item: i.id, way }))}>
+          {i.idea_id ? "이어서 키우기" : boardAct(way)}
+        </button>
         <Rest
           lead={
-            (choosing || !i.idea_id) && (
-              <button className="link small" disabled={busy} onClick={() => (i.idea_id ? start(i, "discover") : swap(i))}>
+            !i.idea_id && (
+              <button className="link small" disabled={busy} onClick={() => swap(i)}>
                 이게 아니에요
               </button>
             )
           }
         >
           <Quote item={i} />
-          {way !== "choose" || choosing ? answer : null}
+          <Add label="정한 답 직접 적기" button="정했어요" busy={busy} onAdd={(t) => decide(i, t).then(() => true)} />
+          {way === "info" && i.status !== "todo" && (
+            <button className="link small" disabled={busy} onClick={() => toTodo(i, r?.next || `알아보기: ${i.text}`)}>
+              할 일로 남기기
+            </button>
+          )}
           {i.status !== "skipped" && (
             <button className="link small" disabled={busy} onClick={() => toNext(i)}>
               다음 회의로 넘기기
@@ -353,7 +365,7 @@ export default function MeetingView({
       {now ? (
         <div className="meet-now" aria-live="polite">
           <p className="meet-badge">지금 볼 것 {queue.length}개</p>
-          <p className="small meet-why">{now.kind === "open" ? WAYS[wayOf(now.item)].name : now.why}</p>
+          <p className="small meet-why">{now.kind === "open" ? WAYS[wayOf(now.item)] : now.why}</p>
           <h2>{now.item.text}</h2>
           {/* 쓰다 만 글이 다음 안건으로 따라가지 않게 */}
           <Fragment key={now.item.id}>{now.kind === "left" ? <LeftBody m={m} item={now.item} busy={busy} run={run} onLater={() => setLater([...later, now.item.id])} /> : now.kind === "open" ? openBody(now.item) : guessBody(now.item)}</Fragment>
@@ -409,7 +421,7 @@ export default function MeetingView({
               key={i.id}
               {...row(`i${i.id}`)}
               text={i.text}
-              hint={[i.kind === "idea" && "더 볼 아이디어", state[i.status] ?? (i.kind === "open" && WAYS[wayOf(i)].name)].filter(Boolean).join(" · ")}
+              hint={[i.kind === "idea" && "더 볼 아이디어", state[i.status] ?? (i.kind === "open" && WAYS[wayOf(i)]), i.line].filter(Boolean).join(" · ")}
             >
               {openBody(i)}
             </Row>
@@ -637,9 +649,17 @@ function Edit({ text: was, busy, onSave, onDrop }: { text: string; busy: boolean
 /** 지난번에 못 정한 것 하나에 답하기 */
 function LeftBody({ m, item: i, busy, run, onLater }: { m: Meeting; item: MeetingItem; busy: boolean; run: Run; onLater?: () => void }) {
   const [settled, setSettled] = useState(false);
+  const way = wayOf(i);
   const found = m.items.filter((i) => i.kind === "decided" && i.status !== "dropped" && !i.from_item_id);
   return (
     <>
+      {i.line && (
+        <p>
+          <span className="small muted">{boardEnd(way)}</span>
+          <br />
+          {i.line}
+        </p>
+      )}
       {settled ? (
         <>
           {found.length > 0 && <p className="small muted">어떻게 정했나요? 이번에 정한 것 중에 있으면 고르세요</p>}

@@ -20,7 +20,7 @@ class FakeProvider(Provider):
     @staticmethod
     def _way(text: str, kind: str) -> dict:
         """못 정한 것의 상황. 글에 든 낱말로 흉내만 낸다."""
-        got = {"way": "", "why": "", "choices": [], "next": "", "ask": "", "hints": [], "second": ""}
+        got = {"way": "", "why": "", "choices": [], "next": "", "second": ""}
         if kind != "open":
             return got
         m = re.search(r"(\S+) 아니면 (\S+)", text)
@@ -29,10 +29,8 @@ class FakeProvider(Provider):
                     "second": "ideas"}
         for word, way in (("답답", "problem"), ("얼마", "info"), ("허락", "talk")):
             if word in text:
-                return {**got, "way": way, "why": "(가짜) 상황 판단", "next": "(가짜) 비슷한 곳의 가격 알아보기" if way == "info" else "",
-                        **({"ask": "(가짜) 지난 모임에서 가장 답답했던 순간은 언제였나요?", "hints": ["(가짜) 자기소개 차례를 기다릴 때"]} if way == "problem" else {})}
-        return {**got, "way": "ideas", "why": "(가짜) 답이 안 나왔어요", "next": "(가짜) 어떻게 하면 더 많이 알릴 수 있을까?",
-                "ask": "(가짜) 신입생이 3월 첫 주에 가장 먼저 들여다보는 곳은 어디일까요?", "hints": ["(가짜) 학과 단톡방", "(가짜) 학생 식당 입구"]}
+                return {**got, "way": way, "why": "(가짜) 상황 판단", "next": "(가짜) 비슷한 곳의 가격 알아보기" if way == "info" else ""}
+        return {**got, "way": "ideas", "why": "(가짜) 답이 안 나왔어요", "next": "(가짜) 어떻게 하면 더 많이 알릴 수 있을까?"}
 
     async def complete(self, model: str, prompt: Prompt, json_schema: dict | None) -> ProviderResult:
         pid = prompt.prompt_id
@@ -88,8 +86,13 @@ class FakeProvider(Provider):
         elif pid == "meeting_route":
             found = re.findall(r"^\[(\d+)\] (.+)$", prompt.user, re.MULTILINE)
             out = {"items": [{"id": int(n), **self._way(t, "open")} for n, t in found]}
-        elif pid == "quick_ask":
-            out = {"ask": "(가짜) 가장 최근에 불편했던 순간은 언제였나요?", "hints": ["(가짜) 어제 안내 글을 찾을 때"]}
+        elif pid == "board_stuck":
+            n = random.randint(1, 999)
+            idea = "비튼 아이디어" in prompt.user
+            out = {"text": f"(가짜 {n}) 학생 식당 영수증에 한 줄 소개를 넣는다" if idea else f"(가짜 {n}) 이 일을 가장 자주 겪는 사람은 누구인가요?"}
+        elif pid == "board_line":
+            notes = re.findall(r"^\s*- (.+)$", prompt.user, re.MULTILINE)
+            out = {"line": f"(가짜) {notes[-1][:60]}" if notes else "(가짜) 한 줄"}
         elif pid.startswith("quick_"):
             n = random.randint(1, 999)
             texts = {

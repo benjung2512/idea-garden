@@ -24,7 +24,10 @@ import type {
   Mindmap,
   MindmapSummary,
   Meeting,
+  Board,
+  BoardNote,
   ItemWay,
+  Stuck,
   MeetingItem,
   Leftovers,
   MeetingOptions,
@@ -141,8 +144,6 @@ export const api = {
   grow: (id: number) => req<Idea>("POST", `/ideas/${id}/grow`),
   quick: (ideaId: number) => req<Quick>("GET", `/ideas/${ideaId}/quick`),
   quickOptions: (ideaId: number, step: QuickStep, more = false) => req<Quick>("POST", `/ideas/${ideaId}/quick/${step}/options${more ? "?more=true" : ""}`),
-  /** 모으는 화면의 질문을 이 주제에 맞게 좁힌다 */
-  quickAsk: (ideaId: number, step: QuickGather) => req<Quick>("POST", `/ideas/${ideaId}/quick/${step}/ask`),
   quickAdd: (ideaId: number, step: QuickGather, text: string) => req<Quick>("POST", `/ideas/${ideaId}/quick/${step}/branches`, { text }),
   /** 막 적은 글을 마인드맵 가지로 */
   quickWrite: (ideaId: number, step: QuickGather, text: string) => req<Quick>("POST", `/ideas/${ideaId}/quick/${step}/write`, { text }),
@@ -206,6 +207,12 @@ export const api = {
     req<Meeting>("PATCH", `/meeting-items/${itemId}`, b),
   /** 예전에 정리했거나 직접 적은 안건의 상황을 한 번에 판단한다 */
   judgeItems: (id: number) => req<Meeting>("POST", `/meetings/${id}/routes`),
+  /** 안건 하나를 펼치는 공간 */
+  board: (itemId: number, way: ItemWay) => req<Board>("GET", `/meeting-items/${itemId}/board/${way}`),
+  saveBoard: (itemId: number, way: ItemWay, notes: BoardNote[]) => req<void>("PUT", `/meeting-items/${itemId}/board/${way}`, { notes }),
+  boardStuck: (itemId: number, way: ItemWay, shown: string[]) => req<Stuck>("POST", `/meeting-items/${itemId}/board/${way}/stuck`, { shown }),
+  boardLine: (itemId: number, way: ItemWay) => req<{ line: string }>("POST", `/meeting-items/${itemId}/board/${way}/line`),
+  finishBoard: (itemId: number, way: ItemWay, line: string) => req<Meeting>("POST", `/meeting-items/${itemId}/board/${way}/done`, { line }),
   startMeetingItem: (itemId: number, b: { to: "discover" | "develop"; hmw_text?: string }) =>
     req<{ idea: Idea; definition_id: number | null }>("POST", `/meeting-items/${itemId}/start`, b),
   addTodo: (id: number, b: { text: string; who?: string | null; due_on?: string | null; item_id?: number }) => req<Meeting>("POST", `/meetings/${id}/todos`, b),

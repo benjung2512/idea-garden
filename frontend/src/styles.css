@@ -2531,3 +2531,151 @@ main {
 .sm-node .quick-mark {
   flex-basis: 32px;
 }
+
+/* 안건 하나를 펼치는 공간 */
+.board-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.board-head .link {
+  margin: 0;
+}
+.board-ask {
+  margin: 0;
+  padding: var(--s-3);
+  border: 1.5px dashed var(--action);
+  border-radius: var(--r-md);
+}
+.board-search {
+  display: flex;
+  gap: var(--s-4);
+  margin: 0;
+}
+.board-search a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.board-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-3);
+}
+.board-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: var(--s-3);
+  border: 1.5px solid var(--line-strong);
+  border-radius: var(--r-md);
+}
+.board-col.on {
+  border-color: var(--action);
+  background: var(--soft);
+}
+.board-pick {
+  display: flex;
+  gap: var(--s-2);
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+}
+.board-pick > span {
+  color: var(--action);
+}
+.board-stack {
+  display: grid;
+  gap: var(--s-3);
+}
+.board-stack .board-slot {
+  padding: var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+}
+.board-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-2);
+  min-width: 0;
+}
+.board-slot > p {
+  margin: 0;
+}
+.board-slot .meet-form {
+  width: 100%;
+}
+.board-slot .link {
+  padding-left: 0;
+  padding-right: 0;
+  margin: 0;
+}
+.board-note {
+  width: 100%;
+  min-height: 44px;
+  padding: var(--s-2) var(--s-3);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--soft);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t-small);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.board-col.on .board-note {
+  background: var(--paper);
+}
+.quick-branch.board-node {
+  flex-direction: column;
+  align-items: stretch;
+  padding: 0;
+}
+.quick-branch.board-node > button {
+  flex: 1 1 auto;
+  width: 100%;
+  height: auto;
+  min-height: 46px;
+  padding: var(--s-2) var(--s-3);
+  color: var(--ink);
+  font-size: inherit;
+  text-align: left;
+}
+.quick-branch.board-node.on {
+  border-width: 3px;
+}
+.board-node > a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--s-3);
+  color: var(--action);
+  font-size: var(--t-small);
+}
+.board-on {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  margin: 0;
+}
+.board-on > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.board-on > .link {
+  flex: none;
+}
+.board-line label {
+  font-weight: 600;
+}
+.board-head .meet-badge {
+  align-self: center;
+}

@@ -40,7 +40,6 @@ export default function Quick({
   const [error, setError] = useState("");
   const [asking, setAsking] = useState(false);
   const [askError, setAskError] = useState("");
-  const typing = useRef(false); // 적고 있는 동안에는 질문을 바꾸지 않는다
   const turn = useRef(0); // 고를 때마다 올린다. 그 전에 부탁한 추천이 늦게 와도 화면을 되돌리지 않게
 
   const step = open ?? path?.now ?? null;
@@ -91,25 +90,6 @@ export default function Quick({
   useEffect(() => {
     if (path?.auto && step && ready && !busy && !asking && !askError && !here?.asked) suggest(step);
   }, [step, !path, busy, ready]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // 질문이 아직 이 주제에 맞춰지지 않았으면 좁혀 온다. 그동안은 기본 질문을 보여 준다
-  const vague = !!path?.auto && gathers(step) && !here?.ask && !path.branches[step].length;
-  useEffect(() => {
-    typing.current = false;
-    if (!vague || !gathers(step)) return;
-    let gone = false;
-    api.quickAsk(idea.id, step).then(
-      (p) => {
-        const got = p.steps.find((s) => s.key === step);
-        if (!gone && got && !typing.current)
-          setPath((now) => now && { ...now, steps: now.steps.map((s) => (s.key === step ? { ...s, ask: got.ask, hints: got.hints } : s)) });
-      },
-      () => {},
-    );
-    return () => {
-      gone = true;
-    };
-  }, [step, vague, idea.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function run(save: () => Promise<Path>, after?: () => void) {
     if (busy) return false;
@@ -173,14 +153,11 @@ export default function Quick({
             {order.includes(step) ? `${order.indexOf(step) + 1}/${order.length} · ` : ""}
             {ASK[step].badge}
           </p>
-          <h2>{here?.ask || ASK[step].title}</h2>
-          {gathers(step) && !path.branches[step].length && !!here?.hints.length && <p className="small muted">예: {here.hints.join(" / ")}</p>}
+          <h2>{ASK[step].title}</h2>
           {gathers(step) ? (
             <Branches
               key={step}
               step={step}
-              title={here?.ask || ASK[step].title}
-              onType={() => (typing.current = true)}
               centre={step === "ideas" ? (has("problem")?.text ?? "") : idea.raw_text}
               have={path.branches[step]}
               options={here?.options ?? []}
@@ -318,8 +295,6 @@ const SHOWN = 8; // 고르지 않은 가지가 이보다 많으면 접어 둔다
 /** 작은 마인드맵. 막 적은 글이 가지로 펼쳐진다. 힘든 점은 필요한 것만 고르고, AI가 낸 가지(점선)는 적은 뒤에 보탠다 */
 function Branches(p: {
   step: QuickGather;
-  title: string;
-  onType: () => void;
   centre: string;
   have: QuickBranch[];
   options: { text: string; why: string; angle: string }[];
@@ -389,12 +364,9 @@ function Branches(p: {
         rows={leaves.length ? 2 : 5}
         value={text}
         maxLength={3000}
-        aria-label={p.title}
+        aria-label={ASK[p.step].title}
         placeholder={leaves.length ? "더 떠오르면 이어서 적어요" : ASK[p.step].write}
-        onChange={(e) => {
-          p.onType();
-          setText(e.target.value);
-        }}
+        onChange={(e) => setText(e.target.value)}
       />
       {(!leaves.length || text.trim()) && (
         <button className={leaves.length ? "ghost" : "primary wide"} disabled={p.busy || !text.trim()}>

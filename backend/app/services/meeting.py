@@ -35,7 +35,6 @@ class Found:
     route: dict | None = None
 
 
-ASK_MAX = 80
 _TO_DO = re.compile(r"([가-힣]+)지$")
 _WH = re.compile(r"무엇|뭐|뭘|언제|누가|누구|어디|어떻|어떤|어느|얼마|몇|왜|무슨")
 _RIEUL = ("만들", "열", "팔", "늘", "풀", "돌", "밀", "놀", "알", "걸")  # 말의 줄기가 ㄹ로 끝나는 동사: 만들지 → 만들기
@@ -78,21 +77,11 @@ def either(text: str) -> list[str]:
     return found[:CHOICES_MAX] if len(found) >= 2 else []
 
 
-def question(data: dict) -> dict:
-    """안건에 맞춘 질문 하나와 짧은 예시. 묻는 말이 아니거나 길면 버린다."""
-    ask = " ".join(data["ask"].split()) if isinstance(data.get("ask"), str) else ""
-    if not ask.endswith("?") or len(ask) > ASK_MAX:
-        return {"ask": "", "hints": []}
-    hints = [" ".join(h.split())[:40] for h in data.get("hints") or [] if isinstance(h, str) and h.strip()] if isinstance(data.get("hints"), list) else []
-    return {"ask": ask, "hints": hints[:2]}
-
-
-LISTS = ("hints", "choices")
 ACTIVE = ("problem", "ideas", "choose")  # 사용자가 여기서 생각을 이어 갈 수 있는 상황
 
 
 def filled(r: dict | None) -> dict:
-    return {"way": UNSURE, "second": "", "why": "", "next": "", "ask": "", **{k: [] for k in LISTS}, **(r or {})}
+    return {"way": UNSURE, "second": "", "why": "", "next": "", "choices": [], **(r or {})}
 
 
 def unjudged(r: dict | None) -> bool:
@@ -116,9 +105,9 @@ def turn(text: str, was: dict | None, way: str) -> dict:
     r = filled(seen(text, was))
     if r["way"] == way:
         return r
-    mine = ("why", "next", "ask", "hints")
+    mine = ("why", "next")
     back = r.get("other") if r["second"] == way else None
-    out = {**r, **{k: [] if k in LISTS else "" for k in mine}, **(back or {}), "way": way, "second": r["way"], "other": {k: r[k] for k in mine}}
+    out = {**r, **{k: "" for k in mine}, **(back or {}), "way": way, "second": r["way"], "other": {k: r[k] for k in mine}}
     if way == "choose":
         out["choices"] = r["choices"] or either(text)
     return out
@@ -160,7 +149,6 @@ def route(item: dict, lines: list[str]) -> dict:
         "way": way, "second": second, "why": line(item.get("why"), 60),
         "next": line(item.get("next"), TEXT_MAX) if way in ("ideas", "info") else "",
         "choices": choices if "choose" in (way, second) else [],
-        **question(item if way in ("problem", "ideas") else {}),
     }
 
 
@@ -258,3 +246,59 @@ def said(quote: str | None, text: str) -> list[str]:
         if len(bare(line)) >= 10 and bare(line) not in bare(text) and bare(text) not in bare(line):
             out.append(words)
     return out
+
+
+# ---------------- 안건 하나를 펼치고 추려 한 줄로 남기는 공간 ----------------
+# 쓸 수 있는 칸. 마인드맵은 칸이 하나(""), 비교는 답마다 좋은 점과 걱정되는 점, 의견은 네 칸
+SIDES = {"problem": ("",), "ideas": ("",), "info": ("",), "choose": ("choice", "good", "worry"), "talk": ("mine", "why", "other", "give")}
+SIDE_KO = {"choice": "답", "good": "좋은 점", "worry": "걱정되는 점", "mine": "내 생각", "why": "그렇게 생각하는 이유", "other": "상대가 걱정하는 점", "give": "양보할 수 있는 점"}
+ENDS = {"problem": "풀고 싶은 문제", "ideas": "해 볼 아이디어", "choose": "고른 것과 이유", "info": "알아낸 것", "talk": "다음 회의에서 할 말"}
+NOTES_MAX = 80
+
+
+def centre(text: str, r: dict | None, way: str) -> str:
+    return (r or {}).get("next") or text if way == "ideas" else text
+
+
+def planted(text: str, quote: str | None, r: dict | None, way: str) -> dict:
+    """처음 여는 공간. 회의에서 나온 말과 답을 미리 놓아 둔다."""
+    if way == "choose":
+        found = [("choice", c) for c in (r or {}).get("choices") or either(text)]
+    elif way == "talk":
+        found = []  # 누구의 어느 칸인지는 사용자가 안다
+    else:
+        found = [("", t) for t in said(quote, text)]
+    return {"notes": [{"id": n, "text": t, "side": s, "under": None, "link": "", "source": "said"} for n, (s, t) in enumerate(found, start=1)], "line": ""}
+
+
+def wrong(way: str, notes: list[dict]) -> bool:
+    """가지가 없는 곳에 달렸거나, 이 유형에 없는 칸이면 True."""
+    at: dict[int, dict] = {}
+    for n in notes:  # 위 가지가 늘 앞에 온다
+        up = at.get(n["under"]) if n["under"] is not None else None
+        if n["id"] in at or n["side"] not in SIDES[way] or (n["under"] is not None and up is None):
+            return True
+        if way == "choose" and (n["side"] == "choice") != (up is None) or (up and way == "choose" and up["side"] != "choice"):
+            return True
+        at[n["id"]] = n
+    return False
+
+
+def outline(notes: list[dict]) -> str:
+    """AI에 줄 글."""
+    kids: dict[int | None, list[dict]] = {}
+    for n in notes:
+        kids.setdefault(n["under"], []).append(n)
+
+    def walk(under: int | None, deep: int) -> list[str]:
+        out = []
+        for n in kids.get(under, []):
+            name = f"{SIDE_KO[n['side']]}: " if n["side"] else "회의에서 나온 말: " if n["source"] == "said" else ""
+            out += [f"{'  ' * deep}- {name}{n['text']}", *walk(n["id"], deep + 1)]
+        return out
+
+    return "\n".join(walk(None, 0))
+
+
+def one_line(v, most: int = TEXT_MAX) -> str:
+    return " ".join(v.split())[:most] if isinstance(v, str) else ""
