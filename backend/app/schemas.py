@@ -77,6 +77,15 @@ class DiscoverAskIn(BaseModel):
     lens: LensKey | None = None  # 비우면 가장 덜 물어본 갈래
 
 
+class UnstickIn(BaseModel):
+    """풀 문제를 쓰다 막힌 칸과 지금까지 적은 것."""
+
+    field: Literal["who", "need", "insight", "hmw_text"]
+    who: str = Field(default="", max_length=500)
+    need: str = Field(default="", max_length=500)
+    insight: str = Field(default="", max_length=500)
+
+
 class CardOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

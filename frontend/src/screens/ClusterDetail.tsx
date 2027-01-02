@@ -4,9 +4,9 @@ import { api, ApiError } from "../api";
 import { Answer, Choice, Focus, Loading, StuckScreen } from "../components/Focus";
 import { looksStuck } from "../components/StuckHelp";
 import Scale from "../components/Scale";
-import type { StuckTool } from "../components/StuckHelp";
+import Unstick from "../components/Unstick";
 import type { Card, Cluster, Definition, DefinitionDraft, EvalRow, FiveWhys, Question, WhysSignal } from "../types";
-import { DEFINE_TOOLS } from "../stuck";
+import { UNSTICK } from "../stuck";
 
 const MAX_WHYS = 5;
 
@@ -73,10 +73,6 @@ export default function ClusterDetail({
   /** 본질 찾기에서 사용자가 고르거나 적은 것 (문제 정의 칸에 그대로 이어 붙인다) */
   const [essence, setEssence] = useSaved<{ root: string; pain: string } | null>(`${k}-essence`, null);
   const [roots, setRoots] = useSaved<RootState>(`${k}-roots`, { picked: [], extras: [], merged: "", mergedKey: "", pain: "" });
-  /** "막혔어요"에서 본 안내 (답하는 동안 계속 보이게) */
-  const [seen, setSeen] = useState<StuckTool | null>(null);
-  const hint = seen?.body ? { title: seen.label.split("→").pop()!.trim(), body: seen.body, onClose: () => setSeen(null) } : null;
-
   useEffect(() => {
     api.definition(cluster.id).then((d) => {
       setVersion(d.latest?.version ?? 0);
@@ -106,20 +102,46 @@ export default function ClusterDetail({
 
   if (screen.s === "stuck") {
     const from = screen.from;
+    if (from.s === "field") {
+      const f = FIELDS[from.i];
+      return (
+        <Unstick
+          kicker={`${kicker} · 쉽게 묻기`}
+          stuck={f.title}
+          fixed={UNSTICK[f.key]}
+          load={() => api.unstickField(cluster.id, { field: f.key, who: form.who, need: form.need, insight: form.insight })}
+          initial={form[f.key]}
+          button="칸에 옮기기"
+          onAnswer={(t) => {
+            setForm({ ...form, [f.key]: t });
+            setScreen(from);
+          }}
+          links={
+            <>
+              <button className="link small" onClick={() => setScreen(from)}>
+                돌아가기
+              </button>
+              <button className="link small" onClick={() => setScreen({ s: "whys" })}>
+                5 Whys로 이유 찾기
+              </button>
+              <button className="link small" onClick={() => setScreen({ s: "eval", from })}>
+                기준으로 점수 매기기
+              </button>
+              <button className="link small" onClick={draft}>
+                신선의 초안 보기
+              </button>
+            </>
+          }
+        />
+      );
+    }
     return (
       <StuckScreen
         kicker={kicker}
-        onClose={(t) => {
-          if (t?.body) setSeen(t);
-          setScreen(from);
-        }}
+        onClose={() => setScreen(from)}
         tools={[
-          ...(from.s === "whys" || from.s === "missing"
-            ? [
-                { key: "paradox", label: "같은 질문만 맴돌아요 → 역설 질문 하나", onPick: () => setScreen({ s: "paradox", from }) },
-                { key: "enough", label: "이 정도면 충분해요 → 본질 찾기", onPick: () => setScreen({ s: "root" }) },
-              ]
-            : DEFINE_TOOLS({ whys: () => setScreen({ s: "whys" }), eval: () => setScreen({ s: "eval", from }), draft })),
+          { key: "paradox", label: "같은 질문만 맴돌아요 → 역설 질문 하나", onPick: () => setScreen({ s: "paradox", from }) },
+          { key: "enough", label: "이 정도면 충분해요 → 본질 찾기", onPick: () => setScreen({ s: "root" }) },
         ]}
       />
     );
@@ -141,7 +163,6 @@ export default function ClusterDetail({
         kicker={`${kicker} · 왜 0/${MAX_WHYS}`}
         title="이 카드들에서 가장 불편한 점을 한 문장으로 적어 볼래요?"
         sub="누가, 어떤 상황에서, 무엇이 불편한지. 이 문장에서 첫 번째 “왜”가 시작돼요."
-        hint={hint}
         links={back}
       >
         <ul className="plain-list">
@@ -166,7 +187,6 @@ export default function ClusterDetail({
       <WhysFocus
         cluster={cluster}
         kicker={kicker}
-        hint={hint}
         extraLinks={back}
         onStuck={() => setScreen({ s: "stuck", from: { s: "whys" } })}
         onDone={() => setScreen({ s: "root" })}
@@ -204,7 +224,6 @@ export default function ClusterDetail({
       <Focus
         kicker={`${kicker} · 본질 찾기 2/3`}
         title="이 원인이 사라진다면, 처음 불편함도 사라질까요?"
-        hint={hint}
         sub={
           <>
             원인: <b>{screen.root}</b>
@@ -236,7 +255,6 @@ export default function ClusterDetail({
         kicker={`${kicker} · 본질 찾기 2/3`}
         title="그래도 남는 불편함은 무엇 때문일까요?"
         sub={`지금 고른 원인: ${screen.root}`}
-        hint={hint}
         links={
           <>
             <button className="link small" onClick={() => setScreen({ s: "stuck", from: screen })}>
@@ -273,7 +291,6 @@ export default function ClusterDetail({
             이런 순간을 페인 포인트(pain point)라고 해요. 짜증이 나거나, 시간·돈을 버리거나, 결국 포기하게 되는 바로 그 장면이에요.
           </>
         }
-        hint={hint}
         links={
           <button className="link small" onClick={() => setScreen({ s: "check", root: screen.root })}>
             이전
@@ -302,7 +319,6 @@ export default function ClusterDetail({
       <Focus
         kicker={`${kicker} · 풀 문제 ${screen.i + 1}/${FIELDS.length}`}
         title={f.title}
-        hint={hint}
         sub={
           f.key === "need" && essence ? (
             <>본질 찾기에서 적은 페인 포인트: <b>{essence.pain}</b></>
@@ -388,7 +404,6 @@ export default function ClusterDetail({
 function WhysFocus({
   cluster,
   kicker,
-  hint,
   extraLinks,
   onStuck,
   onDone,
@@ -396,7 +411,6 @@ function WhysFocus({
 }: {
   cluster: Cluster;
   kicker: string;
-  hint: React.ComponentProps<typeof Focus>["hint"];
   extraLinks: React.ReactNode;
   onStuck: () => void;
   onDone: () => void;
@@ -571,7 +585,6 @@ function WhysFocus({
     <Focus
       kicker={step}
       title={q.question_text}
-      hint={hint}
       sub={prev ? (answered.length ? `방금 적은 답: ${prev}` : `묶음: ${prev}`) : undefined}
       links={
         <>

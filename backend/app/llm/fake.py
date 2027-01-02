@@ -92,6 +92,9 @@ class FakeProvider(Provider):
             names = names[1:] + names[:1]  # 적힌 순서와 다르게 골라 준다
             names = names[: int(re.search(r"만들 장수: (\d+)", prompt.user)[1])]
             out = {"cards": [{"name": n, "ask": f"(가짜) {n}: 이 안건에서는 무엇인가요?", "example": f"(가짜) {n}의 예 하나"} for n in names]}
+        elif pid == "unstick":
+            topic = prompt.user.split('주제: "', 1)[-1].split('"', 1)[0].split()[0]
+            out = {"question": f"(가짜) {topic}에서 가장 먼저 떠오르는 장면은 무엇인가요? #{random.randint(1, 999)}", "reason": "가짜 응답"}
         elif pid == "trial":
             risky = bool(re.search(r"정한 결론:.*(유료|앱을 만)", prompt.user))
             out = {"risky": risky, "why": "(가짜) 정말 쓸지 아직 모르는데, 아니면 만든 시간을 잃어요." if risky else "", "tries": ["(가짜) 신입생 3명에게 소개 한 장을 보여 주고 반응을 듣는다", "(가짜) 점심시간에 한 번만 열어 보고 몇 명 오는지 센다", "(가짜) 다른 학교는 어떻게 하는지 세 곳을 찾아본다"]}

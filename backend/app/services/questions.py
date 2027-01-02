@@ -8,6 +8,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.services import decks
@@ -158,6 +159,40 @@ async def ask(
     db.commit()
     db.refresh(qlog)
     return Asked(qlog, used_fallback)
+
+
+# 막힌 질문을 바꾸는 방법: way → AI에 줄 설명. AI가 안 될 때의 질문은 prompts/unstick.yaml
+UNSTICK = {
+    "scene": "가장 최근에 겪은 장면 하나로 좁혀 묻는다. 언제, 어디서, 누구와 있었는지 가운데 하나를 떠올리게 한다",
+    "flip": "지금 당연하게 여기는 것을 뒤집어 묻는다. 그렇지 않은 사람이나 그렇지 않았던 때를 떠올리게 한다",
+    "who": "이 문제를 겪는 한 사람을 떠올리게 한다. 이름 대신 나이, 하는 일, 겪는 때가 나오게 한다",
+    "need": "앱이나 방법이 아니라 그 사람이 바라는 상태를 떠올리게 한다",
+    "insight": "그 사람이 바라는 대로 하려다 멈추는 지점 하나를 떠올리게 한다",
+    "hmw_text": "적은 사람·바라는 것·막는 것을 이어, 무엇이 달라지면 되는지 한 가지로 좁히게 한다. 너무 넓으면 좁히고, 답이 이미 정해져 있으면 한 칸 넓힌다",
+}
+
+
+async def ask_unstick(
+    db: Session, state: AppState, user: User, target_type: str, target_id: int, topic: str, notes: str, stuck: str, ways: tuple[str, ...],
+) -> QuestionLog:
+    """막힌 질문 하나를 이 주제에 맞춘 더 쉬운 질문으로. 다시 누르면 ways의 다음 방법으로 바꾼다."""
+    kind = "unstick_discover" if target_type == "idea" else "unstick_define"
+    had = [
+        q for q in db.scalars(
+            select(QuestionLog).where(
+                QuestionLog.user_id == user.id, QuestionLog.question_type == kind, QuestionLog.target_type == target_type, QuestionLog.target_id == target_id,
+            ).order_by(QuestionLog.id)
+        ) if (q.raw_output or {}).get("stuck") == stuck
+    ]
+    way = ways[len(had) % len(ways)]
+    asked = await ask(
+        db, state, user, kind, target_type, target_id,
+        {"topic": topic, "stuck": stuck, "how": UNSTICK[way], "notes": notes or "(없음)"},
+        f"[막힘 {way}] {stuck}", previous_questions=[stuck, *(q.question_text for q in had)],
+        fixed_pool=state.prompts.get("unstick").fixed_map[way], about=f"{topic}\n{notes}",
+    )
+    asked.log.raw_output = {**(asked.log.raw_output or {}), "way": way, "stuck": stuck}
+    return asked.log
 
 
 async def generate_structured(

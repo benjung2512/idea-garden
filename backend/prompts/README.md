@@ -29,6 +29,7 @@ fixed_questions:        # AI가 모두 실패하거나 비용 상한일 때 순�
 | meeting_options.yaml | `title`, `item`, `quote`, `decided`, `shown` (이미 보여 준 추천) |
 | quick_sort·quick_pain·quick_problem.yaml | `topic`, `notes` (카드나 회의에서 한 말), `decided`, `picks` (앞 단계에서 고른 것), `shown` |
 | trial.yaml | `topic`, `conclusion` (정한 결론), `notes` (회의에서 한 말) |
+| unstick.yaml | `topic`, `stuck` (막힌 질문), `how` (바꾸는 방법), `notes` |
 | concrete.yaml, revert.yaml, solution_detect.yaml | `card_text` |
 | fivewhys.yaml | `cluster_name`, `statement`, `cards`, `history`, `depth` |
 

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api";
-import { Answer, Choice, Focus, Loading, StuckScreen } from "../components/Focus";
+import { Answer, Choice, Focus, Loading } from "../components/Focus";
 import { looksGuess, looksStuck } from "../components/StuckHelp";
+import Unstick from "../components/Unstick";
 import type { Card, Idea, Lens, Mission, MissionKind, Question } from "../types";
 import { LENSES, LENS_KO } from "../types";
-import { DISCOVER_TOOLS, MISSION_KINDS, missionTemplate } from "../stuck";
+import { UNSTICK, MISSION_KINDS, missionTemplate } from "../stuck";
 import { useSaved } from "../resume";
 
 type Screen =
@@ -193,10 +194,32 @@ export default function Discover({
 
   if (screen.s === "stuck")
     return (
-      <StuckScreen
-        kicker="문제 찾기 · 막혔을 때"
-        tools={DISCOVER_TOOLS(() => setScreen({ s: "mKind", q: screen.q }))}
-        onClose={() => setScreen({ s: "q" })}
+      <Unstick
+        kicker="문제 찾기 · 쉽게 묻기"
+        stuck={screen.q.question_text}
+        fixed={UNSTICK.discover}
+        load={() => api.unstick(screen.q.id)}
+        button="답하기"
+        onAnswer={async (text, easier) => {
+          // 답은 실제로 답한 질문에 붙이고, 막혔던 질문은 넘긴다
+          const card = await api.addCard(idea.id, text, { question_log_id: (easier ?? screen.q).id });
+          if (easier) await api.answer(easier.id, text);
+          const passed = await (easier ? api.feedback(screen.q.id, "skip") : api.answer(screen.q.id, text));
+          setCards((cs) => [card, ...cs]);
+          setNote(savedNote("📌 답을 카드로 저장했어요", card));
+          replaceQ(passed);
+          setScreen(lensOf(screen.q) === "verify" || looksGuess(text) ? { s: "offer", q: screen.q } : { s: "q" });
+        }}
+        links={
+          <>
+            <button className="link small" onClick={() => setScreen({ s: "q" })}>
+              돌아가기
+            </button>
+            <button className="link small" onClick={() => setScreen({ s: "mKind", q: screen.q })}>
+              직접 겪은 적이 없어요 → 현장 미션
+            </button>
+          </>
+        }
       />
     );
 
