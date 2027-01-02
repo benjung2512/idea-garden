@@ -367,7 +367,7 @@ export interface MeetingItem {
   asked: string | null;
   options: ItemOption[];
   /** 못 정한 것의 상황. 이대로 맞는 화면을 바로 연다. 판단한 적이 없으면 null */
-  route: { way: ItemWay; why: string; next: string; choices: string[]; ask: string; hints: string[] } | null;
+  route: { way: ItemWay; second: ItemWay | ""; why: string; next: string; choices: string[]; ask: string; hints: string[] } | null;
 }
 export interface Todo {
   id: number;

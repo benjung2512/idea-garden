@@ -20,13 +20,13 @@ class FakeProvider(Provider):
     @staticmethod
     def _way(text: str, kind: str) -> dict:
         """못 정한 것의 상황. 글에 든 낱말로 흉내만 낸다."""
-        got = {"way": "", "why": "", "choices": [], "next": "", "ask": "", "hints": []}
+        got = {"way": "", "why": "", "choices": [], "next": "", "ask": "", "hints": [], "second": ""}
         if kind != "open":
             return got
         m = re.search(r"(\S+) 아니면 (\S+)", text)
         if m:
             return {**got, "way": "choose", "why": "(가짜) 두 가지 답이 나왔어요", "choices": [f"알림은 {w.rstrip('?')}에 보낸다" for w in m.groups()],
-                    "ask": "(가짜) 알림을 받는 사람은 언제 앱을 열 여유가 있을까요?"}
+                    "second": "ideas"}
         for word, way in (("답답", "problem"), ("얼마", "info"), ("허락", "talk")):
             if word in text:
                 return {**got, "way": way, "why": "(가짜) 상황 판단", "next": "(가짜) 비슷한 곳의 가격 알아보기" if way == "info" else "",

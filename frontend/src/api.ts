@@ -26,7 +26,6 @@ import type {
   Meeting,
   ItemWay,
   MeetingItem,
-  ItemOption,
   Leftovers,
   MeetingOptions,
   MeetingSummary,
@@ -207,8 +206,6 @@ export const api = {
     req<Meeting>("PATCH", `/meeting-items/${itemId}`, b),
   /** 예전에 정리했거나 직접 적은 안건의 상황을 한 번에 판단한다 */
   judgeItems: (id: number) => req<Meeting>("POST", `/meetings/${id}/routes`),
-  /** 못 정한 것에 고를 수 있는 답 3개. more면 새로 받는다 */
-  suggestOptions: (itemId: number, more = false) => req<ItemOption[]>("POST", `/meeting-items/${itemId}/options${more ? "?more=true" : ""}`),
   startMeetingItem: (itemId: number, b: { to: "discover" | "develop"; hmw_text?: string }) =>
     req<{ idea: Idea; definition_id: number | null }>("POST", `/meeting-items/${itemId}/start`, b),
   addTodo: (id: number, b: { text: string; who?: string | null; due_on?: string | null; item_id?: number }) => req<Meeting>("POST", `/meetings/${id}/todos`, b),

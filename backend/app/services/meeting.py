@@ -87,19 +87,41 @@ def question(data: dict) -> dict:
     return {"ask": ask, "hints": hints[:2]}
 
 
-def seen(text: str, was: dict | None) -> dict | None:
-    """화면에 줄 상황. 답이 이미 적힌 안건은 예전 회의의 것이라도 생각을 적는 화면으로 보내지 않는다."""
-    if (was or {}).get("way", UNSURE) not in ("ideas", "problem"):
-        return was
-    found = either(text)
-    if not found:
-        return was
-    return {**(was or {}), "way": "choose", "next": "", "choices": found, "ask": "", "hints": []}
+LISTS = ("hints", "choices")
+ACTIVE = ("problem", "ideas", "choose")  # 사용자가 여기서 생각을 이어 갈 수 있는 상황
+
+
+def filled(r: dict | None) -> dict:
+    return {"way": UNSURE, "second": "", "why": "", "next": "", "ask": "", **{k: [] for k in LISTS}, **(r or {})}
 
 
 def unjudged(r: dict | None) -> bool:
-    """맞춘 질문을 만들기 전에 정리한 안건. 사용자가 상황을 바꿔 둔 것은 다시 판단하지 않는다."""
-    return r is None or ("ask" not in r and r.get("way") in ("ideas", "problem"))
+    """아직 판단하지 않았거나, 두 번째 상황까지 정하기 전에 정리한 안건."""
+    return r is None or "second" not in r
+
+
+def seen(text: str, was: dict | None) -> dict | None:
+    """화면에 줄 상황. 답이 이미 적힌 안건은 판단하기 전이라도 생각을 적는 화면으로 보내지 않는다."""
+    if was is None and not either(text):
+        return None
+    r = filled(was)
+    found = either(text) if unjudged(was) and r["way"] in ("ideas", "problem") else []
+    if found:
+        r |= {"way": "choose", "second": r["way"], "next": "", "choices": found}
+    return r
+
+
+def turn(text: str, was: dict | None, way: str) -> dict:
+    """"이게 아니에요": 다른 상황으로 바꾼다. 다시 누르면 돌아올 수 있게, 앞 상황에 맞춰 만든 글은 넣어 둔다."""
+    r = filled(seen(text, was))
+    if r["way"] == way:
+        return r
+    mine = ("why", "next", "ask", "hints")
+    back = r.get("other") if r["second"] == way else None
+    out = {**r, **{k: [] if k in LISTS else "" for k in mine}, **(back or {}), "way": way, "second": r["way"], "other": {k: r[k] for k in mine}}
+    if way == "choose":
+        out["choices"] = r["choices"] or either(text)
+    return out
 
 
 def judge(data: dict, items: list[tuple[int, str, str]]) -> dict[int, dict]:
@@ -123,18 +145,22 @@ def route(item: dict, lines: list[str]) -> dict:
         words = [w[:2] for w in re.findall(r"\w{2,}", text)]
         if words and any(w in whole for w in words) and text not in choices:
             choices.append(text)
-    way = item.get("way")
-    asking = question(item)
-    if way not in WAYS or way in ("problem", "ideas") or (way == "choose" and len(choices) < 2):
-        two = either(line(item.get("text"), TEXT_MAX))
-        if two:  # 낮이냐 저녁이냐처럼 답이 이미 적힌 안건
-            return {"way": "choose", "why": line(item.get("why"), 60), "next": "", "choices": two, **(asking if way == "choose" else question({}))}
+    choices = choices[:CHOICES_MAX]
+    way, second = item.get("way"), item.get("second")
+    if len(choices) < 2 or way not in WAYS or way in ("problem", "ideas"):
+        choices = either(line(item.get("text"), TEXT_MAX)) or choices
+        if len(choices) >= 2 and way not in ("info", "talk", "choose") and either(line(item.get("text"), TEXT_MAX)):
+            way, second, item = "choose", way, {**item, "next": ""}  # 낮이냐 저녁이냐처럼 답이 이미 적힌 안건
     if way not in WAYS or (way == "choose" and len(choices) < 2):
-        return {"way": UNSURE, "why": "", "next": "", "choices": [], **question({})}
+        way, second, item = UNSURE, "", {}
+    fits = second in WAYS and second != way and (second != "choose" or len(choices) >= 2) and (way in ACTIVE or second in ACTIVE)
+    if not fits:
+        second = "choose" if way != "choose" and len(choices) >= 2 else "problem" if way == "ideas" else "ideas"
     return {
-        "way": way, "why": line(item.get("why"), 60), "next": line(item.get("next"), TEXT_MAX) if way in ("ideas", "info") else "",
-        "choices": choices[:CHOICES_MAX] if way == "choose" else [],
-        **(asking if way in ("problem", "ideas", "choose") else question({})),
+        "way": way, "second": second, "why": line(item.get("why"), 60),
+        "next": line(item.get("next"), TEXT_MAX) if way in ("ideas", "info") else "",
+        "choices": choices if "choose" in (way, second) else [],
+        **question(item if way in ("problem", "ideas") else {}),
     }
 
 

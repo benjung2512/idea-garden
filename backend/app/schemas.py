@@ -627,6 +627,7 @@ class ItemRoute(BaseModel):
     """못 정한 것의 상황. 이 값대로 맞는 화면을 바로 연다."""
 
     way: ItemWay
+    second: ItemWay | Literal[""] = ""  # way가 아니라고 하면 바꿀 상황
     why: str = ""
     next: str = ""  # ideas면 풀 문제 한 문장, info면 남길 할 일
     choices: list[str] = []  # choose면 회의에서 나온 선택지
@@ -635,7 +636,7 @@ class ItemRoute(BaseModel):
 
 
 class MeetingItemPatch(BaseModel):
-    way: ItemWay | None = None  # AI가 잘못 판단했을 때
+    way: ItemWay | None = None  # 사용자가 "이게 아니에요"를 눌렀을 때
     kind: ItemKind | None = None
     text: str | None = Field(default=None, min_length=1, max_length=500)
     status: ItemStatus | None = None

@@ -345,6 +345,14 @@ def test_open_items_know_where_to_go(client, auth):
     ways = {i["text"].split(": ")[1].split()[0]: i["route"] for i in of(m, "open")}
     assert {k: v["way"] for k, v in ways.items()} == {"알림은": "choose", "가격은": "info", "뭔가": "problem", "홍보는": "ideas", "학교": "talk"}
     assert len(ways["알림은"]["choices"]) == 2 and ways["가격은"]["next"]
+    # 아니라고 하면 두 번째 상황으로, 다시 누르면 제자리로. 할 일로 보냈던 것이면 꺼낸다
+    price = next(i for i in of(m, "open") if i["route"]["way"] == "info")
+    client.post(f"/api/meetings/{m['id']}/todos", json={"text": "알아보기", "item_id": price["id"]}, headers=auth)
+    m = client.patch(f"/api/meeting-items/{price['id']}", json={"way": price["route"]["second"]}, headers=auth).json()
+    got = next(i for i in m["items"] if i["id"] == price["id"])
+    assert m["todos"] == [] and got["status"] == "ok" and (got["route"]["way"], got["route"]["second"]) == ("ideas", "info")
+    m = client.patch(f"/api/meeting-items/{price['id']}", json={"way": "info"}, headers=auth).json()
+    assert next(i for i in m["items"] if i["id"] == price["id"])["route"]["next"] == price["route"]["next"]
     item = next(i for i in of(m, "open") if i["route"]["way"] == "ideas")
     url = f"/api/meeting-items/{item['id']}"
     now = client.patch(url, json={"way": "choose"}, headers=auth).json()
@@ -358,8 +366,14 @@ def test_open_items_know_where_to_go(client, auth):
 
 def test_route_uses_only_what_was_said():
     lines = ["지호: 알림은 아침에 보내자.", "하은: 저는 밤이 좋아요."]
-    r = service.route({"way": "choose", "why": "갈렸어요", "choices": ["알림은 아침에 보낸다", "알림은 밤에 보낸다", "이메일로 대신한다", 3], "next": "x"}, lines)
-    assert r == {"way": "choose", "why": "갈렸어요", "choices": ["알림은 아침에 보낸다", "알림은 밤에 보낸다"], "next": "", "ask": "", "hints": []}
+    r = service.route({
+        "way": "choose", "second": "choose", "why": "갈렸어요", "next": "x",
+        "choices": ["알림은 아침에 보낸다", "알림은 밤에 보낸다", "이메일로 대신한다", 3],
+    }, lines)
+    assert r == {
+        "way": "choose", "second": "ideas", "why": "갈렸어요", "choices": ["알림은 아침에 보낸다", "알림은 밤에 보낸다"],
+        "next": "", "ask": "", "hints": []}
+    assert service.route({"way": "talk", "second": "info"}, lines)["second"] == "ideas"  # 꺼냈을 때 할 일이 있는 쪽으로
     assert service.route({"way": "choose", "choices": ["알림은 아침에 보낸다"]}, lines)["way"] == service.UNSURE  # 고를 것이 없다
     assert service.route({}, lines)["way"] == service.route({"way": "몰라"}, lines)["way"] == service.UNSURE
 
@@ -382,6 +396,9 @@ def test_item_with_its_answers_written_never_asks_for_ideas():
     assert service.route({"way": "talk", "text": text}, [])["way"] == "talk"
     assert service.seen(text, None)["way"] == service.seen(text, {"way": "ideas", "next": "x"})["way"] == "choose"
     assert service.seen("홍보 방법", None) is None
+    # 사용자가 아니라고 해서 바꾼 것은 다시 고르기로 돌리지 않고, 또 누르면 돌아온다
+    turned = service.turn(text, r, "ideas")
+    assert service.seen(text, turned)["way"] == "ideas" and service.turn(text, turned, "choose")["choices"] == r["choices"]
 
 
 def test_question_must_be_short_and_asking():
@@ -404,7 +421,7 @@ def test_old_and_handwritten_items_get_judged_once(client, auth, logs):
     assert m["unread"] == [i["id"] for i in of(m, "open")]
     m = client.post(f"/api/meetings/{m['id']}/routes", headers=auth).json()
     assert m["unread"] == [] and [i["route"]["way"] for i in of(m, "open")] == ["ideas", "choose", "ideas"]
-    assert all(i["route"]["ask"] for i in of(m, "open"))
+    assert all(i["route"]["ask"] or i["route"]["choices"] for i in of(m, "open"))
     client.post(f"/api/meetings/{m['id']}/routes", headers=auth)
     q = [q for q in logs() if q.question_type == "meeting_route"]
     assert len(q) == 1 and q[0].raw_output is None and "meeting→" in q[0].route_reason

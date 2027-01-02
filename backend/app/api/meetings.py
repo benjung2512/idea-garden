@@ -107,6 +107,15 @@ def to_judge(m: Meeting) -> list[MeetingItem]:
     return [i for i in m.items if i.kind == "open" and i.status in STILL_OPEN and service.unjudged(i.route)]
 
 
+def take_back(db: Session, item: MeetingItem) -> None:
+    """할 일이나 다음 회의로 보낸 안건을 다시 꺼낸다."""
+    if item.status == "todo":
+        for t in db.scalars(select(Todo).where(Todo.item_id == item.id)):
+            db.delete(t)
+    if item.status in ("todo", "skipped"):
+        item.status = "ok"
+
+
 # ---------------- 회의 잇기 ----------------
 STILL_OPEN = ("new", "ok", "skipped", "todo", "growing")
 
@@ -445,8 +454,9 @@ def edit_item(item_id: int, body: MeetingItemPatch, db: Session = Depends(get_db
         item.kind, item.status = body.kind, "ok"
     if body.status is not None:
         item.status = body.status
-    if body.way is not None and body.way != (item.route or {}).get("way"):
-        item.route = {"why": "", "next": "", "choices": [], **(item.route or {}), "way": body.way, "why": "", "next": "", "ask": "", "hints": []}
+    if body.way is not None:
+        take_back(db, item)
+        item.route = service.turn(item.text, item.route, body.way)
     db.commit()
     return meeting_out(db, m)
 
