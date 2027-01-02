@@ -748,12 +748,14 @@ class ItemStartIn(BaseModel):
 
 
 # ---------------- 짧은 길 ----------------
-QuickStep = Literal["pain", "problem", "solution", "next"]
+QuickStep = Literal["pain", "problem", "ideas", "solution", "next"]
+QuickGather = Literal["pain", "ideas"]  # 여러 개를 마인드맵에 모으는 단계
 
 
 class QuickOption(BaseModel):
     text: str
     why: str = ""
+    angle: str = ""  # 모으는 단계: 어느 방향의 생각인가
 
 
 class QuickPick(BaseModel):
@@ -764,19 +766,43 @@ class QuickPick(BaseModel):
 
 class QuickStepOut(BaseModel):
     key: QuickStep
+    used: bool  # 문제가 이미 분명해서 건너뛴 단계면 False
     pick: QuickPick | None
     options: list[QuickOption]
+    asked: bool  # 추천을 받아 둔 적이 있나
+
+
+class QuickBranch(BaseModel):
+    id: int
+    text: str
+    on: bool = True  # 골라 쓰는 가지인가. 힘든 점은 모은 것 가운데 필요한 것만 고른다
+    head: bool = False  # 비슷한 생각을 묶은 제목. 고르지 않는다
+    under: int | None = None  # 이 가지가 달린 제목
 
 
 class QuickOut(BaseModel):
-    """한 주제를 추천에서 골라 끝까지 가는 길. now가 None이면 결론까지 왔다."""
+    """한 주제를 넓히고 좁히며 끝까지 가는 길. now가 None이면 결론까지 왔다."""
 
     steps: list[QuickStepOut]
     now: QuickStep | None
+    branches: dict[QuickGather, list[QuickBranch]]  # 이 주제의 마인드맵에 모은 것
+    map_id: int | None
     auto: bool  # 누르지 않아도 추천을 받아 둬도 되나 (AI에 보내도 된다고 한 글인가)
     meeting_id: int | None  # 회의에서 온 안건이면 그 회의
     mission_id: int | None  # 결론까지 왔고 '먼저 해 볼 일'이 아직 남아 있으면
 
 
 class QuickPickIn(BaseModel):
-    text: str = Field(min_length=1, max_length=500)
+    text: str = Field(default="", max_length=500)  # 모으는 단계를 마칠 때는 비워 둔다
+
+
+class QuickWriteIn(BaseModel):
+    text: str = Field(min_length=1, max_length=3000)
+
+
+class QuickOnIn(BaseModel):
+    on: bool
+
+
+class QuickBranchIn(BaseModel):
+    text: str = Field(min_length=1, max_length=NODE_TEXT_MAX)

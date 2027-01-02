@@ -112,7 +112,7 @@ class DraftIn(BaseModel):
 def _check_solutions(db: Session, user: User, definition_id: int, ids: list[int]) -> list[Solution]:
     sols = [own_solution(db, user, i) for i in ids]
     if any(s.definition_id != definition_id for s in sols):
-        raise HTTPException(400, "이 문제의 해결책만 고를 수 있어요")
+        raise HTTPException(400, "이 문제의 아이디어만 고를 수 있어요")
     return sols
 
 
@@ -135,7 +135,7 @@ async def card_draft(
 ):
     d = own_definition(db, user, definition_id)
     if not body.solution_ids:
-        raise HTTPException(400, "해결책을 하나 이상 골라 주세요")
+        raise HTTPException(400, "아이디어를 하나 이상 골라 주세요")
     sols = _check_solutions(db, user, d.id, body.solution_ids)
     v = {
         "definition": definition_text(d),

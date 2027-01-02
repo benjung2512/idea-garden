@@ -597,7 +597,9 @@ def start(
     idea = idea_for(db, state, user, topic)
     if idea.growing_since is None:
         idea.growing_since = datetime.now(timezone.utc)
-        idea.quick = {}
+        idea.quick = {"out": sorted(below - set(body.keep_ids))}
+    elif idea.quick is not None and body.keep_ids:  # 이번에 고른 가지도 모은 것에 넣는다
+        idea.quick = {**idea.quick, "out": [i for i in idea.quick.get("out", []) if i not in set(body.keep_ids)]}
 
     # 주제 문장도 '키우기'와 같이 첫 카드가 된다
     wanted = [topic, *(n for n in m.nodes if n.id in set(body.keep_ids))]

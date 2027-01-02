@@ -1,28 +1,35 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api";
 import { Focus, Loading } from "../components/Focus";
-import type { Idea, Quick as Path, QuickStep, Stage } from "../types";
+import type { Idea, Quick as Path, QuickBranch, QuickGather, QuickStep, Stage } from "../types";
 import type { JourneyStage } from "./Journeys";
 
-const ASK: Record<QuickStep, { name: string; title: string; write: string; stage: Stage; long: JourneyStage }> = {
-  pain: { name: "힘든 점", title: "누가 언제 가장 힘들까요?", write: "누가, 언제, 무엇이 힘든지 직접 적기", stage: "discover", long: "discover" },
-  problem: { name: "풀 문제", title: "어떤 문제를 풀어 볼까요?", write: "어떻게 하면 …할 수 있을까?", stage: "define", long: "define" },
-  solution: { name: "해결책", title: "어떻게 풀어 볼까요?", write: "해결책 직접 적기", stage: "develop", long: "grow" },
-  next: { name: "먼저 해 볼 일", title: "무엇부터 해 볼까요?", write: "해 볼 일 직접 적기", stage: "deliver", long: "grow" },
+type Ask = { name: string; badge: string; title: string; write: string; stage: Stage; long: JourneyStage };
+/** 화면에 보이는 단계 이름과 질문은 모두 여기서 바꾼다 */
+const ASK: Record<QuickStep, Ask> = {
+  pain: { name: "힘든 점", badge: "막 적어 보기", title: "무엇이 답답한지 생각나는 대로 적어요", write: "누가, 언제, 무엇이 힘든지. 순서도 맞춤법도 신경 쓰지 말고 줄을 바꿔 가며 적어요.", stage: "discover", long: "discover" },
+  problem: { name: "풀 문제", badge: "풀 문제 정하기", title: "그래서 어떤 문제를 풀까요?", write: "어떻게 하면 …할 수 있을까?", stage: "define", long: "define" },
+  ideas: { name: "아이디어", badge: "아이디어 모으기", title: "떠오르는 아이디어를 아무거나 적어요", write: "엉뚱해도 괜찮아요. 한 줄에 하나씩 적어요.", stage: "develop", long: "grow" },
+  solution: { name: "결론", badge: "하나 고르기", title: "어떤 아이디어로 할까요?", write: "", stage: "deliver", long: "grow" },
+  next: { name: "먼저 해 볼 일", badge: "먼저 해 볼 일", title: "무엇부터 해 볼까요?", write: "해 볼 일 직접 적기", stage: "deliver", long: "grow" },
 };
+const chosen = (p: Path, s: QuickGather) => p.branches[s].filter((b) => b.on && !b.head);
+const gathers = (s: QuickStep | null): s is QuickGather => s === "pain" || s === "ideas";
 
-/** 짧은 길: 한 화면에서 단계마다 추천 하나를 고르거나 직접 적어 결론까지 간다. 고른 줄을 누르면 다시 고를 수 있다. */
+/** 짧은 길: 한 화면에서 마인드맵에 생각을 모으고(넓히기) 하나로 고르며(좁히기) 결론까지 간다. 지난 줄을 누르면 다시 할 수 있다. */
 export default function Quick({
   idea,
   onBack,
   onStage,
   onMeeting,
+  onMap,
   onLong,
 }: {
   idea: Idea;
   onBack: () => void;
   onStage: (s: Stage | null) => void;
   onMeeting: (id: number) => void;
+  onMap: (mapId: number) => void;
   onLong: (stage: JourneyStage) => void;
 }) {
   const [path, setPath] = useState<Path | null>(null);
@@ -76,30 +83,42 @@ export default function Quick({
     setOpen(s);
   }
 
-  // 단계가 열리면 추천을 바로 받는다
+  // 고르는 단계는 추천을 바로 받는다. 모으는 단계는 내 생각이 먼저라, 아이디어를 적은 뒤에만 비틀어 본 것을 낸다
+  const ready = step === "problem" || step === "next" || (step === "ideas" && !!path?.branches.ideas.length);
   useEffect(() => {
-    if (path?.auto && step && !busy && !(here?.options.length)) suggest(step);
-  }, [step, !path, busy]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (path?.auto && step && ready && !busy && !asking && !askError && !here?.asked) suggest(step);
+  }, [step, !path, busy, ready]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function pick(s: QuickStep, text: string) {
-    if (busy) return;
+  async function run(save: () => Promise<Path>, after?: () => void) {
+    if (busy) return false;
     setBusy(true);
     setError("");
     try {
-      const p = await api.quickPick(idea.id, s, text);
-      go(null);
+      const p = await save();
+      after?.();
       setPath(p);
-      window.scrollTo({ top: 0 });
+      return true;
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "저장하지 못했어요. 다시 해 주세요.");
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
+  /** 이 단계를 마친다. 모으는 단계는 글 없이, 모아 둔 것 그대로 */
+  const pick = (s: QuickStep, text?: string) =>
+    run(
+      () => api.quickPick(idea.id, s, text),
+      () => {
+        go(null);
+        window.scrollTo({ top: 0 });
+      },
+    );
+
   const back = (
     <button className="link small" onClick={onBack}>
-      키우는 아이디어 목록으로
+      키우는 주제 목록으로
     </button>
   );
   if (!path)
@@ -118,8 +137,8 @@ export default function Quick({
       {error}
     </p>
   );
-  const order = path.steps.map((s) => s.key);
-  const picked = path.steps.filter((s) => s.pick && s.key !== step);
+  const order = path.steps.filter((s) => s.used).map((s) => s.key);
+  const picked = path.steps.filter((s) => s.used && s.pick && s.key !== step);
   const has = (k: QuickStep) => path.steps.find((s) => s.key === k)?.pick;
   const longStage: JourneyStage = step ? ASK[step].long : "grow";
 
@@ -130,44 +149,80 @@ export default function Quick({
         <div className="meet-now" aria-live="polite">
           <p className="meet-badge">
             {order.includes(step) ? `${order.indexOf(step) + 1}/${order.length} · ` : ""}
-            {ASK[step].name}
+            {ASK[step].badge}
           </p>
           <h2>{ASK[step].title}</h2>
-          {here?.pick?.stale && (
-            <div className="quick-kept">
-              <p className="small muted">앞에서 고른 것이 바뀌었어요. 전에 고른 것을 그대로 둘까요?</p>
-              <button className="choice" disabled={busy} onClick={() => pick(step, here.pick!.text)}>
-                <span>{here.pick.text}</span>
-                <span className="choice-hint">그대로 두기</span>
+          {gathers(step) ? (
+            <Branches
+              key={step}
+              step={step}
+              centre={step === "ideas" ? (has("problem")?.text ?? "") : idea.raw_text}
+              have={path.branches[step]}
+              options={here?.options ?? []}
+              asking={asking}
+              asked={!!here?.asked}
+              askError={askError}
+              changed={!!here?.pick?.stale}
+              busy={busy}
+              onAdd={(t) => run(() => api.quickAdd(idea.id, step, t))}
+              onWrite={(t) => run(() => api.quickWrite(idea.id, step, t))}
+              onChoose={(id, on) => run(() => api.quickChoose(idea.id, id, on))}
+              onDrop={(id) => run(() => api.quickDrop(idea.id, id))}
+              onMore={() => suggest(step, !!here?.asked)}
+              onDone={() => pick(step)}
+              onMap={path.map_id !== null ? () => onMap(path.map_id!) : undefined}
+            />
+          ) : step === "solution" ? (
+            <div className="meet-options">
+              <p className="small muted">모은 것 가운데 하나만 골라요.</p>
+              {path.branches.ideas.map((b) => (
+                <button key={b.id} className={`choice${here?.pick?.text === b.text ? " on" : ""}`} disabled={busy} onClick={() => pick(step, b.text)}>
+                  <span>{b.text}</span>
+                </button>
+              ))}
+              <button className="link small" disabled={busy} onClick={() => go("ideas")}>
+                더 떠올려 보기
               </button>
             </div>
-          )}
-          <div className="meet-options">
-            {asking && !here?.options.length ? (
-              <p className="small muted" role="status">
-                고를 만한 것을 찾는 중이에요…
-              </p>
-            ) : (
-              <>
-                {!!here?.options.length && <p className="small muted">AI가 낸 추천이에요. 맞는 것을 고르거나 직접 적어요.</p>}
-                {here?.options.map((o) => (
-                  <button key={o.text} className={`choice${here.pick?.text === o.text ? " on" : ""}`} disabled={busy} onClick={() => pick(step, o.text)}>
-                    <span>{o.text}</span>
-                    {o.why && <span className="choice-hint">{o.why}</span>}
+          ) : (
+            <>
+              {here?.pick?.stale && (
+                <div className="quick-kept">
+                  <p className="small muted">앞에서 고른 것이 바뀌었어요. 전에 고른 것을 그대로 둘까요?</p>
+                  <button className="choice" disabled={busy} onClick={() => pick(step, here.pick!.text)}>
+                    <span>{here.pick.text}</span>
+                    <span className="choice-hint">그대로 두기</span>
                   </button>
-                ))}
-                {askError && (
-                  <p className="error" role="alert">
-                    {askError}
+                </div>
+              )}
+              <div className="meet-options">
+                {asking && !here?.options.length ? (
+                  <p className="small muted" role="status">
+                    고를 만한 것을 찾는 중이에요…
                   </p>
+                ) : (
+                  <>
+                    {!!here?.options.length && <p className="small muted">AI가 낸 추천이에요. 맞는 것을 고르거나 직접 적어요.</p>}
+                    {here?.options.map((o) => (
+                      <button key={o.text} className={`choice${here.pick?.text === o.text ? " on" : ""}`} disabled={busy} onClick={() => pick(step, o.text)}>
+                        <span>{o.text}</span>
+                        {o.why && <span className="choice-hint">{o.why}</span>}
+                      </button>
+                    ))}
+                    {askError && (
+                      <p className="error" role="alert">
+                        {askError}
+                      </p>
+                    )}
+                    <button className="link small" disabled={busy || asking} onClick={() => suggest(step, !!here?.options.length)}>
+                      {asking ? "찾는 중…" : here?.options.length ? "다른 추천 보기" : "AI 추천 받기"}
+                    </button>
+                  </>
                 )}
-                <button className="link small" disabled={busy || asking} onClick={() => suggest(step, !!here?.options.length)}>
-                  {asking ? "찾는 중…" : here?.options.length ? "다른 추천 보기" : "AI 추천 받기"}
-                </button>
-              </>
-            )}
-          </div>
-          <Write key={step} label={ASK[step].write} was={here?.pick?.text ?? ""} busy={busy} onSave={(t) => pick(step, t)} />
+              </div>
+              <Write key={step} label={ASK[step].write} was={here?.pick?.text ?? ""} busy={busy} onSave={(t) => pick(step, t)} />
+            </>
+          )}
           {problem}
           {open ? (
             <button className="link small" onClick={() => go(null)}>
@@ -190,10 +245,13 @@ export default function Quick({
           {picked.map((s) => (
             <li key={s.key}>
               <div className="meet-line">
-                <button className="meet-open" disabled={busy} aria-label={`${ASK[s.key].name} 다시 고르기`} onClick={() => go(s.key)}>
+                <button className="meet-open" disabled={busy} aria-label={`${ASK[s.key].name} 다시 ${gathers(s.key) ? "모으기" : "고르기"}`} onClick={() => go(s.key)}>
                   <span>
-                    <span className="small muted">{ASK[s.key].name}</span>
-                    {s.pick!.text}
+                    <span className="small muted">
+                      {ASK[s.key].name}
+                      {gathers(s.key) ? ` ${chosen(path, s.key).length}개` : ""}
+                    </span>
+                    <span className={gathers(s.key) ? "quick-many" : ""}>{gathers(s.key) ? chosen(path, s.key).map((b) => b.text).join(" · ") : s.pick!.text}</span>
                   </span>
                 </button>
               </div>
@@ -215,7 +273,7 @@ export default function Quick({
           onClick={async () => {
             setBusy(true);
             try {
-              if (has("pain") || has("problem")) await api.quickKeep(idea.id);
+              if (path.branches.pain.length || has("problem")) await api.quickKeep(idea.id);
               onLong(longStage);
             } catch (e) {
               setError(e instanceof ApiError ? e.message : "연결이 끊겼어요. 다시 해 주세요.");
@@ -227,6 +285,156 @@ export default function Quick({
         </button>
       </div>
     </section>
+  );
+}
+
+const SHOWN = 8; // 고르지 않은 가지가 이보다 많으면 접어 둔다
+
+/** 작은 마인드맵. 막 적은 글이 가지로 펼쳐진다. 힘든 점은 필요한 것만 고르고, AI가 낸 가지(점선)는 적은 뒤에 보탠다 */
+function Branches(p: {
+  step: QuickGather;
+  centre: string;
+  have: QuickBranch[];
+  options: { text: string; why: string; angle: string }[];
+  asking: boolean;
+  asked: boolean;
+  askError: string;
+  changed: boolean;
+  busy: boolean;
+  onWrite: (text: string) => Promise<boolean>;
+  onAdd: (text: string) => void;
+  onChoose: (id: number, on: boolean) => void;
+  onDrop: (id: number) => void;
+  onMore: () => void;
+  onDone: () => void;
+  onMap?: () => void;
+}) {
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const [all, setAll] = useState(false);
+  const choosing = p.step === "pain";
+  const leaves = p.have.filter((b) => !b.head);
+  const count = leaves.filter((b) => b.on).length;
+  const spare = leaves.filter((b) => !b.on).slice(0, SHOWN);
+  const shown = all ? leaves : leaves.filter((b) => b.on || spare.includes(b));
+  const leaf = (b: QuickBranch) => (
+    <li key={b.id}>
+      {choosing ? (
+        <button className={`quick-branch${b.on ? "" : " off"}`} aria-pressed={b.on} disabled={p.busy} onClick={() => p.onChoose(b.id, !b.on)}>
+          <span>{b.text}</span>
+          <span className="quick-mark" aria-hidden="true">
+            {b.on ? "✓" : ""}
+          </span>
+        </button>
+      ) : (
+        <div className="quick-branch">
+          <span>{b.text}</span>
+          <button aria-label={`${b.text} 빼기`} disabled={p.busy} onClick={() => p.onDrop(b.id)}>
+            ×
+          </button>
+        </div>
+      )}
+    </li>
+  );
+  const form = (
+    <form
+      className="meet-form"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!text.trim()) return;
+        setSending(true);
+        if (await p.onWrite(text.trim())) setText("");
+        setSending(false);
+      }}
+    >
+      <textarea
+        rows={leaves.length ? 2 : 5}
+        value={text}
+        maxLength={3000}
+        aria-label={ASK[p.step].title}
+        placeholder={leaves.length ? "더 떠오르면 이어서 적어요" : ASK[p.step].write}
+        onChange={(e) => setText(e.target.value)}
+      />
+      {(!leaves.length || text.trim()) && (
+        <button className={leaves.length ? "ghost" : "primary wide"} disabled={p.busy || !text.trim()}>
+          {sending ? "마인드맵으로 펼치는 중…" : leaves.length ? "가지로 더하기" : "마인드맵으로 펼치기"}
+        </button>
+      )}
+    </form>
+  );
+  const help = (
+    <>
+      {p.askError && (
+        <p className="error" role="alert">
+          {p.askError}
+        </p>
+      )}
+      {p.asking ? (
+        <p className="small muted" role="status">
+          생각하지 못한 쪽을 찾는 중이에요…
+        </p>
+      ) : (
+        <button className="link small" disabled={p.busy} onClick={p.onMore}>
+          {p.asked ? "다른 쪽으로 더 비틀어 보기" : leaves.length ? "놓친 쪽이 있는지 AI에게 물어보기" : "잘 안 떠올라요, AI에게 물어보기"}
+        </button>
+      )}
+    </>
+  );
+  return (
+    <>
+      {!leaves.length && form}
+      <div className="quick-map">
+        {leaves.length > 0 && choosing && <p className="small muted">풀어 볼 만한 것만 골라요. 여러 개여도 돼요.</p>}
+        <p className="quick-centre">{p.centre}</p>
+        <ul>
+          {p.have
+            .filter((b) => b.head && shown.some((x) => x.under === b.id))
+            .map((h) => (
+              <li key={h.id} className="group">
+                <b>{h.text}</b>
+                <ul>{shown.filter((b) => b.under === h.id).map(leaf)}</ul>
+              </li>
+            ))}
+          {shown.filter((b) => b.under === null).map(leaf)}
+          {leaves.length > shown.length && (
+            <li>
+              <button className="link small" onClick={() => setAll(true)}>
+                {leaves.length - shown.length}개 더 보기
+              </button>
+            </li>
+          )}
+          {leaves.length > 0 && <li>{form}</li>}
+          {p.options.map((o) => (
+            <li key={o.text}>
+              <button className="quick-branch maybe" disabled={p.busy} onClick={() => p.onAdd(o.text)}>
+                <span>
+                  <span className="quick-angle">AI{o.angle && ` · ${o.angle}`}</span>
+                  {o.text}
+                  {o.why && <span className="choice-hint">{o.why}</span>}
+                </span>
+                <span className="quick-mark" aria-hidden="true">
+                  ＋
+                </span>
+              </button>
+            </li>
+          ))}
+          <li>{help}</li>
+        </ul>
+      </div>
+      {leaves.length > 0 && (
+        <>
+          {p.changed && <p className="small muted">앞에서 정한 것이나 모은 것이 바뀌었어요. 살펴보고 다시 눌러 주세요.</p>}
+          <button className="primary wide quick-done" disabled={p.busy || !count} onClick={p.onDone}>
+            {!count ? "하나 이상 골라 주세요" : choosing ? `고른 ${count}개로 문제 정하기` : count > 1 ? `${count}개 중에서 고르기` : "이 아이디어로 하기"}
+          </button>
+        </>
+      )}
+      {p.onMap && leaves.length > 0 && (
+        <button className="link small" onClick={p.onMap}>
+          마인드맵에서 크게 보기
+        </button>
+      )}
+    </>
   );
 }
 

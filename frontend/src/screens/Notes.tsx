@@ -83,7 +83,7 @@ export default function Notes({ onGrow, onMap }: { onGrow: (idea: Idea) => void;
       key: `t${d.test.id}`,
       kicker: `테스트 결과 · ${d.idea_text ?? ""}`,
       title: d.test.action,
-      sub: `해결책: ${d.solution_text}`,
+      sub: `아이디어: ${d.solution_text}`,
       button: "결과 적으러 가기",
       ideaId: d.idea_id,
     })),

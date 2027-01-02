@@ -35,6 +35,7 @@ import type {
   OneLineCard,
   Question,
   Quick,
+  QuickGather,
   QuickStep,
   Score,
   Solution,
@@ -140,7 +141,12 @@ export const api = {
   grow: (id: number) => req<Idea>("POST", `/ideas/${id}/grow`),
   quick: (ideaId: number) => req<Quick>("GET", `/ideas/${ideaId}/quick`),
   quickOptions: (ideaId: number, step: QuickStep, more = false) => req<Quick>("POST", `/ideas/${ideaId}/quick/${step}/options${more ? "?more=true" : ""}`),
-  quickPick: (ideaId: number, step: QuickStep, text: string) => req<Quick>("PUT", `/ideas/${ideaId}/quick/${step}`, { text }),
+  quickAdd: (ideaId: number, step: QuickGather, text: string) => req<Quick>("POST", `/ideas/${ideaId}/quick/${step}/branches`, { text }),
+  /** 막 적은 글을 마인드맵 가지로 */
+  quickWrite: (ideaId: number, step: QuickGather, text: string) => req<Quick>("POST", `/ideas/${ideaId}/quick/${step}/write`, { text }),
+  quickChoose: (ideaId: number, id: number, on: boolean) => req<Quick>("PATCH", `/ideas/${ideaId}/quick/pain/branches/${id}`, { on }),
+  quickDrop: (ideaId: number, id: number) => req<Quick>("DELETE", `/ideas/${ideaId}/quick/ideas/branches/${id}`),
+  quickPick: (ideaId: number, step: QuickStep, text = "") => req<Quick>("PUT", `/ideas/${ideaId}/quick/${step}`, { text }),
   /** 지금까지 고른 것을 카드·풀 문제·해결책으로 남긴다 (긴 길로 옮겨 가기 전에) */
   quickKeep: (ideaId: number) => req<Quick>("POST", `/ideas/${ideaId}/quick/keep`),
 

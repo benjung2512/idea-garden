@@ -17,7 +17,7 @@ type FlowStage = import("../types").Stage;
 const STAGES: { key: Stage; label: string }[] = [
   { key: "discover", label: "1. 문제 찾기" },
   { key: "define", label: "2. 문제 정하기" },
-  { key: "grow", label: "3. 해결책 만들기" },
+  { key: "grow", label: "3. 아이디어 만들기" },
 ];
 
 /** 키우기 탭: 키우는 중인 기록 목록 → 하나를 열면 문제 찾기 → 문제 정하기 → 해결책 만들기 */
@@ -26,10 +26,12 @@ export default function Journeys({
   onOpen,
   onStage,
   onMeeting,
+  onMap,
   memoRev,
 }: {
   open: Idea | null;
   onMeeting: (id: number) => void;
+  onMap: (mapId: number) => void;
   onOpen: (idea: Idea | null) => void;
   /** 지금 보고 있는 단계 (위쪽 "떠오른 아이디어 적기"가 출처로 남긴다) */
   onStage: (s: FlowStage | null) => void;
@@ -42,11 +44,11 @@ export default function Journeys({
     if (!open) api.ideas(true).then(setIdeas);
   }, [open]);
 
-  if (open) return <Journey idea={open} onBack={() => onOpen(null)} onStage={onStage} onMeeting={onMeeting} memoRev={memoRev} />;
+  if (open) return <Journey idea={open} onBack={() => onOpen(null)} onStage={onStage} onMeeting={onMeeting} onMap={onMap} memoRev={memoRev} />;
 
   return (
     <section>
-      <h3>키우는 아이디어</h3>
+      <h3>키우는 주제</h3>
       {ideas.length === 0 && <p className="empty">마인드맵에서 가지 하나를 골라 시작하거나, 기록하기 탭에서 “바로 키우기”를 눌러 주세요.</p>}
       {ideas.map((i) => (
         <button key={i.id} className="def-item journey-item" onClick={() => onOpen(i)}>
@@ -62,8 +64,8 @@ export default function Journeys({
 }
 
 function Journey(props: JourneyProps) {
-  const { idea, onBack, onStage, onMeeting } = props;
-  // 새로 시작한 주제는 추천에서 고르는 짧은 길로 연다. 전부터 질문에 답하며 키우던 주제는 그대로 둔다
+  const { idea, onBack, onStage, onMeeting, onMap } = props;
+  // 새로 시작한 주제는 추천을 모으고 고르는 짧은 길로 연다. 전부터 질문에 답하며 키우던 주제는 그대로 둔다
   const [way, setWay] = useSaved<"quick" | "long">(`idea-${idea.id}-way`, () => (idea.quick && !IS_DEMO ? "quick" : "long"));
   if (way === "quick")
     return (
@@ -72,6 +74,7 @@ function Journey(props: JourneyProps) {
         onBack={onBack}
         onStage={onStage}
         onMeeting={onMeeting}
+        onMap={onMap}
         onLong={(stage) => {
           saveNow(`idea-${idea.id}-stage`, stage);
           setWay("long");
@@ -86,6 +89,7 @@ interface JourneyProps {
   onBack: () => void;
   onStage: (s: FlowStage | null) => void;
   onMeeting: (id: number) => void;
+  onMap: (mapId: number) => void;
   memoRev: number;
 }
 
@@ -122,7 +126,7 @@ function Long({
   return (
     <section>
       <button className="link" onClick={onBack}>
-        ← 키우는 아이디어
+        ← 키우는 주제
       </button>
       <div className="seed">
         <span className="small muted">키우는 중</span>

@@ -55,15 +55,33 @@ export interface Idea {
   /** 이 기록을 중심에 둔 마인드맵과 그 가지 수 */
   map_id?: number | null;
   map_branches?: number;
-  /** 단계마다 추천에서 고르는 짧은 길로 키우는 주제인가 */
+  /** 추천을 모으고 고르는 짧은 길로 키우는 주제인가 */
   quick?: boolean;
   created_at: string;
 }
 
-export type QuickStep = "pain" | "problem" | "solution" | "next";
-/** 짧은 길: 단계마다 추천에서 하나씩 골라 결론까지. now가 null이면 결론까지 왔다 */
+export type QuickStep = "pain" | "problem" | "ideas" | "solution" | "next";
+/** 여러 개를 마인드맵에 모으는 단계. 나머지는 하나로 좁히는 단계 */
+export type QuickGather = "pain" | "ideas";
+/** on: 골라 쓰는 가지, head: 비슷한 생각을 묶은 제목, under: 달린 제목의 번호 */
+export interface QuickBranch {
+  id: number;
+  text: string;
+  on: boolean;
+  head: boolean;
+  under: number | null;
+}
+/** 짧은 길: 넓히고 좁히며 결론까지. now가 null이면 결론까지 왔다 */
 export interface Quick {
-  steps: { key: QuickStep; pick: { text: string; why: string; stale: boolean } | null; options: { text: string; why: string }[] }[];
+  steps: {
+    key: QuickStep;
+    used: boolean;
+    asked: boolean;
+    pick: { text: string; why: string; stale: boolean } | null;
+    options: { text: string; why: string; angle: string }[];
+  }[];
+  branches: Record<QuickGather, QuickBranch[]>;
+  map_id: number | null;
   now: QuickStep | null;
   auto: boolean;
   meeting_id: number | null;
@@ -74,8 +92,8 @@ export type Stage = "discover" | "define" | "develop" | "deliver";
 export const STAGE_KO: Record<Stage, string> = {
   discover: "문제 찾기",
   define: "문제 정하기",
-  develop: "해결책 만들기",
-  deliver: "해결책 확인하기",
+  develop: "아이디어 만들기",
+  deliver: "아이디어 확인하기",
 };
 
 export interface Cluster {

@@ -100,8 +100,8 @@ export default function StartFromMap({
         <Choice hint="질문에 답하며 문제를 더 넓게 보고, 풀 문제 하나를 정해요" onClick={() => !busy && go("discover")}>
           무엇이 문제인지부터 살펴볼래요
         </Choice>
-        <Choice hint="풀 문제를 이미 안다면, 한 문장만 적고 바로 해결책을 떠올려요" onClick={() => setStep("problem")}>
-          문제는 알겠어요, 해결책을 만들래요
+        <Choice hint="풀 문제를 이미 안다면, 한 문장만 적고 바로 아이디어를 떠올려요" onClick={() => setStep("problem")}>
+          문제는 알겠어요, 아이디어를 만들래요
         </Choice>
         {err}
       </Focus>
@@ -110,7 +110,7 @@ export default function StartFromMap({
   return (
     <Focus
       title="어떤 문제를 풀고 싶나요?"
-      sub="누가, 어떤 때, 무엇이 불편한지 한 문장으로 적어요. 해결책을 떠올리는 동안 계속 보여요."
+      sub="누가, 어떤 때, 무엇이 불편한지 한 문장으로 적어요. 아이디어를 떠올리는 동안 계속 보여요."
       links={back(() => setStep("where"), "뒤로")}
     >
       <ProblemIdeas map={map} topic={topic} keep={keep} chosen={hmw} onPick={fill} />
@@ -141,7 +141,7 @@ export default function StartFromMap({
       <input value={who} maxLength={200} aria-label="누구의 문제인지" placeholder="누구의 문제인가요? (비워도 돼요)" onChange={(e) => setWho(e.target.value)} />
       {err}
       <button className="primary wide" disabled={busy || !hmw.trim()} onClick={() => go("develop")}>
-        해결책 만들러 가기
+        아이디어 만들러 가기
       </button>
     </Focus>
   );

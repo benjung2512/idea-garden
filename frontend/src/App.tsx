@@ -139,6 +139,11 @@ export default function App() {
           />
         )}
         {tab === "grow" && <Journeys key={growing?.id ?? 0} open={growing} onOpen={setGrowing} onStage={setStage} memoRev={memoRev}
+            onMap={(id) => {
+              setMapId(id);
+              setTab("map");
+              window.scrollTo({ top: 0 });
+            }}
             onMeeting={(id) => {
               setMeetId(id);
               setTab("meet");

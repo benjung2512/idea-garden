@@ -24,7 +24,7 @@ from app.services.questions import SCAMPER_TYPES, ask_scamper, ask_widen
 
 router = APIRouter(tags=["develop"])
 
-GROUP_THRESHOLD = 0.85  # 이 이상 비슷하면 같은 해결책으로 본다 (e5 기준, 실측 후 조정)
+GROUP_THRESHOLD = 0.85  # 이 이상 비슷하면 같은 아이디어로 본다 (e5 기준, 실측 후 조정)
 
 
 def own_definition(db: Session, user: User, definition_id: int) -> ProblemDefinition:
@@ -37,7 +37,7 @@ def own_definition(db: Session, user: User, definition_id: int) -> ProblemDefini
 def own_solution(db: Session, user: User, solution_id: int) -> Solution:
     s = db.get(Solution, solution_id)
     if s is None or s.user_id != user.id:
-        raise HTTPException(404, "해결책을 찾을 수 없어요")
+        raise HTTPException(404, "아이디어를 찾을 수 없어요")
     return s
 
 
@@ -198,7 +198,7 @@ async def widen_questions(
 def group_solutions(solutions: list[Solution], threshold: float = GROUP_THRESHOLD) -> None:
     """탐욕적 군집: 앞에서부터 기존 묶음 대표와 충분히 비슷하면 그 묶음에, 아니면 새 묶음.
 
-    group_id = 묶음 대표(가장 먼저 쓴) 해결책 id.
+    group_id = 묶음 대표(가장 먼저 쓴) 아이디어 id.
     """
     reps: list[Solution] = []
     for s in solutions:

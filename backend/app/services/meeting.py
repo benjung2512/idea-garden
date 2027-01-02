@@ -109,3 +109,16 @@ def check(data: dict, lines: list[str], held_on: date, people: list[str]) -> str
     if not isinstance(data.get("items"), list):
         return "items 없음"
     return "근거 있는 항목이 없음" if data["items"] and not pick(data, lines, held_on, people) else None
+
+
+def said(quote: str | None, text: str) -> list[str]:
+    """근거가 된 말에서 안건 글과 겹치지 않는 것만, 말한 사람 이름은 떼고. 맞장구 같은 짧은 말은 뺀다."""
+    def bare(s: str) -> str:
+        return re.sub(r"\W", "", _SPEAKER.sub("", s))
+
+    out = []
+    for line in (quote or "").split("\n"):
+        words = _SPEAKER.sub("", line).strip()
+        if len(bare(line)) >= 10 and bare(line) not in bare(text) and bare(text) not in bare(line):
+            out.append(words)
+    return out

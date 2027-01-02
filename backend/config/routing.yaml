@@ -36,18 +36,22 @@ routes:
     prompt: meeting_options
 
   # ---- 짧은 길: 단계마다 추천 3개에서 고르기 ----
-  quick_pain:        # 누가 언제 무엇이 힘든가
+  quick_pain:        # 힘든 점 모으기: 누가 언제 무엇이 힘든가
     stage: discover
     tier: cheap
     prompt: quick_pain
+  quick_sort:        # 막 적은 글을 가지로 나누고 묶기
+    stage: discover
+    tier: cheap
+    prompt: quick_sort
   quick_problem:     # 풀 문제 한 문장
     stage: define
     tier: cheap
     prompt: quick_problem
-  quick_solution:    # 해결책
+  quick_ideas:       # 해결책 모으기
     stage: develop
     tier: cheap
-    prompt: quick_solution
+    prompt: quick_ideas
   quick_next:        # 먼저 해 볼 작은 일
     stage: deliver
     tier: cheap
