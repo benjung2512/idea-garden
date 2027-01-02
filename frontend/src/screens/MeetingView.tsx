@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, ApiError } from "../api";
 import Board, { boardAct, endOf } from "./Board";
 import { Focus, Loading } from "../components/Focus";
+import TrialLink from "../components/TrialLink";
 import { loadSaved, saveNow, useSaved } from "../resume";
 import type { Idea, ItemKind, BoardWay, ItemWay, Leftovers, Meeting, MeetingItem, Todo } from "../types";
 
@@ -48,7 +49,7 @@ export default function MeetingView({
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const [undo, setUndo] = useState<{ done: string; back: () => Promise<Meeting | void> } | null>(null); // 방금 치운 안건
+  const [undo, setUndo] = useState<{ done: string; back: () => Promise<Meeting | void>; made?: number } | null>(null); // 방금 치운 안건. made는 방금 정한 것
 
   const [later, setLater] = useSaved<number[]>(`meeting-${id}-later`, []); // 지난번에 남은 것 가운데 넘어간 것
   // AI가 뒤에서 읽는 동안 다 됐는지 묻는다
@@ -208,6 +209,7 @@ export default function MeetingView({
           setUndo({
             done: made ? "정한 것에 넣었어요." : "다음 회의에서 볼 수 있게 남겼어요.",
             back: () => api.editMeetingItem(board.item, made ? { kind: "open" } : { status: "ok" }),
+            made: made ? board.item : undefined,
           });
         }}
       />
@@ -260,11 +262,28 @@ export default function MeetingView({
   const state = { skipped: "다음 회의에서 정하기", growing: "키우는 중", todo: "할 일로 남김", settled: "다음 회의에서 정함", carried: "다음 회의로 넘김", closed: "필요 없어짐" } as Record<string, string>;
 
   /** 안건을 치우거나 정한다. 잘못 눌렀으면 되돌릴 수 있게 남긴다 */
-  const settle = async (done: string, send: () => Promise<Meeting>, back: () => Promise<Meeting | void>) => {
-    if (await run(send)) setUndo({ done, back });
+  const settle = async (done: string, send: () => Promise<Meeting>, back: () => Promise<Meeting | void>, made?: number) => {
+    if (await run(send)) setUndo({ done, back, made });
   };
+  /** 정한 것을 작게 시험해 보기. 고르면 할 일이 된다 */
+  const trial = (i: MeetingItem) => (
+    <TrialLink
+      key={i.id}
+      id={`item-${i.id}`}
+      conclusion={i.text}
+      auto={undo?.made === i.id}
+      busy={busy}
+      load={(asked) => api.itemTrial(i.id, asked)}
+      onPick={(t) => settle("할 일에 넣었어요.", () => api.addTodo(m.id, { text: t }), undoTodo(t))}
+    />
+  );
+  const undoTodo = (text: string) => async () => {
+    const t = (await api.meeting(m.id)).todos.filter((x) => x.text === text).pop();
+    if (t) await api.deleteTodo(t.id);
+  };
+  const made = decided.find((i) => i.id === undo?.made);
   const decide = (i: MeetingItem, text: string) =>
-    settle("정한 것에 넣었어요.", () => api.editMeetingItem(i.id, { kind: "decided", text }), () => api.editMeetingItem(i.id, { kind: "open" }));
+    settle("정한 것에 넣었어요.", () => api.editMeetingItem(i.id, { kind: "decided", text }), () => api.editMeetingItem(i.id, { kind: "open" }), i.id);
   const toTodo = (i: MeetingItem, text: string) =>
     settle("할 일로 옮겼어요.", () => api.addTodo(m.id, { text, item_id: i.id }), async () => {
       const t = (await api.meeting(m.id)).todos.find((x) => x.item_id === i.id);
@@ -370,6 +389,12 @@ export default function MeetingView({
           </button>
         </p>
       )}
+      {made && (
+        <div className="meet-made">
+          <b>{made.text}</b>
+          {trial(made)}
+        </div>
+      )}
       {now ? (
         <div className="meet-now" aria-live="polite">
           <p className="meet-badge">지금 볼 것 {queue.length}개</p>
@@ -410,6 +435,7 @@ export default function MeetingView({
           {decided.map((i) => (
             <Row key={i.id} {...row(`i${i.id}`)} text={i.text} hint={i.asked && i.asked !== i.text ? `못 정했던 것: ${i.asked}` : undefined}>
               <Quote item={i} />
+              {i.asked && i.id !== made?.id && trial(i)}
               <div className="meet-pick">
                 <button className="ghost" disabled={busy} onClick={() => run(() => api.editMeetingItem(i.id, { kind: "open" }))}>
                   아직 못 정했어요

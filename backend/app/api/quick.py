@@ -1,7 +1,7 @@
 """짧은 길: 힘든 점과 해결책은 마인드맵에 여러 개 모으고, 풀 문제와 결론은 하나로 좁힌다 (services/quick.py).
 
 고른 것은 카드·풀 문제·해결책으로도 남겨서, 언제든 질문에 답하는 긴 길로 이어 갈 수 있다.
-회의에서 온 안건이면 결론은 그 회의의 정한 것, 먼저 해 볼 일은 할 일이 된다.
+회의에서 온 안건이면 결론은 그 회의의 정한 것이 된다. 결론 뒤의 작은 시험은 하고 싶을 때만 하고, 고르면 할 일이 된다.
 """
 import asyncio
 import logging
@@ -41,9 +41,11 @@ from app.schemas import (
     QuickStep,
     QuickStepOut,
     QuickWriteIn,
+    TrialOut,
 )
 from app.services import decks
 from app.services import quick as service
+from app.services import trial
 from app.services.mindmap.keywords import hide_private
 from app.services.questions import generate_structured
 
@@ -51,7 +53,7 @@ log = logging.getLogger("quick")
 router = APIRouter(tags=["quick"])
 
 NOTES = 10  # AI에 함께 보낼 카드 수
-NAMES = {"pain": "골라 둔 힘든 점", "problem": "풀 문제", "ideas": "모은 해결책", "solution": "고른 해결책", "next": "먼저 해 볼 일"}
+NAMES = {"pain": "골라 둔 힘든 점", "problem": "풀 문제", "ideas": "모은 해결책", "solution": "고른 해결책", "next": "작게 해 볼 일"}
 
 
 def source_item(db: Session, idea: Idea) -> tuple[Meeting, MeetingItem] | tuple[None, None]:
@@ -192,7 +194,7 @@ def out(db: Session, idea: Idea) -> QuickOut:
         now=service.now(q), branches=have, map_id=topic.mindmap_id if topic else None,
         cards=q["cards"], deck=decks.size("ideas"),
         auto=may_send(db, idea, m), meeting_id=m.id if m else None,
-        mission_id=mission.id if mission and mission.status == "todo" else None,
+        mission_id=mission.id if mission and mission.status == "todo" and "next" in q["picks"] else None,
     )
 
 
@@ -266,12 +268,15 @@ def save(db: Session, state: AppState, idea: Idea, q: dict) -> None:
         add("card", OneLineCard(user_id=idea.user_id, definition_id=d.id, sentence=s.text, solution_ids=[s.id], source=s.source))
     else:
         card.sentence, card.solution_ids = s.text, [s.id]
-    step = picks["next"]["text"]
     m, item = source_item(db, idea)
     if m is not None:
         if item.kind != "decided":
             item.kind, item.asked = "decided", item.text
         item.text, item.status, item.source = s.text, "ok", "user"
+    if "next" not in picks:
+        return
+    step = picks["next"]["text"]
+    if m is not None:
         todo = mine(Todo, "todo")
         if todo is None or todo.meeting_id != m.id:
             add("todo", Todo(user_id=idea.user_id, meeting_id=m.id, item_id=item.id, text=step))
@@ -287,14 +292,36 @@ def save(db: Session, state: AppState, idea: Idea, q: dict) -> None:
 
 def need_first(q: dict, step: str) -> None:
     """앞에서 정해야 하는 것이 비어 있으면 막는다. 풀 문제는 바로 적어도 된다."""
-    order = service.used(q)
+    order = [*service.used(q), "next"]
     if step not in ("pain", "problem") and any(s not in q["picks"] for s in order[: order.index(step)]):
         raise HTTPException(400, "앞 단계를 먼저 정해 주세요")
 
 
 @router.get("/ideas/{idea_id}/quick", response_model=QuickOut)
-def read(idea_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    return out(db, growing_idea(db, user, idea_id))
+def read(idea_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), state: AppState = Depends(get_state)):
+    idea = growing_idea(db, user, idea_id)
+    q = service.parts(idea.quick)
+    if "solution" in q["picks"] and service.now(q) is None and not q["ids"].get("card"):  # '먼저 해 볼 일'이 꼭 필요하던 때에 거기서 멈춘 주제
+        save(db, state, idea, q)
+        idea.quick = q
+        db.commit()
+    return out(db, idea)
+
+
+@router.post("/ideas/{idea_id}/quick/trial", response_model=TrialOut)
+async def advise(
+    idea_id: int, asked: bool = False, db: Session = Depends(get_db), user: User = Depends(current_user), state: AppState = Depends(get_state),
+):
+    """정한 결론을 작게 시험해 볼 만한가."""
+    idea = growing_idea(db, user, idea_id)
+    picks = began(db, idea)["picks"]
+    m, item = source_item(db, idea)
+    if "solution" not in picks or not (asked or may_send(db, idea, m)):
+        return trial.NONE
+    return await trial.advise(
+        db, state, user, ("idea", idea.id), topic=picks["problem"]["text"], conclusion=picks["solution"]["text"],
+        notes=item.quote or "" if item else "", private=idea.from_meeting,
+    )
 
 
 @router.put("/ideas/{idea_id}/quick/{step}", response_model=QuickOut)
@@ -520,7 +547,7 @@ async def suggest(
 ):
     """이 단계에서 고를 추천 3개. 한 번 받은 것은 남겨 두고, more일 때만 새로 받는다."""
     idea = growing_idea(db, user, idea_id)
-    if step in ("ideas", "solution"):
+    if step not in ("pain", "problem"):
         raise HTTPException(400, "이 단계에는 추천이 없어요")
     q = began(db, idea)
     need_first(q, step)

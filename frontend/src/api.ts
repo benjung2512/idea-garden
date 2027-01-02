@@ -34,6 +34,7 @@ import type {
   MeetingSummary,
   ItemKind,
   Todo,
+  Trial,
   Hint,
   OneLineCard,
   Question,
@@ -149,6 +150,7 @@ export const api = {
   /** 막 적은 글을 마인드맵 가지로 */
   quickWrite: (ideaId: number, step: QuickGather, text: string) => req<Quick>("POST", `/ideas/${ideaId}/quick/${step}/write`, { text }),
   quickChoose: (ideaId: number, id: number, on: boolean) => req<Quick>("PATCH", `/ideas/${ideaId}/quick/pain/branches/${id}`, { on }),
+  quickTrial: (ideaId: number, asked: boolean) => req<Trial>("POST", `/ideas/${ideaId}/quick/trial${asked ? "?asked=true" : ""}`),
   quickDrop: (ideaId: number, id: number) => req<Quick>("DELETE", `/ideas/${ideaId}/quick/ideas/branches/${id}`),
   quickPick: (ideaId: number, step: QuickStep, text = "") => req<Quick>("PUT", `/ideas/${ideaId}/quick/${step}`, { text }),
   /** 지금까지 고른 것을 카드·풀 문제·해결책으로 남긴다 (긴 길로 옮겨 가기 전에) */
@@ -213,6 +215,7 @@ export const api = {
   boardCards: (itemId: number, way: BoardWay, asked: boolean) => req<Board>("POST", `/meeting-items/${itemId}/board/${way}/cards${asked ? "?asked=true" : ""}`),
   saveBoard: (itemId: number, way: BoardWay, notes: BoardNote[]) => req<void>("PUT", `/meeting-items/${itemId}/board/${way}`, { notes }),
   boardLine: (itemId: number, way: BoardWay) => req<{ line: string }>("POST", `/meeting-items/${itemId}/board/${way}/line`),
+  itemTrial: (itemId: number, asked: boolean) => req<Trial>("POST", `/meeting-items/${itemId}/trial${asked ? "?asked=true" : ""}`),
   finishBoard: (itemId: number, way: BoardWay, line: string) => req<Meeting>("POST", `/meeting-items/${itemId}/board/${way}/done`, { line }),
   /** 풀 문제를 정하고 안건으로 돌아간다 */
   problemFound: (itemId: number) => req<Meeting>("POST", `/meeting-items/${itemId}/problem`),
@@ -298,6 +301,7 @@ export const api = {
   scores: (did: number) => req<Score[]>("GET", `/definitions/${did}/scores`),
   setScore: (sid: number, b: { new?: number; useful?: number; feasible?: number; assumptions?: Assumption[] }) =>
     req<Score>("PUT", `/solutions/${sid}/score`, b),
+  solutionTrial: (sid: number) => req<Trial>("POST", `/solutions/${sid}/trial`),
   aiAssumptions: (sid: number) => req<Score>("POST", `/solutions/${sid}/assumptions/ai`),
   cardDraft: (did: number, solution_ids: number[]) =>
     req<{ sentence: string; reason: string | null; draft_log_id: number | null }>("POST", `/definitions/${did}/cards/draft`, { solution_ids }),

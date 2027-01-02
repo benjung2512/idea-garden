@@ -92,6 +92,9 @@ class FakeProvider(Provider):
             names = names[1:] + names[:1]  # 적힌 순서와 다르게 골라 준다
             names = names[: int(re.search(r"만들 장수: (\d+)", prompt.user)[1])]
             out = {"cards": [{"name": n, "ask": f"(가짜) {n}: 이 안건에서는 무엇인가요?", "example": f"(가짜) {n}의 예 하나"} for n in names]}
+        elif pid == "trial":
+            risky = bool(re.search(r"정한 결론:.*(유료|앱을 만)", prompt.user))
+            out = {"risky": risky, "why": "(가짜) 정말 쓸지 아직 모르는데, 아니면 만든 시간을 잃어요." if risky else "", "tries": ["(가짜) 신입생 3명에게 소개 한 장을 보여 주고 반응을 듣는다", "(가짜) 점심시간에 한 번만 열어 보고 몇 명 오는지 센다", "(가짜) 다른 학교는 어떻게 하는지 세 곳을 찾아본다"]}
         elif pid == "board_line":
             notes = re.findall(r"^\s*- (.+)$", prompt.user, re.MULTILINE)
             out = {"line": f"(가짜) {notes[-1][:60]}" if notes else "(가짜) 한 줄"}
@@ -100,7 +103,6 @@ class FakeProvider(Provider):
             texts = {
                 "quick_pain": ("신입생이 어떤 동아리가 있는지 몰라 3월을 그냥 보낸다", "관심은 있는데 혼자 찾아가기가 어색해 미룬다", "홍보를 맡은 사람이 매번 같은 글을 다시 쓴다"),
                 "quick_problem": ("어떻게 하면 신입생이 동아리를 한눈에 둘러볼 수 있을까?", "어떻게 하면 혼자 온 신입생도 편하게 들를 수 있을까?", "어떻게 하면 홍보 글을 매번 새로 쓰지 않을 수 있을까?"),
-                "quick_next": ("신입생 3명에게 소개 한 장을 보여 주고 반응을 듣는다", "점심시간에 한 번만 열어 보고 몇 명 오는지 센다", "다른 학교는 어떻게 알리는지 세 곳을 찾아본다"),
             }[pid]
             out = {"options": [{"angle": a, "text": f"(가짜 {n}) {t}", "why": "가짜 응답"} for a, t in zip(("다른 사람", "다른 때", "뒤집어 보기"), texts)]}
         elif pid == "assumptions":

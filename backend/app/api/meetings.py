@@ -48,9 +48,11 @@ from app.schemas import (
     TodoIn,
     TodoOut,
     TodoPatch,
+    TrialOut,
 )
 from app.services import decks
 from app.services import meeting as service
+from app.services import trial
 from app.services.mindmap import keywords
 from app.services.questions import generate_structured
 
@@ -641,6 +643,20 @@ def finish_board(item_id: int, way: BoardWay, body: LineIn, db: Session = Depend
         item.status = "skipped"
     db.commit()
     return meeting_out(db, m)
+
+
+@router.post("/meeting-items/{item_id}/trial", response_model=TrialOut)
+async def try_small(
+    item_id: int, asked: bool = False, db: Session = Depends(get_db), user: User = Depends(current_user), state: AppState = Depends(get_state),
+):
+    """정한 것 하나를 작게 시험해 볼 만한가. AI 없이 넣은 회의면 사용자가 눌렀을 때만 보낸다."""
+    m, item = own_item(db, user, item_id)
+    if item.kind != "decided":
+        raise HTTPException(400, "정한 것만 시험해 볼 수 있어요")
+    if not available(state) or not (asked or ai_was_used(m)):
+        return trial.NONE
+    return await trial.advise(
+        db, state, user, ("meeting", m.id), topic=item.asked or item.text, conclusion=item.text, notes=item.quote or "", private=True, tier=TIER)
 
 
 @router.post("/meeting-items/{item_id}/problem", response_model=MeetingOut)

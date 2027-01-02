@@ -807,7 +807,7 @@ class ItemStartIn(BaseModel):
 
 
 # ---------------- 짧은 길 ----------------
-QuickStep = Literal["pain", "problem", "ideas", "solution", "next"]
+QuickStep = Literal["pain", "problem", "ideas", "solution", "next"]  # next: 결론 뒤에 원할 때만 하는 작은 시험
 QuickGather = Literal["pain", "ideas"]  # 여러 개를 마인드맵에 모으는 단계
 
 
@@ -850,7 +850,14 @@ class QuickOut(BaseModel):
     map_id: int | None
     auto: bool  # 누르지 않아도 추천을 받아 둬도 되나 (AI에 보내도 된다고 한 글인가)
     meeting_id: int | None  # 회의에서 온 안건이면 그 회의
-    mission_id: int | None  # 결론까지 왔고 '먼저 해 볼 일'이 아직 남아 있으면
+    mission_id: int | None  # 작게 해 볼 일이 아직 남아 있으면
+
+
+class TrialOut(BaseModel):
+    """정한 결론을 작게 시험해 볼까."""
+
+    why: str  # 권하는 까닭. 권할 만큼 위험하지 않으면 빈 글
+    tries: list[str]
 
 
 class QuickPickIn(BaseModel):

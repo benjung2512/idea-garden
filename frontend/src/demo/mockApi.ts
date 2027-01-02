@@ -833,6 +833,7 @@ on("PUT", "/solutions/:id/score", (m, b, db, uid) => {
   if (b.assumptions) sc.assumptions = b.assumptions;
   return scoreOut(db, s.id);
 });
+on("POST", "/solutions/:id/trial", (m, _b, db, uid) => (own(db.solutions, uid, +m[1], "아이디어"), { why: "", tries: [] }));
 on("POST", "/solutions/:id/assumptions/ai", (m, _b, db, uid) => {
   const s = own(db.solutions, uid, +m[1], "아이디어");
   const sc = (db.scores[s.id] ??= { assumptions: [] });

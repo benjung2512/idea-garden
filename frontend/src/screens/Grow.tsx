@@ -4,6 +4,7 @@ import Scale from "../components/Scale";
 import OneLine from "../components/OneLine";
 import FeedCard from "../components/FeedCard";
 import { Answer, Choice, Focus, Loading, StuckScreen } from "../components/Focus";
+import TrialLink from "../components/TrialLink";
 import { looksStuck } from "../components/StuckHelp";
 import type { Definition, FailStage, FeedItem, OneLineCard, Question, Score, Solution, SolutionTest } from "../types";
 import { SCAMPER_KO } from "../types";
@@ -271,6 +272,20 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
     setSolutions((ss) => [...(ss ?? []), s]);
     setNote(`🌱 아이디어를 심었어요 (${solutions!.length + 1}개)`);
   }
+  /** 아이디어를 고르면 그대로 결론이 된다. 시험은 결론 화면에서 하고 싶을 때만 (2027-01-02 사용자 결정) */
+  async function end(s: Solution) {
+    setNote("");
+    try {
+      const last = (await api.cardVersions(def.id))[0];
+      const card =
+        last?.solution_ids.length === 1 && last.solution_ids[0] === s.id ? last : await api.saveCard(def.id, { sentence: s.text.slice(0, 200), solution_ids: [s.id], style: { theme: "forest", emoji: "🌱" } });
+      if (picked !== s.id) setDraft(EMPTY_DRAFT);
+      setPicked(s.id);
+      setScreen({ s: "planted", card });
+    } catch (e) {
+      setNote(e instanceof ApiError ? e.message : "저장하지 못했어요. 다시 눌러 주세요.");
+    }
+  }
   const replaceTest = (t: SolutionTest) => setTests((ts) => (ts.some((x) => x.id === t.id) ? ts.map((x) => (x.id === t.id ? t : x)) : [...ts, t]));
   const backToList = (
     <button className="link small" onClick={onBack}>
@@ -310,7 +325,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
               )}
               {solutions.length > 0 && (
                 <button className="link small" onClick={() => setScreen({ s: "pick" })}>
-                  충분해요 → 테스트할 것 고르기
+                  충분해요 → 하나 고르기
                 </button>
               )}
               {open.length > 0 && (
@@ -417,8 +432,9 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
     case "pick":
       return (
         <Focus
-          kicker="아이디어 확인하기 · 고르기"
-          title="먼저 테스트해 볼 아이디어 하나를 고르세요"
+          note={note}
+          kicker="결론 내기 · 고르기"
+          title="어떤 아이디어로 할까요?"
           links={
             <>
               <button className="link small" onClick={() => setScreen({ s: "nuf" })}>
@@ -431,11 +447,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
           {solutions.map((s) => (
             <Choice
               key={s.id}
-              onClick={() => {
-                setPicked(s.id);
-                setDraft(EMPTY_DRAFT);
-                setScreen({ s: "test", sid: s.id, i: 0 });
-              }}
+              onClick={() => end(s)}
             >
               {s.text}
             </Choice>
@@ -804,12 +816,32 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
         </Focus>
       );
 
-    case "planted":
+    case "planted": {
+      const chosen = sol(screen.card.solution_ids[0]);
       return (
-        <Focus kicker="아이디어 확인하기 · 한 문장 카드" title="🌳 정원에 심었어요" links={backToList}>
+        <Focus
+          kicker="결론이 나왔어요"
+          title="🌳 정원에 심었어요"
+          sub={`풀 문제: ${def.hmw_text}`}
+          links={
+            <>
+              <button className="link small" onClick={() => setScreen({ s: "card" })}>
+                문장 다듬기
+              </button>
+              <button className="link small" onClick={() => setScreen({ s: "pick" })}>
+                다른 아이디어로 바꾸기
+              </button>
+              {backToList}
+            </>
+          }
+        >
           <OneLine sentence={screen.card.sentence} style={screen.card.style} />
+          {chosen && !tests.some((t) => t.solution_id === chosen.id) && (
+            <TrialLink key={chosen.id} id={`sol-${chosen.id}`} conclusion={chosen.text} auto load={() => api.solutionTrial(chosen.id)} onStart={() => setScreen({ s: "test", sid: chosen.id, i: 0 })} />
+          )}
         </Focus>
       );
+    }
 
     case "story":
       return <Story def={def} links={<>{toWrite}{backToList}</>} />;

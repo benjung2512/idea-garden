@@ -73,6 +73,11 @@ export interface QuickBranch {
   head: boolean;
   under: number | null;
 }
+/** 정한 결론을 작게 시험해 볼까. why가 비면 권하지 않는다 */
+export interface Trial {
+  why: string;
+  tries: string[];
+}
 /** 짧은 길: 넓히고 좁히며 결론까지. now가 null이면 결론까지 왔다 */
 export interface Quick {
   steps: {

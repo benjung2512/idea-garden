@@ -34,8 +34,8 @@ def same(a: str, b: str) -> bool:
 
 
 def used(q: dict) -> list[str]:
-    """거쳐야 하는 단계. 힘든 점을 모으지 않고 풀 문제를 정했으면 묻지 않는다."""
-    return [s for s in STEPS if s != "pain" or "pain" in q["picks"] or "problem" not in q["picks"]]
+    """거쳐야 하는 단계. 힘든 점을 모으지 않고 풀 문제를 정했으면 묻지 않는다. 작은 시험(next)은 하고 싶을 때만 한다."""
+    return [s for s in STEPS[:-1] if s != "pain" or "pain" in q["picks"] or "problem" not in q["picks"]]
 
 
 def now(q: dict) -> str | None:
@@ -57,7 +57,9 @@ def put(q: dict | None, step: str, text: str) -> dict:
         q["shown"].pop(later, None)
         if later == "ideas":
             q["cards"] = []
-        if later in q["picks"]:
+        if later == "next":  # 결론이 바뀌면 그 결론을 시험하려던 일도 맞지 않는다
+            q["picks"].pop(later, None)
+        elif later in q["picks"]:
             q["picks"][later]["stale"] = True
     return q
 
