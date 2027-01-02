@@ -89,7 +89,7 @@ export default function Notes({ onGrow, onMap }: { onGrow: (idea: Idea) => void;
     })),
     ...missions.map(({ mission: m, idea_text }) => ({
       key: `m${m.id}`,
-      kicker: `현장 미션 · ${idea_text}`,
+      kicker: `${m.kind === "try" ? "먼저 해 볼 일" : "현장 미션"} · ${idea_text}`,
       title: m.text,
       sub: undefined as string | undefined,
       button: "했어요, 결과 적기",

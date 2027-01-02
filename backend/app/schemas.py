@@ -47,6 +47,7 @@ class IdeaOut(BaseModel):
     origin_text: str | None = None  # 떠오른 곳(주제)의 원문
     map_id: int | None = None  # 이 기록을 중심에 둔 마인드맵
     map_branches: int = 0  # 그 맵의 가지 수 (중심 주제는 빼고)
+    quick: bool = False  # 짧은 길로 키우는 주제
     created_at: datetime
 
 
@@ -744,3 +745,38 @@ class ItemStartIn(BaseModel):
 
     to: Literal["discover", "develop"]
     hmw_text: str | None = Field(default=None, max_length=500)
+
+
+# ---------------- 짧은 길 ----------------
+QuickStep = Literal["pain", "problem", "solution", "next"]
+
+
+class QuickOption(BaseModel):
+    text: str
+    why: str = ""
+
+
+class QuickPick(BaseModel):
+    text: str
+    why: str = ""
+    stale: bool = False  # 앞 단계를 바꿔서 그대로 둘지 다시 봐야 한다
+
+
+class QuickStepOut(BaseModel):
+    key: QuickStep
+    pick: QuickPick | None
+    options: list[QuickOption]
+
+
+class QuickOut(BaseModel):
+    """한 주제를 추천에서 골라 끝까지 가는 길. now가 None이면 결론까지 왔다."""
+
+    steps: list[QuickStepOut]
+    now: QuickStep | None
+    auto: bool  # 누르지 않아도 추천을 받아 둬도 되나 (AI에 보내도 된다고 한 글인가)
+    meeting_id: int | None  # 회의에서 온 안건이면 그 회의
+    mission_id: int | None  # 결론까지 왔고 '먼저 해 볼 일'이 아직 남아 있으면
+
+
+class QuickPickIn(BaseModel):
+    text: str = Field(min_length=1, max_length=500)

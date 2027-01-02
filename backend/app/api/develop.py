@@ -42,7 +42,7 @@ def own_solution(db: Session, user: User, solution_id: int) -> Solution:
 
 
 def definition_text(d: ProblemDefinition) -> str:
-    if d.source == "mindmap":  # 정의 단계를 건너뛴 문제: 필요·인사이트 문장이 아니라 마인드맵에서 온 말
+    if d.source in ("mindmap", "quick"):  # 필요·인사이트 문장을 따로 쓰지 않은 문제
         return f"{d.who}의 문제: {d.need}. {d.insight}"
     return f"{d.who}는 {d.need}이 필요하다. 왜냐하면 {d.insight}"
 

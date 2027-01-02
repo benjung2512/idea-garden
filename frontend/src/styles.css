@@ -2169,3 +2169,32 @@ main {
 .meet-now .meet-extra {
   margin-top: 0;
 }
+.meet-fork {
+  margin-top: 0;
+  padding-top: var(--s-4);
+  border-top: 1px solid var(--line);
+}
+.meet-ways {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s-2);
+  margin: var(--s-2) 0;
+}
+.meet-ways .choice {
+  margin: 0;
+}
+.quick-picked .meet-open .small {
+  display: block;
+}
+.quick-kept {
+  margin-bottom: var(--s-3);
+}
+.meet-now .choice.on {
+  border-width: 2px;
+}
+.meet-fork {
+  margin-bottom: var(--s-4);
+}
+.meet-fork p {
+  margin: 0;
+}

@@ -12,7 +12,7 @@ type Screen =
   | { s: "stuck"; q: Question }
   | { s: "offer"; q: Question }
   | { s: "mKind"; q?: Question }
-  | { s: "mNew"; kind: MissionKind; q?: Question }
+  | { s: "mNew"; kind: Exclude<MissionKind, "try">; q?: Question }
   | { s: "mDo"; m: Mission }
   | { s: "cards" }
   | { s: "ready" };
@@ -277,7 +277,7 @@ export default function Discover({
     };
     return (
       <Focus
-        kicker={`현장 미션 · ${k?.emoji ?? ""} ${k?.label ?? ""}`}
+        kicker={k ? `현장 미션 · ${k.emoji} ${k.label}` : "먼저 해 볼 일"}
         title={m.text}
         links={
           <>

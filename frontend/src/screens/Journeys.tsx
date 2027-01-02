@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
-import { api } from "../api";
+import { api, IS_DEMO } from "../api";
 import type { Idea, IdeaMap } from "../types";
+import Quick from "./Quick";
 import Discover from "./Discover";
 import Define from "./Define";
 import Grow, { GardenExtras } from "./Grow";
 import SparkButton from "../components/SparkButton";
 import MapCards, { carried } from "./MapCards";
 import { CARRY_MAX } from "../mapfold";
-import { useSaved } from "../resume";
+import { saveNow, useSaved } from "../resume";
 
 export type JourneyStage = "discover" | "define" | "grow";
 type Stage = JourneyStage;
@@ -24,9 +25,11 @@ export default function Journeys({
   open,
   onOpen,
   onStage,
+  onMeeting,
   memoRev,
 }: {
   open: Idea | null;
+  onMeeting: (id: number) => void;
   onOpen: (idea: Idea | null) => void;
   /** 지금 보고 있는 단계 (위쪽 "떠오른 아이디어 적기"가 출처로 남긴다) */
   onStage: (s: FlowStage | null) => void;
@@ -39,7 +42,7 @@ export default function Journeys({
     if (!open) api.ideas(true).then(setIdeas);
   }, [open]);
 
-  if (open) return <Journey idea={open} onBack={() => onOpen(null)} onStage={onStage} memoRev={memoRev} />;
+  if (open) return <Journey idea={open} onBack={() => onOpen(null)} onStage={onStage} onMeeting={onMeeting} memoRev={memoRev} />;
 
   return (
     <section>
@@ -58,12 +61,43 @@ export default function Journeys({
   );
 }
 
-function Journey({
+function Journey(props: JourneyProps) {
+  const { idea, onBack, onStage, onMeeting } = props;
+  // 새로 시작한 주제는 추천에서 고르는 짧은 길로 연다. 전부터 질문에 답하며 키우던 주제는 그대로 둔다
+  const [way, setWay] = useSaved<"quick" | "long">(`idea-${idea.id}-way`, () => (idea.quick && !IS_DEMO ? "quick" : "long"));
+  if (way === "quick")
+    return (
+      <Quick
+        idea={idea}
+        onBack={onBack}
+        onStage={onStage}
+        onMeeting={onMeeting}
+        onLong={(stage) => {
+          saveNow(`idea-${idea.id}-stage`, stage);
+          setWay("long");
+        }}
+      />
+    );
+  return <Long {...props} onQuick={IS_DEMO ? undefined : () => setWay("quick")} />;
+}
+
+interface JourneyProps {
+  idea: Idea;
+  onBack: () => void;
+  onStage: (s: FlowStage | null) => void;
+  onMeeting: (id: number) => void;
+  memoRev: number;
+}
+
+/** 긴 길: 단계마다 질문에 답하며 직접 적는다 */
+function Long({
   idea,
   onBack,
   onStage,
   memoRev,
+  onQuick,
 }: {
+  onQuick?: () => void;
   idea: Idea;
   onBack: () => void;
   onStage: (s: FlowStage | null) => void;
@@ -94,6 +128,11 @@ function Journey({
         <span className="small muted">키우는 중</span>
         <p>{idea.raw_text}</p>
       </div>
+      {onQuick && (
+        <button className="link small" onClick={onQuick}>
+          추천에서 골라 빠르게 하기
+        </button>
+      )}
       <div className="seg stages">
         {STAGES.map((s) => (
           <button key={s.key} className={stage === s.key ? "on" : ""} onClick={() => (setSorting(false), setStage(s.key))}>

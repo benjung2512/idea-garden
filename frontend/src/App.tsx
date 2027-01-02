@@ -138,7 +138,13 @@ export default function App() {
             }}
           />
         )}
-        {tab === "grow" && <Journeys key={growing?.id ?? 0} open={growing} onOpen={setGrowing} onStage={setStage} memoRev={memoRev} />}
+        {tab === "grow" && <Journeys key={growing?.id ?? 0} open={growing} onOpen={setGrowing} onStage={setStage} memoRev={memoRev}
+            onMeeting={(id) => {
+              setMeetId(id);
+              setTab("meet");
+              window.scrollTo({ top: 0 });
+            }}
+          />}
       </main>
       <nav className="tabs">
         <button

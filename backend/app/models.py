@@ -86,6 +86,8 @@ class Idea(Base):
     origin_stage: Mapped[str | None] = mapped_column(String(20), nullable=True)
     # 회의에서 나온 주제. 여기서 나온 글은 유료 AI(OpenAI)로만 보낸다 (services/questions.py)
     from_meeting: Mapped[bool] = mapped_column(Boolean, default=False)
+    # 짧은 길(단계마다 추천에서 고르기)의 진행. None이면 질문에 답하는 긴 길만 쓴 주제다. 모양은 api/quick.py
+    quick: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -122,7 +124,7 @@ class Mission(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     idea_id: Mapped[int] = mapped_column(ForeignKey("ideas.id", ondelete="CASCADE"), index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
-    kind: Mapped[str] = mapped_column(String(10))  # ask | search | observe
+    kind: Mapped[str] = mapped_column(String(10))  # ask | search | observe | try(짧은 길에서 고른 먼저 해 볼 일)
     text: Mapped[str] = mapped_column(Text)
     question_log_id: Mapped[int | None] = mapped_column(Integer)  # 어떤 질문에서 나왔는지
     status: Mapped[str] = mapped_column(String(10), default="todo")  # todo | done | dropped
@@ -239,7 +241,7 @@ class ProblemDefinition(Base):
     insight: Mapped[str] = mapped_column(Text)
     hmw_text: Mapped[str] = mapped_column(Text)
     version: Mapped[int] = mapped_column(Integer, default=1)
-    # user | ai(초안 그대로) | edited | mindmap(첫 번째 다이아를 건너뛰고 마인드맵에서 바로 옴)
+    # user | ai(초안 그대로) | edited | mindmap(첫 번째 다이아를 건너뛰고 마인드맵에서 바로 옴) | quick(짧은 길에서 고름)
     source: Mapped[str] = mapped_column(String(10), default="user")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 

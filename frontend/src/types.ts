@@ -55,7 +55,19 @@ export interface Idea {
   /** 이 기록을 중심에 둔 마인드맵과 그 가지 수 */
   map_id?: number | null;
   map_branches?: number;
+  /** 단계마다 추천에서 고르는 짧은 길로 키우는 주제인가 */
+  quick?: boolean;
   created_at: string;
+}
+
+export type QuickStep = "pain" | "problem" | "solution" | "next";
+/** 짧은 길: 단계마다 추천에서 하나씩 골라 결론까지. now가 null이면 결론까지 왔다 */
+export interface Quick {
+  steps: { key: QuickStep; pick: { text: string; why: string; stale: boolean } | null; options: { text: string; why: string }[] }[];
+  now: QuickStep | null;
+  auto: boolean;
+  meeting_id: number | null;
+  mission_id: number | null;
 }
 
 export type Stage = "discover" | "define" | "develop" | "deliver";
@@ -174,7 +186,7 @@ export const SCAMPER_KO: Record<string, string> = {
 };
 
 /** Discover 현장 미션: 앱 밖에서 해야 하는 확인 활동 */
-export type MissionKind = "ask" | "search" | "observe";
+export type MissionKind = "ask" | "search" | "observe" | "try";
 export interface Mission {
   id: number;
   idea_id: number;
