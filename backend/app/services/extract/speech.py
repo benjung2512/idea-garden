@@ -16,6 +16,9 @@ RATE = 16_000
 LINE_PAUSE = 0.8  # 초. 이만큼 쉬면 줄을 바꾼다
 PARA_PAUSE = 2.0  # 이만큼 쉬면 문단을 나눈다
 PAD = int(0.2 * RATE)
+# 초. 이만큼 쉬면 끊어서 따로 읽는다. 여러 사람의 말이 한 구간에 섞이면 모델이 말을 통째로 빠뜨려서, 회의에서 말이 바뀌는 짧은 틈도 잡는다.
+# (2027-01-02, 합성 음성 회의 2개: 0.7 → 0.25초로 빠진 글자 16→8%, 11→4%. 강의 10분은 그대로, 문장 중간 마침표와 걸리는 시간도 거의 그대로)
+TURN_PAUSE = 0.25
 MAX_SPAN, MIN_SPAN = 20, 8  # 초. 쉬지 않고 말한 부분은 이 사이에서 가장 조용한 곳을 골라 나눈다
 
 
@@ -82,7 +85,7 @@ def transcribe(path: Path, model_dir: Path, progress: Callable[[float], None] = 
 
     cfg = so.VadModelConfig()
     cfg.silero_vad.model = str(model_dir / "silero_vad.onnx")
-    cfg.silero_vad.min_silence_duration = 0.7  # 더 짧게 끊으면 문장 중간마다 마침표가 찍힌다
+    cfg.silero_vad.min_silence_duration = TURN_PAUSE
     cfg.silero_vad.max_speech_duration = 20  # 길게 이어 말해도 20초쯤에서 끊어 읽는다
     cfg.sample_rate = RATE
     vad = so.VoiceActivityDetector(cfg, buffer_size_in_seconds=180)
