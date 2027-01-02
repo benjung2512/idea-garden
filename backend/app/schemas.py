@@ -620,7 +620,20 @@ class MeetingItemIn(BaseModel):
     text: str = Field(min_length=1, max_length=500)
 
 
+ItemWay = Literal["problem", "ideas", "choose", "info", "talk"]
+
+
+class ItemRoute(BaseModel):
+    """못 정한 것의 상황. 이 값대로 맞는 화면을 바로 연다."""
+
+    way: ItemWay
+    why: str = ""
+    next: str = ""  # ideas면 풀 문제 한 문장, info면 남길 할 일
+    choices: list[str] = []  # choose면 회의에서 나온 선택지
+
+
 class MeetingItemPatch(BaseModel):
+    way: ItemWay | None = None  # AI가 잘못 판단했을 때
     kind: ItemKind | None = None
     text: str | None = Field(default=None, min_length=1, max_length=500)
     status: ItemStatus | None = None
@@ -647,6 +660,7 @@ class MeetingItemOut(BaseModel):
     from_item_id: int | None
     asked: str | None
     options: list[ItemOption]
+    route: ItemRoute | None
 
 
 class TodoIn(BaseModel):

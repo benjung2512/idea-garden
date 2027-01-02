@@ -24,6 +24,7 @@ import type {
   Mindmap,
   MindmapSummary,
   Meeting,
+  ItemWay,
   MeetingItem,
   ItemOption,
   Leftovers,
@@ -200,7 +201,7 @@ export const api = {
   carry: (id: number, b: { item_id: number; to: "decided" | "open" | "closed"; text?: string; match_id?: number }) => req<Meeting>("POST", `/meetings/${id}/carry`, b),
   undoCarry: (itemId: number) => req<Meeting>("DELETE", `/meeting-items/${itemId}/carry`),
   addMeetingItem: (id: number, kind: ItemKind, text: string) => req<Meeting>("POST", `/meetings/${id}/items`, { kind, text }),
-  editMeetingItem: (itemId: number, b: { kind?: ItemKind; text?: string; status?: "new" | "ok" | "dropped" | "checked" | "skipped" }) =>
+  editMeetingItem: (itemId: number, b: { kind?: ItemKind; text?: string; status?: "new" | "ok" | "dropped" | "checked" | "skipped"; way?: ItemWay }) =>
     req<Meeting>("PATCH", `/meeting-items/${itemId}`, b),
   /** 못 정한 것에 고를 수 있는 답 3개. more면 새로 받는다 */
   suggestOptions: (itemId: number, more = false) => req<ItemOption[]>("POST", `/meeting-items/${itemId}/options${more ? "?more=true" : ""}`),

@@ -243,7 +243,7 @@ async def read_items(state: AppState, user_id: int, meeting_id: int, lines: list
         if m is None or m.state != "reading":  # 기다리다 지웠거나 직접 적기로 했다
             return
         for f in service.pick(data or {}, lines, held_on, people):
-            item = MeetingItem(meeting_id=m.id, kind=f.kind, text=f.text, quote=f.quote, who=f.who, due_on=f.due_on, source="ai")
+            item = MeetingItem(meeting_id=m.id, kind=f.kind, text=f.text, quote=f.quote, who=f.who, due_on=f.due_on, route=f.route, source="ai")
             db.add(item)
             if f.kind == "todo":  # 말한 할 일은 바로 목록에 넣고, 틀린 것만 고치거나 지우게 한다
                 item.status = "todo"
@@ -336,7 +336,7 @@ def carry(meeting_id: int, body: CarryIn, db: Session = Depends(get_db), user: U
     else:
         if body.to == "decided" and not text:
             raise HTTPException(400, "어떻게 정했는지 적어 주세요")
-        new = MeetingItem(meeting_id=m.id, kind="open", text=old.text, options=old.options, status="ok", source="carry", from_item_id=old.id)
+        new = MeetingItem(meeting_id=m.id, kind="open", text=old.text, options=old.options, route=old.route, status="ok", source="carry", from_item_id=old.id)
         if body.to == "decided":
             new.kind, new.text, new.asked = "decided", text, old.text
         elif body.to == "closed":
@@ -390,10 +390,14 @@ def edit_item(item_id: int, body: MeetingItemPatch, db: Session = Depends(get_db
         item.text, item.asked = item.asked, None
     if body.text is not None and body.text.strip() and body.text.strip() != item.text:
         item.text, item.source = body.text.strip(), "user"
+        if item.route:  # 글을 고쳤으면 전 글로 지은 문장은 쓰지 않는다
+            item.route = {**item.route, "next": ""}
     if body.kind is not None and body.kind != item.kind:
         item.kind, item.status = body.kind, "ok"
     if body.status is not None:
         item.status = body.status
+    if body.way is not None and body.way != (item.route or {}).get("way"):
+        item.route = {"why": "", "next": "", "choices": [], **(item.route or {}), "way": body.way, "why": "", "next": ""}
     db.commit()
     return meeting_out(db, m)
 

@@ -2169,20 +2169,6 @@ main {
 .meet-now .meet-extra {
   margin-top: 0;
 }
-.meet-fork {
-  margin-top: 0;
-  padding-top: var(--s-4);
-  border-top: 1px solid var(--line);
-}
-.meet-ways {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--s-2);
-  margin: var(--s-2) 0;
-}
-.meet-ways .choice {
-  margin: 0;
-}
 .quick-picked .meet-open .small {
   display: block;
 }
@@ -2194,9 +2180,6 @@ main {
 }
 .meet-fork {
   margin-bottom: var(--s-4);
-}
-.meet-fork p {
-  margin: 0;
 }
 
 /* 짧은 길의 작은 마인드맵: 가운데 주제에서 왼쪽 줄기를 따라 가지가 뻗는다 */
@@ -2301,14 +2284,46 @@ main {
 .quick-done {
   margin-top: var(--s-3);
 }
-.meet-ways .wide {
-  grid-column: 1 / -1;
-}
 .quick-many {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+.meet-undo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  margin: 0 0 var(--s-2);
+}
+.meet-extra .link {
+  display: block;
+}
+.meet-group > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-height: 44px;
+  cursor: pointer;
+  list-style: none;
+}
+.meet-group > summary::-webkit-details-marker {
+  display: none;
+}
+.meet-group > summary::after {
+  content: "▾";
+  color: var(--muted);
+}
+.meet-group[open] > summary::after {
+  content: "▴";
+}
+.meet-group > summary > span:first-child {
+  flex: 1;
+}
+.meet-group > summary strong,
+.meet-group > summary .small {
+  display: block;
 }
 
 /* ---------------- 사방으로 퍼지는 맵 (마인드맵 탭, 짧은 길의 모으는 화면) ---------------- */

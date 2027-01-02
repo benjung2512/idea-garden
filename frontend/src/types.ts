@@ -346,6 +346,8 @@ export interface ItemOption {
   text: string;
   why: string;
 }
+/** 문제를 모름 | 방법이 없음 | 나온 답 가운데 못 고름 | 알아봐야 함 | 사람끼리 더 맞춰야 함 */
+export type ItemWay = "problem" | "ideas" | "choose" | "info" | "talk";
 export interface MeetingItem {
   id: number;
   kind: ItemKind;
@@ -361,6 +363,8 @@ export interface MeetingItem {
   /** 정한 것이면, 정하기 전에 못 정한 것으로 적혀 있던 글 */
   asked: string | null;
   options: ItemOption[];
+  /** 못 정한 것의 상황. 이대로 맞는 화면을 바로 연다. 판단한 적이 없으면 null */
+  route: { way: ItemWay; why: string; next: string; choices: string[] } | null;
 }
 export interface Todo {
   id: number;

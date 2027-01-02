@@ -2,11 +2,20 @@ import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { api, ApiError } from "../api";
 import { Focus, Loading } from "../components/Focus";
 import { loadSaved, saveNow, useSaved } from "../resume";
-import type { Idea, ItemKind, ItemOption, Leftovers, Meeting, MeetingItem, Todo } from "../types";
+import type { Idea, ItemKind, ItemOption, ItemWay, Leftovers, Meeting, MeetingItem, Todo } from "../types";
 
 export const day = (iso: string) => {
   const [, m, d] = iso.split("-").map(Number);
   return `${m}월 ${d}일`;
+};
+
+/** 못 정한 것의 상황마다 갈 곳. 회의를 읽을 때 AI가 판단해 두고, 틀리면 사용자가 "다르게 하기"에서 바꾼다 */
+const WAYS: Record<ItemWay, string> = {
+  problem: "막 적으며 문제부터 찾기",
+  ideas: "아이디어 떠올리기",
+  choose: "답을 놓고 고르기",
+  info: "알아볼 일로 남기기",
+  talk: "다음 회의에서 정하기",
 };
 
 const todoLine = (t: Todo) => [t.text, t.who, t.due_on && `${day(t.due_on)}까지`, t.done_at && "끝냄"].filter(Boolean).join(" · ");
@@ -34,6 +43,7 @@ export default function MeetingView({
   const [asking, setAsking] = useState<Record<number, string>>({}); // 추천: "wait"이면 받는 중, 아니면 실패한 이유
   const [copied, setCopied] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [undo, setUndo] = useState<{ done: string; back: () => Promise<Meeting | void> } | null>(null); // 방금 치운 안건
 
   const [later, setLater] = useSaved<number[]>(`meeting-${id}-later`, []); // 지난번에 남은 것 가운데 넘어간 것
   // AI가 뒤에서 읽는 동안 다 됐는지 묻는다
@@ -62,15 +72,6 @@ export default function MeetingView({
     };
   }, [id]);
 
-  // 지금 볼 것과 그다음 것의 추천은 미리 받아 둔다. 눌러서 기다리지 않게
-  const ahead = m?.state === "ready" && m.items.some((i) => i.source === "ai") && !m.before?.opens.some((x) => !later.includes(x.item.id))
-    ? m.items.filter((i) => i.kind === "open" && (i.status === "new" || i.status === "ok")).slice(0, 2).filter((i) => !i.options.length && !asking[i.id])
-    : [];
-  const aheadKey = ahead.map((i) => i.id).join();
-  useEffect(() => {
-    ahead.forEach((i) => suggest(i));
-  }, [aheadKey]);
-
   /** 서버에 보내고 돌아온 회의로 화면을 바꾼다. 되면 펼친 줄을 접는다. 실패하면 false */
   async function run(send: () => Promise<Meeting | void>): Promise<boolean> {
     if (busy) return false;
@@ -78,6 +79,7 @@ export default function MeetingView({
     setError("");
     try {
       setM((await send()) ?? (await api.meeting(id)));
+      setUndo(null);
       setOpen(null);
       return true;
     } catch (e) {
@@ -172,15 +174,13 @@ export default function MeetingView({
   }
 
   const alive = (kind: ItemKind) => m.items.filter((i) => i.kind === kind && i.status !== "dropped");
-  const withAi = m.items.some((i) => i.source === "ai"); // AI 없이 넣은 회의는 누를 때만 보낸다
-  const undecided = (i: MeetingItem) => ["new", "ok", "skipped"].includes(i.status);
   const opens = [...alive("open"), ...alive("idea")];
   const assumptions = alive("assumption");
   const decided = alive("decided");
   // 지금 볼 것: 지난번에 남은 것 → 못 정한 것 → 확인 안 하고 넘어간 것. 맨 위에 하나만 크게 보여 준다
   const queue: { kind: "left" | "open" | "guess"; why: string; item: MeetingItem }[] = [
     ...(m.before?.opens ?? []).filter((x) => !later.includes(x.item.id)).map((x) => ({ kind: "left" as const, why: "지난번에 못 정했어요. 이번에 정해졌나요?", item: x.item })),
-    ...alive("open").filter((i) => i.status === "new" || i.status === "ok").map((item) => ({ kind: "open" as const, why: "아직 못 정했어요. 하나 골라 보세요.", item })),
+    ...alive("open").filter((i) => i.status === "new" || i.status === "ok").map((item) => ({ kind: "open" as const, why: "아직 못 정했어요.", item })),
     ...assumptions.filter((i) => i.status === "new").map((item) => ({ kind: "guess" as const, why: "확인하지 않고 넘어갔어요. 정말 그런가요?", item })),
   ];
   const now = queue[0];
@@ -219,39 +219,93 @@ export default function MeetingView({
   const text = [`${m.title} (${day(m.held_on)})`, ...parts.map((p) => `[${p.name}]\n${p.lines.map((l) => `- ${l}`).join("\n") || "- 없음"}`)].join("\n\n");
   const state = { skipped: "다음 회의에서 정하기", growing: "키우는 중", todo: "할 일로 남김", settled: "다음 회의에서 정함", carried: "다음 회의로 넘김", closed: "필요 없어짐" } as Record<string, string>;
 
-  /** 못 정한 것 하나에 할 수 있는 일 */
-  const openBody = (i: MeetingItem) => (
-    <>
-      <Quote item={i} />
-      {undecided(i) && (
-        <Options
-          item={i}
-          busy={busy}
-          asking={asking[i.id]}
-          onAsk={() => suggest(i, i.options.length > 0)}
-          onPick={(o) => run(() => (o.kind === "decide" ? api.editMeetingItem(i.id, { kind: "decided", text: o.text }) : api.addTodo(m.id, { text: o.text, item_id: i.id })))}
-        />
-      )}
-      {i.idea_id ? (
-        <button className="primary wide" disabled={busy} onClick={() => start(i, "discover")}>
-          이어서 키우기
-        </button>
-      ) : (
-        <Fork
-          item={i}
-          busy={busy}
-          onGo={(to, problem) => start(i, to, problem)}
-          onTodo={() => run(() => api.addTodo(m.id, { text: `정하기: ${i.text}`, item_id: i.id }))}
-          onNext={() => run(() => api.editMeetingItem(i.id, { status: "skipped" }))}
-        />
-      )}
-      <Add label="직접 적기" button="정했어요" busy={busy} onAdd={(t) => run(() => api.editMeetingItem(i.id, { kind: "decided", text: t }))} />
-      <details className="meet-extra">
-        <summary className="small">안건 고치기</summary>
-        {itemEdit(i)}
-      </details>
-    </>
-  );
+  /** 안건을 치우거나 정한다. 잘못 눌렀으면 되돌릴 수 있게 남긴다 */
+  const settle = async (done: string, send: () => Promise<Meeting>, back: () => Promise<Meeting | void>) => {
+    if (await run(send)) setUndo({ done, back });
+  };
+  const decide = (i: MeetingItem, text: string) =>
+    settle("정한 것에 넣었어요.", () => api.editMeetingItem(i.id, { kind: "decided", text }), () => api.editMeetingItem(i.id, { kind: "open" }));
+  const toTodo = (i: MeetingItem, text: string) =>
+    settle("할 일로 옮겼어요.", () => api.addTodo(m.id, { text, item_id: i.id }), async () => {
+      const t = (await api.meeting(m.id)).todos.find((x) => x.item_id === i.id);
+      if (t) await api.deleteTodo(t.id);
+    });
+  const toNext = (i: MeetingItem) =>
+    settle("다음 회의에서 정하기로 했어요.", () => api.editMeetingItem(i.id, { status: "skipped" }), () => api.editMeetingItem(i.id, { status: "ok" }));
+
+  /** 못 정한 것 하나. 회의를 읽을 때 판단한 상황에 맞는 일 하나만 크게 보여 준다 */
+  const openBody = (i: MeetingItem) => {
+    const r = i.route ?? { way: "ideas" as const, why: "", next: "", choices: [] };
+    const go = (way: ItemWay) => start(i, way === "problem" ? "discover" : "develop", way === "problem" ? undefined : r.next || i.text);
+    const main = (label: string, act: () => void) => (
+      <button className="primary wide" disabled={busy} onClick={act}>
+        {label}
+      </button>
+    );
+    const todo = r.next || `알아보기: ${i.text}`;
+    return (
+      <>
+        {r.why && <p className="small muted meet-why">{r.why}</p>}
+        <Quote item={i} />
+        {i.idea_id ? (
+          main("이어서 키우기", () => start(i, "discover"))
+        ) : r.way === "choose" ? (
+          <div className="meet-options">
+            {r.choices.length > 0 && <p className="small muted">회의에서 나온 답이에요. 하나 고르면 정한 것에 들어가요.</p>}
+            {r.choices.map((c) => (
+              <button key={c} className="choice" disabled={busy} onClick={() => decide(i, c)}>
+                <span>{c}</span>
+              </button>
+            ))}
+          </div>
+        ) : r.way === "info" ? (
+          <>
+            <p>알아봐야 정할 수 있는 안건이에요.</p>
+            {i.status === "todo" ? <p className="small muted">할 일에 들어 있어요.</p> : main(`할 일로 남기기: ${todo}`, () => toTodo(i, todo))}
+          </>
+        ) : r.way === "talk" ? (
+          <>
+            <p>사람끼리 더 이야기해야 하는 안건이에요.</p>
+            {i.status === "skipped" ? <p className="small muted">다음 회의에서 정하기로 했어요.</p> : main("다음 회의에서 정하기", () => toNext(i))}
+          </>
+        ) : (
+          main(WAYS[r.way], () => go(r.way))
+        )}
+        {r.way === "choose" && !i.idea_id && (
+          <Options
+            item={i}
+            busy={busy}
+            asking={asking[i.id]}
+            onAsk={() => suggest(i, i.options.length > 0)}
+            onPick={(o) => (o.kind === "decide" ? decide(i, o.text) : toTodo(i, o.text))}
+          />
+        )}
+        <Add label={r.way === "choose" ? "다른 답 직접 적기" : "이미 답이 있으면 적기"} button="정했어요" busy={busy} onAdd={(t) => decide(i, t).then(() => true)} />
+        <details className="meet-extra">
+          <summary className="small">다르게 하기</summary>
+          {!i.idea_id &&
+            (Object.keys(WAYS) as ItemWay[])
+              .filter((w) => w !== r.way)
+              .map((w) => (
+                <button
+                  key={w}
+                  className="link small"
+                  disabled={busy}
+                  onClick={async () => {
+                    if (w === "info") return toTodo(i, `알아보기: ${i.text}`);
+                    if (w === "talk") return toNext(i);
+                    if (w !== "choose") return go(w);
+                    if ((await run(() => api.editMeetingItem(i.id, { way: w }))) && !i.options.length) suggest(i);
+                  }}
+                >
+                  {WAYS[w]}
+                </button>
+              ))}
+          {itemEdit(i)}
+        </details>
+      </>
+    );
+  };
   /** 확인 안 하고 넘어간 것 하나에 할 수 있는 일 */
   const guessBody = (i: MeetingItem) => (
     <>
@@ -275,6 +329,14 @@ export default function MeetingView({
       <p className="meet-head small muted">
         {day(m.held_on)} · {m.title}
       </p>
+      {undo && (
+        <p className="meet-undo small" role="status">
+          {undo.done}
+          <button className="link small" disabled={busy} onClick={() => run(undo.back)}>
+            되돌리기
+          </button>
+        </p>
+      )}
       {now ? (
         <div className="meet-now" aria-live="polite">
           <p className="meet-badge">지금 볼 것 {queue.length}개</p>
@@ -283,7 +345,7 @@ export default function MeetingView({
           {/* 쓰다 만 글이 다음 안건으로 따라가지 않게 */}
           <Fragment key={now.item.id}>{now.kind === "left" ? <LeftBody m={m} item={now.item} busy={busy} run={run} /> : now.kind === "open" ? openBody(now.item) : guessBody(now.item)}</Fragment>
           {open === null && problem}
-          <button className="link small" disabled={busy} onClick={() => (now.kind === "left" ? setLater([...later, now.item.id]) : run(() => api.editMeetingItem(now.item.id, { status: "skipped" })))}>
+          <button className="link small" disabled={busy} onClick={() => (now.kind === "left" ? setLater([...later, now.item.id]) : now.kind === "open" ? toNext(now.item) : run(() => api.editMeetingItem(now.item.id, { status: "skipped" })))}>
             넘어가기
           </button>
         </div>
@@ -336,10 +398,6 @@ export default function MeetingView({
             <Row
               key={i.id}
               {...row(`i${i.id}`)}
-              onToggle={() => {
-                row(`i${i.id}`).onToggle();
-                if (open !== `i${i.id}` && withAi && undecided(i) && !i.options.length) suggest(i);
-              }}
               text={i.text}
               hint={[i.kind === "idea" && "더 볼 아이디어", state[i.status]].filter(Boolean).join(" · ")}
             >
@@ -523,75 +581,6 @@ function Options({ item, busy, asking, onAsk, onPick }: { item: MeetingItem; bus
       <button className="link small" disabled={busy} onClick={onAsk}>
         {item.options.length ? "다른 추천 보기" : "AI 추천 받기"}
       </button>
-    </div>
-  );
-}
-
-/** 안건의 갈림길: 문제가 흐리면 문제 찾기부터, 분명하면 아이디어부터, 더 생각할 안건이 아니면 할 일이나 다음 회의로. 어느 쪽인지는 사용자가 고른다 */
-function Fork({
-  item,
-  busy,
-  onGo,
-  onTodo,
-  onNext,
-}: {
-  item: MeetingItem;
-  busy: boolean;
-  onGo: (to: "discover" | "develop", problem?: string) => void;
-  onTodo: () => void;
-  onNext: () => void;
-}) {
-  const [way, setWay] = useState<"clear" | "enough" | null>(null);
-  const [problem, setProblem] = useState(item.text);
-  const toggle = (w: "clear" | "enough") => setWay(way === w ? null : w);
-  return (
-    <div className="meet-fork" role="group" aria-label="더 생각하기">
-      <p>
-        <b>더 생각해 볼까요? 지금 문제가 분명한가요?</b>
-      </p>
-      <div className="meet-ways">
-        <button className="choice" disabled={busy} onClick={() => onGo("discover")}>
-          <span>아직 흐려요</span>
-          <span className="choice-hint">막 적으면서 문제부터 찾아요</span>
-        </button>
-        <button className={`choice${way === "clear" ? " on" : ""}`} aria-expanded={way === "clear"} disabled={busy} onClick={() => toggle("clear")}>
-          <span>분명해요</span>
-          <span className="choice-hint">바로 아이디어를 떠올려요</span>
-        </button>
-        <button className={`choice wide${way === "enough" ? " on" : ""}`} aria-expanded={way === "enough"} disabled={busy} onClick={() => toggle("enough")}>
-          <span>더 생각할 필요 없어요</span>
-          <span className="choice-hint">할 일이나 다음 회의 안건으로 넘겨요</span>
-        </button>
-      </div>
-      {way === "enough" && (
-        <div className="meet-pick">
-          {item.status !== "todo" && (
-            <button className="primary" disabled={busy} onClick={onTodo}>
-              할 일로 남기기
-            </button>
-          )}
-          <button className="ghost" disabled={busy} onClick={onNext}>
-            다음 회의에서 정하기
-          </button>
-        </div>
-      )}
-      {way === "clear" && (
-        <form
-          className="meet-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (problem.trim()) onGo("develop", problem.trim());
-          }}
-        >
-          <label className="small" htmlFor={`problem-${item.id}`}>
-            풀 문제가 이게 맞나요? 고쳐도 돼요.
-          </label>
-          <textarea id={`problem-${item.id}`} rows={2} maxLength={500} value={problem} onChange={(e) => setProblem(e.target.value)} />
-          <button className="primary wide" disabled={busy || !problem.trim()}>
-            아이디어 떠올리러 가기
-          </button>
-        </form>
-      )}
     </div>
   );
 }

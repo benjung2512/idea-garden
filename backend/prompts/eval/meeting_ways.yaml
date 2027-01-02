@@ -1,0 +1,10 @@
+# 시험 회의(20분, 지어낸 대화)에서 못 정한 것 다섯 가지의 상황. scripts/check_ways.py가 쓴다.
+# 사람마다 다르게 볼 수 있는 것은 받아들일 답을 더 적었다. 앞의 것이 가장 맞는 답이다. (2027-01-02 Claude가 대본을 읽고 적음)
+held_on: "2026-12-31"
+people: [지호, 서연, 민재, 하은]
+open:
+  - {name: 알림 시간, words: [알림], ways: [choose]}
+  - {name: 메모 묶기, words: [묶], ways: [choose]}
+  - {name: 로그인 시점, words: [로그인], ways: [choose, info]}
+  - {name: 요금 방식, words: [요금], ways: [choose, info]}
+  - {name: 앱 이름, words: [이름], ways: [ideas, choose]}

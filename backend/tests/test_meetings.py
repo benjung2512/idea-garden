@@ -337,3 +337,37 @@ async def test_meeting_calls_think_less_and_wait_longer(settings):
     await llm.generate(PROMPT, "cheap")
     assert seen == [("low", 90), (None, None)]
     assert PROMPT.effort is None
+
+
+def test_open_items_know_where_to_go(client, auth):
+    talk = "민지: 알림은 아침 아니면 밤?\n준호: 가격은 얼마로 하지?\n민지: 뭔가 답답한데 왜 그럴까?\n준호: 홍보는 어떻게 하지?\n민지: 학교 허락은 누가 받지?"
+    m = make(client, auth, text=talk).json()
+    ways = {i["text"].split(": ")[1].split()[0]: i["route"] for i in of(m, "open")}
+    assert {k: v["way"] for k, v in ways.items()} == {"알림은": "choose", "가격은": "info", "뭔가": "problem", "홍보는": "ideas", "학교": "talk"}
+    assert len(ways["알림은"]["choices"]) == 2 and ways["가격은"]["next"]
+    item = next(i for i in of(m, "open") if i["route"]["way"] == "ideas")
+    url = f"/api/meeting-items/{item['id']}"
+    now = client.patch(url, json={"way": "choose"}, headers=auth).json()
+    got = next(i for i in now["items"] if i["id"] == item["id"])
+    assert got["route"]["way"] == "choose" and got["status"] == item["status"]
+    assert client.patch(url, json={"way": "없는 곳"}, headers=auth).status_code == 422
+    # 직접 적은 안건은 판단한 적이 없다
+    m = client.post(f"/api/meetings/{m['id']}/items", json={"kind": "open", "text": "이름은?"}, headers=auth).json()
+    assert of(m, "open")[-1]["route"] is None
+
+
+def test_route_uses_only_what_was_said():
+    lines = ["지호: 알림은 아침에 보내자.", "하은: 저는 밤이 좋아요."]
+    r = service.route({"way": "choose", "why": "갈렸어요", "choices": ["알림은 아침에 보낸다", "알림은 밤에 보낸다", "이메일로 대신한다", 3], "next": "x"}, lines)
+    assert r == {"way": "choose", "why": "갈렸어요", "choices": ["알림은 아침에 보낸다", "알림은 밤에 보낸다"], "next": ""}
+    assert service.route({"way": "choose", "choices": ["알림은 아침에 보낸다"]}, lines)["way"] == service.UNSURE  # 고를 것이 없다
+    assert service.route({}, lines)["way"] == service.route({"way": "몰라"}, lines)["way"] == service.UNSURE
+
+
+def test_way_checker_reads_script_and_grades():
+    from scripts.check_ways import grade, script
+
+    assert script("[못 정한 것]\n- 알림 (08:52)\n[대본]\n00:01 지호: 시작할게요.\n") == ["지호: 시작할게요."]
+    found = [service.Found("open", "알림 시간", "", route={"way": "talk"}), service.Found("open", "앱 이름", "", route={"way": "ideas"})]
+    answers = [{"name": n, "words": [w], "ways": ["ideas"]} for n, w in (("가", "알림"), ("나", "이름"), ("다", "요금"))]
+    assert [r[2] for r in grade(found, answers)] == ["틀림", "맞음", "못 찾음"]

@@ -13,6 +13,10 @@ from app.services.mindmap.words import split_spoken
 KINDS = ("decided", "open", "assumption", "todo", "idea")
 MOST = {"assumption": 3}  # 한 번에 물어볼 가정은 적게
 MOST_EACH = 15
+# 못 정한 것의 상황: 무엇이 문제인지 모름 | 방법이 없음 | 나온 것 가운데 못 고름 | 알아봐야 정할 수 있음 | 사람끼리 더 맞춰야 함
+WAYS = ("problem", "ideas", "choose", "info", "talk")
+UNSURE = "ideas"  # 애매하면: 안건을 그대로 풀 문제로 두고 바로 적을 수 있고, 거기서 문제부터 다시 찾을 수도 있다
+CHOICES_MAX = 5
 QUOTE_LINES = 3
 QUOTE_MAX = 400
 TEXT_MAX = 200
@@ -28,6 +32,28 @@ class Found:
     quote: str
     who: str | None = None
     due_on: date | None = None
+    route: dict | None = None
+
+
+def route(item: dict, lines: list[str]) -> dict:
+    """AI가 판단한 상황. 회의 낱말이 하나도 없는 선택지는 버리고, 고를 것이 둘이 안 되면 고르기로 보내지 않는다."""
+    def line(v, most: int) -> str:
+        return " ".join(v.split())[:most] if isinstance(v, str) else ""
+
+    whole = re.sub(r"\W", "", " ".join(lines))
+    choices: list[str] = []
+    for c in item.get("choices") if isinstance(item.get("choices"), list) else []:
+        text = line(c, TEXT_MAX)
+        words = [w[:2] for w in re.findall(r"\w{2,}", text)]
+        if words and any(w in whole for w in words) and text not in choices:
+            choices.append(text)
+    way = item.get("way")
+    if way not in WAYS or (way == "choose" and len(choices) < 2):
+        return {"way": UNSURE, "why": "", "next": "", "choices": []}
+    return {
+        "way": way, "why": line(item.get("why"), 60), "next": line(item.get("next"), TEXT_MAX) if way in ("ideas", "info") else "",
+        "choices": choices[:CHOICES_MAX] if way == "choose" else [],
+    }
 
 
 def to_lines(text: str) -> list[str]:
@@ -86,6 +112,8 @@ def pick(data: dict, lines: list[str], held_on: date, people: list[str]) -> list
         found = Found(kind, text, quote)
         if kind == "todo":
             found.who, found.due_on = _who(item.get("who"), quote, people), _due(item.get("due_on"), quote, held_on)
+        if kind == "open":
+            found.route = route(item, lines)
         out.append(found)
     return out
 
