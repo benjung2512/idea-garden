@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, IS_DEMO } from "../api";
+import { api, ApiError, IS_DEMO } from "../api";
 import type { Idea, IdeaMap } from "../types";
 import Quick from "./Quick";
 import Discover from "./Discover";
@@ -81,7 +81,7 @@ function Journey(props: JourneyProps) {
         }}
       />
     );
-  return <Long {...props} onQuick={IS_DEMO ? undefined : () => setWay("quick")} />;
+  return <Long {...props} onQuick={IS_DEMO || (idea.from_item && !idea.quick) ? undefined : () => setWay("quick")} />;
 }
 
 interface JourneyProps {
@@ -100,8 +100,10 @@ function Long({
   onStage,
   memoRev,
   onQuick,
+  onMeeting,
 }: {
   onQuick?: () => void;
+  onMeeting: (id: number) => void;
   idea: Idea;
   onBack: () => void;
   onStage: (s: FlowStage | null) => void;
@@ -118,6 +120,19 @@ function Long({
   useEffect(() => {
     api.ideaMap(idea.id).then(setFrom, () => setFrom(null));
   }, [idea.id, mapRev]);
+  const [error, setError] = useState("");
+  /** 회의 안건의 문제를 정했으면 그 안건의 아이디어 화면으로 돌아간다 */
+  async function toIdeas() {
+    if (!idea.from_item) return setStage("grow");
+    setError("");
+    try {
+      const m = await api.problemFound(idea.from_item);
+      saveNow(`meeting-${m.id}-board`, { item: idea.from_item, way: "ideas" });
+      onMeeting(m.id);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "연결이 끊겼어요. 다시 눌러 주세요.");
+    }
+  }
   const count = from ? carried(from).length : 0;
   useEffect(() => {
     onStage(stage === "grow" ? growStep : stage);
@@ -138,7 +153,7 @@ function Long({
         </button>
       )}
       <div className="seg stages">
-        {STAGES.map((s) => (
+        {STAGES.filter((s) => !idea.from_item || s.key !== "grow").map((s) => (
           <button key={s.key} className={stage === s.key ? "on" : ""} onClick={() => (setSorting(false), setStage(s.key))}>
             {s.label}
           </button>
@@ -161,7 +176,12 @@ function Long({
         />
       )}
       {!sorting && stage === "discover" && <Discover idea={idea} fromMap={from === undefined ? null : count} memoRev={memoRev} onNext={() => setStage("define")} />}
-      {!sorting && stage === "define" && <Define idea={idea} memoRev={memoRev} onGoGrow={() => setStage("grow")} />}
+      {!sorting && stage === "define" && <Define idea={idea} memoRev={memoRev} onGoGrow={toIdeas} />}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
       {!sorting && stage === "grow" && <Grow ideaId={idea.id} nav={{ onGoStage: setStage, onStep: setGrowStep }} />}
     </section>
   );

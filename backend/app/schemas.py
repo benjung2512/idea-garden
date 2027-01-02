@@ -48,6 +48,7 @@ class IdeaOut(BaseModel):
     map_id: int | None = None  # 이 기록을 중심에 둔 마인드맵
     map_branches: int = 0  # 그 맵의 가지 수 (중심 주제는 빼고)
     quick: bool = False  # 짧은 길로 키우는 주제
+    from_item: int | None = None  # 문제가 흐린 회의 안건에서 왔으면 그 안건. 문제를 정하면 거기로 돌아간다
     created_at: datetime
 
 
@@ -621,6 +622,7 @@ class MeetingItemIn(BaseModel):
 
 
 ItemWay = Literal["problem", "ideas", "choose", "info", "talk"]
+BoardWay = Literal["ideas", "choose", "info", "talk"]  # 문제가 흐린 안건은 공간 대신 더블 다이아몬드의 발견 질문으로 간다
 
 
 class ItemRoute(BaseModel):

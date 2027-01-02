@@ -3,18 +3,18 @@ import { api, ApiError } from "../api";
 import { Loading } from "../components/Focus";
 import SpreadMap from "../components/SpreadMap";
 import { useSaved } from "../resume";
-import type { Board as Space, BoardNote, BoardSide, ItemWay, Meeting, MeetingItem, Stuck } from "../types";
+import type { Board as Space, BoardNote, BoardSide, BoardWay, Meeting, MeetingItem, Stuck } from "../types";
 
 /** 유형마다 화면에 보이는 글은 모두 여기서 바꾼다 */
-const SPACE: Record<ItemWay, { name: string; act: string; write: string; end: string; done: string }> = {
-  problem: { name: "문제부터 찾기", act: "문제부터 찾기", write: "겪은 일이나 걸리는 점 적기", end: "풀고 싶은 문제", done: "이 문제로 아이디어 떠올리기" },
+const SPACE: Record<BoardWay, { name: string; act: string; write: string; end: string; done: string }> = {
   ideas: { name: "아이디어 떠올리기", act: "아이디어 떠올리기", write: "해 볼 만한 것 적기", end: "해 볼 아이디어", done: "이렇게 정하기" },
   choose: { name: "비교해서 고르기", act: "비교해서 고르기", write: "", end: "고른 것과 이유", done: "이렇게 정하기" },
   info: { name: "알아보기", act: "알아보고 적기", write: "찾은 내용이나 링크, 내 생각 적기", end: "알아낸 것", done: "다음 회의에 남기기" },
   talk: { name: "내 의견 정리하기", act: "내 의견 정리하기", write: "", end: "다음 회의에서 할 말", done: "다음 회의에 남기기" },
 };
-export const boardAct = (way: ItemWay) => SPACE[way].act;
-export const boardEnd = (way: ItemWay) => SPACE[way].end;
+export const boardAct = (way: BoardWay) => SPACE[way].act;
+/** 남긴 한 줄의 이름 */
+export const endOf = (i: MeetingItem) => (i.route && i.route.way !== "problem" ? SPACE[i.route.way] : SPACE.ideas).end;
 
 const OPINION: { side: BoardSide; name: string }[] = [
   { side: "mine", name: "내 생각" },
@@ -37,7 +37,7 @@ const host = (url: string) => {
 const failed = (e: unknown, else_: string) => (e instanceof ApiError ? e.message : else_);
 
 /** 안건 하나를 펼치는 공간. 직접 적는 것이 먼저고, AI는 "막혔어요"를 누르거나 한 줄로 남길 때만 나선다. */
-export default function Board({ item, way, onBack, onDone }: { item: MeetingItem; way: ItemWay; onBack: () => void; onDone: (m: Meeting) => void }) {
+export default function Board({ item, way, onBack, onDone }: { item: MeetingItem; way: BoardWay; onBack: () => void; onDone: (m: Meeting) => void }) {
   const t = SPACE[way];
   const [space, setSpace] = useState<Space | null>(null);
   const [notes, setNotes] = useState<BoardNote[]>([]);

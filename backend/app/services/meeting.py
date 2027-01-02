@@ -250,9 +250,9 @@ def said(quote: str | None, text: str) -> list[str]:
 
 # ---------------- 안건 하나를 펼치고 추려 한 줄로 남기는 공간 ----------------
 # 쓸 수 있는 칸. 마인드맵은 칸이 하나(""), 비교는 답마다 좋은 점과 걱정되는 점, 의견은 네 칸
-SIDES = {"problem": ("",), "ideas": ("",), "info": ("",), "choose": ("choice", "good", "worry"), "talk": ("mine", "why", "other", "give")}
+SIDES = {"ideas": ("",), "info": ("",), "choose": ("choice", "good", "worry"), "talk": ("mine", "why", "other", "give")}
 SIDE_KO = {"choice": "답", "good": "좋은 점", "worry": "걱정되는 점", "mine": "내 생각", "why": "그렇게 생각하는 이유", "other": "상대가 걱정하는 점", "give": "양보할 수 있는 점"}
-ENDS = {"problem": "풀고 싶은 문제", "ideas": "해 볼 아이디어", "choose": "고른 것과 이유", "info": "알아낸 것", "talk": "다음 회의에서 할 말"}
+ENDS = {"ideas": "해 볼 아이디어", "choose": "고른 것과 이유", "info": "알아낸 것", "talk": "다음 회의에서 할 말"}
 NOTES_MAX = 80
 
 

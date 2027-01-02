@@ -1,9 +1,9 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, ApiError } from "../api";
-import Board, { boardAct, boardEnd } from "./Board";
+import Board, { boardAct, endOf } from "./Board";
 import { Focus, Loading } from "../components/Focus";
 import { loadSaved, saveNow, useSaved } from "../resume";
-import type { Idea, ItemKind, ItemWay, Leftovers, Meeting, MeetingItem, Todo } from "../types";
+import type { Idea, ItemKind, BoardWay, ItemWay, Leftovers, Meeting, MeetingItem, Todo } from "../types";
 
 export const day = (iso: string) => {
   const [, m, d] = iso.split("-").map(Number);
@@ -12,6 +12,7 @@ export const day = (iso: string) => {
 
 /** 못 정한 것의 상황마다 갈 곳. 회의를 읽을 때 AI가 판단해 두고, 틀리면 사용자가 "다르게 하기"에서 바꾼다 */
 /** 못 정한 것의 유형 이름. 버튼과 화면 글은 Board.tsx의 SPACE에 있다 */
+const FIND = "문제부터 찾기";
 const WAYS: Record<ItemWay, string> = {
   problem: "무엇이 문제인지 흐려요",
   ideas: "아이디어가 필요해요",
@@ -75,7 +76,7 @@ export default function MeetingView({
   }, [id]);
 
   // 예전에 정리했거나 직접 적은 안건은 열 때 한 번에 판단한다
-  const [board, setBoard] = useSaved<{ item: number; way: ItemWay } | null>(`meeting-${id}-board`, null); // 찾으러 나갔다 와도 펼치던 안건으로 돌아온다
+  const [board, setBoard] = useSaved<{ item: number; way: BoardWay } | null>(`meeting-${id}-board`, null); // 찾으러 나갔다 와도 펼치던 안건으로 돌아온다
   useEffect(() => {
     saveNow("board-open", board ? id : undefined);
     return () => saveNow("board-open", undefined);
@@ -173,7 +174,7 @@ export default function MeetingView({
     );
   }
 
-  /** 전부터 키우기로 보낸 안건은 그 주제를 연다 */
+  /** 문제가 흐린 안건은 첫 번째 다이아의 질문으로. 키우던 안건은 그 주제를 연다 */
   async function start(i: MeetingItem) {
     let idea: Idea | null = null;
     await run(async () => void (idea = (await api.startMeetingItem(i.id, { to: "discover" })).idea));
@@ -191,8 +192,6 @@ export default function MeetingView({
         onDone={(x) => {
           setM(x);
           window.scrollTo({ top: 0 });
-          setUndo(null);
-          if (board.way === "problem") return setBoard({ item: board.item, way: "ideas" }); // 문제를 정했으면 같은 화면에서 이어 펼친다
           setBoard(null);
           setOpen(null);
           const made = board.way === "ideas" || board.way === "choose";
@@ -243,7 +242,7 @@ export default function MeetingView({
 
   const parts = [
     { name: "정한 것", lines: decided.map((i) => i.text) },
-    { name: "못 정한 것", lines: alive("open").map((i) => i.text + (i.line ? ` (${boardEnd(wayOf(i))}: ${i.line})` : "")) },
+    { name: "못 정한 것", lines: alive("open").map((i) => i.text + (i.line ? ` (${endOf(i)}: ${i.line})` : "")) },
     { name: "할 일", lines: m.todos.map(todoLine) },
     ...(late.length ? [{ name: "지난번부터 남은 할 일", lines: late.map(todoLine) }] : []),
   ];
@@ -270,7 +269,7 @@ export default function MeetingView({
     const was = wayOf(i);
     const to = otherOf(i);
     return settle(
-      `"${boardAct(to)}"로 바꿨어요.`,
+      `"${to === "problem" ? FIND : boardAct(to)}"로 바꿨어요.`,
       () => api.editMeetingItem(i.id, { way: to }),
       () => api.editMeetingItem(i.id, { way: was }),
     );
@@ -290,17 +289,17 @@ export default function MeetingView({
         {r?.why && <p className="small muted">{r.why}</p>}
         {i.line && (
           <p>
-            <span className="small muted">{boardEnd(way)}</span>
+            <span className="small muted">{endOf(i)}</span>
             <br />
             {i.line}
           </p>
         )}
-        <button className="primary wide" disabled={busy} onClick={() => (i.idea_id ? start(i) : setBoard({ item: i.id, way }))}>
-          {i.idea_id ? "이어서 키우기" : boardAct(way)}
+        <button className="primary wide" disabled={busy} onClick={() => (i.idea_id || way === "problem" ? start(i) : setBoard({ item: i.id, way }))}>
+          {way === "problem" ? (i.idea_id ? "문제 이어서 찾기" : FIND) : i.idea_id ? "이어서 키우기" : boardAct(way)}
         </button>
         <Rest
           lead={
-            !i.idea_id && (
+            (!i.idea_id || way === "problem") && (
               <button className="link small" disabled={busy} onClick={() => swap(i)}>
                 이게 아니에요
               </button>
@@ -649,13 +648,12 @@ function Edit({ text: was, busy, onSave, onDrop }: { text: string; busy: boolean
 /** 지난번에 못 정한 것 하나에 답하기 */
 function LeftBody({ m, item: i, busy, run, onLater }: { m: Meeting; item: MeetingItem; busy: boolean; run: Run; onLater?: () => void }) {
   const [settled, setSettled] = useState(false);
-  const way = wayOf(i);
   const found = m.items.filter((i) => i.kind === "decided" && i.status !== "dropped" && !i.from_item_id);
   return (
     <>
       {i.line && (
         <p>
-          <span className="small muted">{boardEnd(way)}</span>
+          <span className="small muted">{endOf(i)}</span>
           <br />
           {i.line}
         </p>

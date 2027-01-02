@@ -18,20 +18,20 @@ from app.api.discover import idea_out
 from app.core.db import get_db
 from app.core.security import current_user
 from app.deps import AppState
-from app.models import Idea, Meeting, MeetingItem, Mindmap, MindmapNode, Todo, User, utcnow
+from app.models import Cluster, Idea, Meeting, MeetingItem, Mindmap, MindmapNode, ProblemDefinition, Todo, User, utcnow
 from app.schemas import (
     NODE_TEXT_MAX,
     AiBudget,
     AnsweredOut,
     BoardIn,
     BoardOut,
+    BoardWay,
     CarryIn,
     ItemStartIn,
     ItemOption,
     ItemRoute,
     LeftItemOut,
     LeftoversOut,
-    ItemWay,
     LineIn,
     LineOut,
     MeetingIn,
@@ -125,11 +125,14 @@ def to_judge(m: Meeting) -> list[MeetingItem]:
 
 
 def take_back(db: Session, item: MeetingItem) -> None:
-    """할 일이나 다음 회의로 보낸 안건을 다시 꺼낸다."""
+    """할 일이나 다음 회의, 키우기로 보낸 안건을 다시 꺼낸다."""
     if item.status == "todo":
         for t in db.scalars(select(Todo).where(Todo.item_id == item.id)):
             db.delete(t)
-    if item.status in ("todo", "skipped"):
+    if item.status == "growing":  # 주제는 키우기에 남고, 다시 찾으러 가면 이어진다
+        item.board = {**(item.board or {}), "problem": {"idea": item.idea_id}}
+        item.idea_id = None
+    if item.status in ("todo", "skipped", "growing"):
         item.status = "ok"
 
 
@@ -538,14 +541,14 @@ def keep_board(item: MeetingItem, way: str, **change) -> None:
 
 
 @router.get("/meeting-items/{item_id}/board/{way}", response_model=BoardOut)
-def read_board(item_id: int, way: ItemWay, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def read_board(item_id: int, way: BoardWay, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """처음 열면 회의에서 나온 말이 놓여 있다. AI는 부르지 않는다."""
     _, item = open_item(db, user, item_id)
     return BoardOut(centre=service.centre(item.text, item.route, way), **board_of(item, way))
 
 
 @router.put("/meeting-items/{item_id}/board/{way}", status_code=204)
-def save_board(item_id: int, way: ItemWay, body: BoardIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def save_board(item_id: int, way: BoardWay, body: BoardIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     _, item = open_item(db, user, item_id)
     notes = [n.model_dump() for n in body.notes]
     if service.wrong(way, notes):
@@ -578,7 +581,7 @@ async def ask_board(db: Session, state: AppState, user: User, m: Meeting, item: 
 
 @router.post("/meeting-items/{item_id}/board/{way}/stuck", response_model=StuckOut)
 async def stuck(
-    item_id: int, way: ItemWay, body: StuckIn, db: Session = Depends(get_db), user: User = Depends(current_user), state: AppState = Depends(get_state),
+    item_id: int, way: BoardWay, body: StuckIn, db: Session = Depends(get_db), user: User = Depends(current_user), state: AppState = Depends(get_state),
 ):
     """"막혔어요"를 눌렀을 때만. 아이디어 안건에는 SCAMPER로 비튼 아이디어 하나, 나머지에는 질문 하나."""
     m, item = open_item(db, user, item_id)
@@ -601,7 +604,7 @@ async def stuck(
 
 @router.post("/meeting-items/{item_id}/board/{way}/line", response_model=LineOut)
 async def draft_line(
-    item_id: int, way: ItemWay, db: Session = Depends(get_db), user: User = Depends(current_user), state: AppState = Depends(get_state),
+    item_id: int, way: BoardWay, db: Session = Depends(get_db), user: User = Depends(current_user), state: AppState = Depends(get_state),
 ):
     """펼친 것을 한 줄로 정리한 초안. AI 없이 넣은 회의이거나 적은 것이 없으면 빈 글로 두고 사용자가 적는다."""
     m, item = open_item(db, user, item_id)
@@ -613,8 +616,8 @@ async def draft_line(
 
 
 @router.post("/meeting-items/{item_id}/board/{way}/done", response_model=MeetingOut)
-def finish_board(item_id: int, way: ItemWay, body: LineIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    """한 줄로 남긴다. 아이디어와 고른 것은 정한 것으로, 알아낸 것과 할 말은 다음 회의로, 문제는 아이디어를 펼칠 가운데 글로."""
+def finish_board(item_id: int, way: BoardWay, body: LineIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """한 줄로 남긴다. 아이디어와 고른 것은 정한 것으로, 알아낸 것과 할 말은 다음 회의로."""
     m, item = open_item(db, user, item_id)
     line = service.one_line(body.line, 500)
     if not line:
@@ -623,13 +626,30 @@ def finish_board(item_id: int, way: ItemWay, body: LineIn, db: Session = Depends
     take_back(db, item)
     if item.kind == "idea":
         item.kind = "open"
-    if way == "problem":
-        item.route = {**service.turn(item.text, item.route, "ideas"), "next": line}
-    elif way in ("ideas", "choose"):
+    if way in ("ideas", "choose"):
         item.kind, item.asked, item.text, item.status = "decided", item.text, line, "ok"
     else:
         item.route = service.turn(item.text, item.route, way)
         item.status = "skipped"
+    db.commit()
+    return meeting_out(db, m)
+
+
+@router.post("/meeting-items/{item_id}/problem", response_model=MeetingOut)
+def problem_found(item_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """첫 번째 다이아에서 풀 문제를 정하고 돌아왔다. 그 문제를 가운데 두고 아이디어를 펼친다."""
+    m, item = open_item(db, user, item_id)
+    idea = db.get(Idea, item.idea_id) if item.idea_id else None
+    hmw = idea and db.scalar(
+        select(ProblemDefinition.hmw_text).join(Cluster, Cluster.id == ProblemDefinition.cluster_id)
+        .where(Cluster.idea_id == idea.id).order_by(ProblemDefinition.id.desc()).limit(1)
+    )
+    if not hmw:
+        raise HTTPException(400, "풀 문제를 먼저 정해 주세요")
+    if item.kind == "idea":
+        item.kind = "open"
+    take_back(db, item)
+    item.route = {**service.turn(item.text, item.route, "ideas"), "next": hmw}
     db.commit()
     return meeting_out(db, m)
 
@@ -656,6 +676,11 @@ def start_item(
     idea = db.get(Idea, item.idea_id) if item.idea_id else None
     if idea is not None:  # 이미 키우는 중이면 그 주제를 연다
         return MindmapStartOut(idea=idea_out(db, idea))
+    before = db.get(Idea, ((item.board or {}).get("problem") or {}).get("idea") or 0) if body.to == "discover" else None
+    if before is not None:
+        item.idea_id, item.status = before.id, "growing"
+        db.commit()
+        return MindmapStartOut(idea=idea_out(db, before))
     made = map_of(db, m)
     if made is None:
         made = Mindmap(user_id=user.id, origin="user", from_meeting=True)
@@ -672,16 +697,22 @@ def start_item(
     db.flush()
     db.refresh(made)
     item.status = "growing"
-    if body.to == "discover":  # 그때 나온 말을 가지로 펼쳐 둔다. 쓸 것은 사용자가 고른다
+    said: list[MindmapNode] = []
+    if body.to == "discover":  # 그때 나온 말은 첫 카드가 된다. 다시 적지 않게
         for at, text in enumerate(service.said(item.quote, item.text), start=1):
             n = MindmapNode(mindmap_id=made.id, parent_id=node.id, position=at, text=text[:NODE_TEXT_MAX], source="file")
             db.add(n)
+            said.append(n)
         db.flush()
         db.refresh(made)
-    out = mindmaps.start(made.id, MindmapStartIn(node_id=node.id, to=body.to, hmw_text=body.hmw_text), db, user, state)
+    out = mindmaps.start(made.id, MindmapStartIn(node_id=node.id, to=body.to, hmw_text=body.hmw_text, keep_ids=[n.id for n in said]), db, user, state)
     item.idea_id = out.idea.id
+    idea = db.get(Idea, out.idea.id)
+    if body.to == "discover":  # 발견 질문부터 여는 긴 길로
+        idea.quick = None
+        item.route = service.turn(item.text, item.route, "problem")
     db.commit()
-    return out
+    return MindmapStartOut(idea=idea_out(db, idea), definition_id=out.definition_id)
 
 
 # ---------------- 할 일 ----------------

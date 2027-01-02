@@ -26,6 +26,7 @@ import type {
   Meeting,
   Board,
   BoardNote,
+  BoardWay,
   ItemWay,
   Stuck,
   MeetingItem,
@@ -208,11 +209,13 @@ export const api = {
   /** 예전에 정리했거나 직접 적은 안건의 상황을 한 번에 판단한다 */
   judgeItems: (id: number) => req<Meeting>("POST", `/meetings/${id}/routes`),
   /** 안건 하나를 펼치는 공간 */
-  board: (itemId: number, way: ItemWay) => req<Board>("GET", `/meeting-items/${itemId}/board/${way}`),
-  saveBoard: (itemId: number, way: ItemWay, notes: BoardNote[]) => req<void>("PUT", `/meeting-items/${itemId}/board/${way}`, { notes }),
-  boardStuck: (itemId: number, way: ItemWay, shown: string[]) => req<Stuck>("POST", `/meeting-items/${itemId}/board/${way}/stuck`, { shown }),
-  boardLine: (itemId: number, way: ItemWay) => req<{ line: string }>("POST", `/meeting-items/${itemId}/board/${way}/line`),
-  finishBoard: (itemId: number, way: ItemWay, line: string) => req<Meeting>("POST", `/meeting-items/${itemId}/board/${way}/done`, { line }),
+  board: (itemId: number, way: BoardWay) => req<Board>("GET", `/meeting-items/${itemId}/board/${way}`),
+  saveBoard: (itemId: number, way: BoardWay, notes: BoardNote[]) => req<void>("PUT", `/meeting-items/${itemId}/board/${way}`, { notes }),
+  boardStuck: (itemId: number, way: BoardWay, shown: string[]) => req<Stuck>("POST", `/meeting-items/${itemId}/board/${way}/stuck`, { shown }),
+  boardLine: (itemId: number, way: BoardWay) => req<{ line: string }>("POST", `/meeting-items/${itemId}/board/${way}/line`),
+  finishBoard: (itemId: number, way: BoardWay, line: string) => req<Meeting>("POST", `/meeting-items/${itemId}/board/${way}/done`, { line }),
+  /** 풀 문제를 정하고 안건으로 돌아간다 */
+  problemFound: (itemId: number) => req<Meeting>("POST", `/meeting-items/${itemId}/problem`),
   startMeetingItem: (itemId: number, b: { to: "discover" | "develop"; hmw_text?: string }) =>
     req<{ idea: Idea; definition_id: number | null }>("POST", `/meeting-items/${itemId}/start`, b),
   addTodo: (id: number, b: { text: string; who?: string | null; due_on?: string | null; item_id?: number }) => req<Meeting>("POST", `/meetings/${id}/todos`, b),

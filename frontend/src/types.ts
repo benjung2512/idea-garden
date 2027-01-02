@@ -57,6 +57,8 @@ export interface Idea {
   map_branches?: number;
   /** 추천을 모으고 고르는 짧은 길로 키우는 주제인가 */
   quick?: boolean;
+  /** 문제가 흐린 회의 안건에서 왔으면 그 안건 */
+  from_item?: number | null;
   created_at: string;
 }
 
@@ -348,6 +350,8 @@ export interface ItemOption {
 }
 /** 문제를 모름 | 방법이 없음 | 나온 답 가운데 못 고름 | 알아봐야 함 | 사람끼리 더 맞춰야 함 */
 export type ItemWay = "problem" | "ideas" | "choose" | "info" | "talk";
+/** 안건 화면에서 펼치는 유형. 문제가 흐린 안건은 첫 번째 다이아의 질문으로 간다 */
+export type BoardWay = Exclude<ItemWay, "problem">;
 export interface MeetingItem {
   id: number;
   kind: ItemKind;

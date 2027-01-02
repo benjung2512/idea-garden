@@ -17,7 +17,7 @@ from app.core.db import get_db
 from app.core.limits import check_daily_limit
 from app.core.security import current_user
 from app.deps import AppState
-from app.models import Cluster, ClusterMember, Idea, MindmapNode, ProblemCard, ProblemDefinition, QuestionLog, User
+from app.models import Cluster, ClusterMember, Idea, MeetingItem, MindmapNode, ProblemCard, ProblemDefinition, QuestionLog, User
 from app.services import new_area, rewards
 from app.schemas import CardOut, DiscoverAskIn, IdeaIn, IdeaOut, IdeaPatch, MemoIn, ProblemCardIn, QuestionOut, RevertIn
 from app.services.questions import ask, classify_solution_form
@@ -51,6 +51,11 @@ def idea_out(db: Session, idea: Idea) -> IdeaOut:
         map_id=map_id,
         map_branches=count(select(func.count(MindmapNode.id)).where(MindmapNode.mindmap_id == map_id)) - 1 if map_id else 0,
         quick=idea.quick is not None,
+        from_item=db.scalar(
+            select(MeetingItem.id).where(
+                MeetingItem.idea_id == idea.id, MeetingItem.status == "growing", MeetingItem.route["way"].as_string() == "problem",
+            ).limit(1)
+        ) if idea.from_meeting else None,
         created_at=idea.created_at,
     )
 
@@ -245,7 +250,7 @@ async def discover_ask(
     spec = state.prompts.get("discover")
     pool = spec.fixed_map.get(lens) or []
     # 갈래의 첫 질문은 AI 없이, 사용자와 고른 가벼운 후보 중 하나를 무작위로
-    openers = spec.openers.get(lens) or []
+    openers = (idea.from_meeting and spec.openers.get(f"{lens}_meeting")) or spec.openers.get(lens) or []
     opener = random.choice(openers) if openers and not same_lens else None
 
     asked = await ask(

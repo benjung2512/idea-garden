@@ -6,7 +6,7 @@ import pytest
 from app.core.db import get_db
 from app.llm.base import Provider, ProviderResult
 from app.llm.client import LLMClient, ModelsConfig
-from app.models import Meeting, MeetingItem, QuestionLog
+from app.models import Cluster, Meeting, MeetingItem, ProblemDefinition, QuestionLog
 from app.services import meeting as service
 from tests.test_llm_client import PROMPT, Scripted, cfg
 
@@ -466,15 +466,47 @@ def test_spread_an_item_and_leave_one_line(client, auth, logs):
     for way in ("info", "talk"):
         got = pick(end(way, f"{way} 한 줄"), way)
         assert (got["kind"], got["status"], got["line"]) == ("open", "skipped", f"{way} 한 줄")
-    got = pick(end("problem", "어떻게 하면 덜 답답할까?"), "problem")  # 문제를 찾았으면 그 문제로 아이디어를 펼친다
-    assert got["route"]["way"] == "ideas" and got["status"] in ("new", "ok")
-    assert client.get(url("problem").replace("/board/problem", "/board/ideas"), headers=auth).json()["centre"] == "어떻게 하면 덜 답답할까?"
+    assert client.get(url("problem"), headers=auth).status_code == 422  # 문제가 흐린 안건은 공간이 따로 없다
 
     after = make(client, auth, prev_id=m["id"]).json()  # 다음 회의로 이어진다
     left = {x["item"]["text"]: x["item"]["line"] for x in after["before"]["opens"]}
     assert left[items["info"]["text"]] == "info 한 줄"
     after = client.post(f"/api/meetings/{after['id']}/carry", json={"item_id": items["talk"]["id"], "to": "open"}, headers=auth).json()
     assert next(i for i in after["items"] if i["from_item_id"] == items["talk"]["id"])["line"] == "talk 한 줄"
+
+
+def test_unclear_problem_goes_through_first_diamond_and_back(client, auth, logs):
+    m = make(client, auth, text="민지: 뭔가 답답한데 왜 그럴까?").json()
+    db = next(get_db())
+    item = of(m, "open")[0]
+    db.get(MeetingItem, item["id"]).quote = "민지: 뭔가 답답한데 왜 그럴까?\n준호: 회의가 늘 늦게 끝나서 다들 지쳐요."
+    db.commit()
+    go = lambda: client.post(f"/api/meeting-items/{item['id']}/start", json={"to": "discover"}, headers=auth).json()["idea"]  # noqa: E731
+    idea = go()
+    assert idea["quick"] is False and idea["from_item"] == item["id"]
+    cards = [c["text"] for c in client.get(f"/api/ideas/{idea['id']}/cards", headers=auth).json()]
+    assert "회의가 늘 늦게 끝나서 다들 지쳐요." in cards  # 회의에서 나온 말을 다시 적지 않는다
+    first = client.post(f"/api/ideas/{idea['id']}/discover", json={"lens": "assumption"}, headers=auth).json()
+    assert "왜 생기는 것 같아요" in first["question_text"]  # "잘 될 것 같은 이유"처럼 아이디어를 전제한 질문은 묻지 않는다
+    for _ in range(2):  # 첫 질문은 정해 둔 것이라 AI를 부르지 않는다
+        client.post(f"/api/ideas/{idea['id']}/discover", json={"lens": "who"}, headers=auth)
+    asked = [q for q in logs() if q.target_type == "idea"]
+    assert asked and all("meeting→" in q.route_reason for q in asked if q.model_provider == "fake") and asked[-1].model_provider == "fake"
+    back = f"/api/meeting-items/{item['id']}/problem"
+    assert client.post(back, headers=auth).status_code == 400  # 아직 풀 문제가 없다
+    c = Cluster(idea_id=idea["id"], user_id=1, name="가", statement="나")
+    db.add(c)
+    db.flush()
+    db.add(ProblemDefinition(cluster_id=c.id, user_id=1, who="팀", need="나", insight="다", hmw_text="어떻게 하면 일찍 끝낼까?"))
+    db.commit()
+    db.close()
+    got = of(client.post(back, headers=auth).json(), "open")[0]
+    assert (got["route"]["way"], got["route"]["second"], got["status"], got["idea_id"]) == ("ideas", "problem", "ok", None)
+    assert client.get(f"/api/meeting-items/{item['id']}/board/ideas", headers=auth).json()["centre"] == "어떻게 하면 일찍 끝낼까?"
+    client.patch(f"/api/meeting-items/{item['id']}", json={"way": "problem"}, headers=auth)
+    assert go()["id"] == idea["id"]  # 다시 찾으러 가면 하던 주제가 이어진다
+    got = of(client.patch(f"/api/meeting-items/{item['id']}", json={"way": "ideas"}, headers=auth).json(), "open")[0]
+    assert (got["status"], got["idea_id"], got["route"]["next"]) == ("ok", None, "어떻게 하면 일찍 끝낼까?")
 
 
 def test_way_checker_reads_script_and_grades():
