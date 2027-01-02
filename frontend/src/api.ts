@@ -233,6 +233,9 @@ export const api = {
   addMemo: (ideaId: number, text: string, stage: Stage) => req<Card>("POST", `/ideas/${ideaId}/memos`, { text, stage }),
   discoverList: (ideaId: number) => req<Question[]>("GET", `/ideas/${ideaId}/discover`),
   discoverAsk: (ideaId: number, lens?: Lens) => req<Question>("POST", `/ideas/${ideaId}/discover`, lens ? { lens } : {}),
+  /** 막힌 질문을 더 쉬운 질문으로 */
+  unstick: (questionId: number) => req<Question>("POST", `/questions/${questionId}/unstick`),
+  unstickField: (clusterId: number, b: { field: string; who: string; need: string; insight: string }) => req<Question>("POST", `/clusters/${clusterId}/unstick`, b),
   editCard: (id: number, text: string) => req<Card>("PATCH", `/cards/${id}`, { text }),
   deleteCard: (id: number) => req<void>("DELETE", `/cards/${id}`),
   cardQuestion: (id: number) => req<Question>("POST", `/cards/${id}/question`),

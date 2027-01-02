@@ -196,3 +196,40 @@ def test_discover_falls_back_to_lens_fixed_questions(client, auth, monkeypatch):
     assert q1["question_text"] == "지금은 이 불편함을 어떻게 넘기고 있나요?"
     assert q2["question_text"] == "이걸 버티느라 쓰는 시간이나 돈은 얼마나 되나요?"
     assert q1["model_provider"] == "fixed"
+
+
+def test_stuck_question_becomes_an_easier_one_about_the_topic(client, auth, monkeypatch):
+    from app.llm.client import AllProvidersFailed
+    from app.services.questions import UNSTICK
+
+    i = client.post("/api/ideas", json={"raw_text": "통학버스가 늦게 온다"}, headers=auth).json()["id"]
+    client.post(f"/api/ideas/{i}/grow", headers=auth)
+    q = client.post(f"/api/ideas/{i}/discover", json={"lens": "who"}, headers=auth).json()
+    seen = []
+    llm = client.app.state.app_state.llm
+    real = llm.generate
+
+    async def spy(prompt, *a, **k):
+        seen.append(prompt.user)
+        return await real(prompt, *a, **k)
+
+    monkeypatch.setattr(llm, "generate", spy)
+    got = [client.post(f"/api/questions/{q['id']}/unstick", headers=auth).json() for _ in range(3)]
+    assert [g["raw_output"]["way"] for g in got] == ["scene", "flip", "scene"] and "통학버스" in got[0]["question_text"]
+    assert q["question_text"] in seen[0] and "통학버스" in seen[0] and UNSTICK["scene"] in seen[0]
+    card = client.post(f"/api/ideas/{i}/cards", json={"text": "비 오는 월요일", "question_log_id": got[0]["id"]}, headers=auth).json()
+    assert card["lens"] == "who"  # 쉬운 질문에 답해도 같은 갈래로 센다
+    assert client.post(f"/api/questions/{got[0]['id']}/unstick", headers=auth).status_code == 400
+
+    c = client.post(f"/api/ideas/{i}/clusters", json={"name": "기다림"}, headers=auth).json()
+    client.post(f"/api/clusters/{c['id']}/members", json={"card_id": card["id"]}, headers=auth)
+    r = client.post(f"/api/clusters/{c['id']}/unstick", json={"field": "need", "who": "1교시가 있는 통학생"}, headers=auth).json()
+    assert r["stage"] == "define" and "비 오는 월요일" in seen[-1] and "1교시가 있는 통학생" in seen[-1] and "그 사람은 무엇을 원하나요?" in seen[-1]
+
+    async def fail(*a, **k):
+        raise AllProvidersFailed(["429"])
+
+    monkeypatch.setattr(llm, "generate", fail)
+    for field in ("who", "need", "insight", "hmw_text"):
+        r = client.post(f"/api/clusters/{c['id']}/unstick", json={"field": field}, headers=auth).json()
+        assert r["model_provider"] == "fixed" and r["question_text"].endswith("?")

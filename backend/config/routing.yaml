@@ -74,6 +74,14 @@ routes:
     stage: discover
     tier: cheap
     prompt: discover
+  unstick_discover:  # "막혔어요": 막힌 질문을 안건에 맞춘 더 쉬운 질문으로
+    stage: discover
+    tier: cheap
+    prompt: unstick
+  unstick_define:    # 풀 문제를 쓰다 막혔을 때
+    stage: define
+    tier: cheap
+    prompt: unstick
   concrete:
     stage: discover
     tier: cheap

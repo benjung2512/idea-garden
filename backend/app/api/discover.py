@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.common import get_state, growing_idea, own_card, own_idea, safe_embed
+from app.api.common import get_state, growing_idea, own_card, own_idea, own_question, safe_embed
 from app.core.db import get_db
 from app.core.limits import check_daily_limit
 from app.core.security import current_user
@@ -21,7 +21,7 @@ from app.models import Cluster, ClusterMember, Idea, Meeting, MeetingItem, Mindm
 from app.services import new_area, rewards
 from app.schemas import CardOut, DiscoverAskIn, IdeaIn, IdeaOut, IdeaPatch, MemoIn, ProblemCardIn, QuestionOut, RevertIn
 from app.services.mindmap.keywords import hide_private
-from app.services.questions import ask, classify_solution_form
+from app.services.questions import ask, ask_unstick, classify_solution_form
 
 router = APIRouter(tags=["discover"])
 
@@ -238,6 +238,27 @@ def meeting_words(db: Session, idea: Idea) -> str:
 def discover_questions(idea_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
     idea = own_idea(db, user, idea_id)
     return _discover_logs(db, idea.id)
+
+
+@router.post("/questions/{question_id}/unstick", response_model=QuestionOut)
+async def unstick(
+    question_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), state: AppState = Depends(get_state),
+):
+    """Discover 질문에서 막혔다. 최근 장면 → 반대로 뒤집기를 번갈아, 막힌 질문을 더 쉽게 바꿔 준다."""
+    q = own_question(db, user, question_id)
+    if q.question_type != "discover":
+        raise HTTPException(400, "문제 찾기 질문에서만 쓸 수 있어요")
+    idea = growing_idea(db, user, q.target_id)
+    check_daily_limit(db, user.id, state.settings.daily_ai_question_limit)
+    cards = db.scalars(
+        select(ProblemCard.text).where(ProblemCard.idea_id == idea.id).order_by(ProblemCard.id.desc()).limit(RECENT_CARDS)
+    ).all()
+    notes = "\n".join(filter(None, [meeting_words(db, idea), *(f"- {t}" for t in cards)]))
+    log = await ask_unstick(db, state, user, "idea", idea.id, idea.raw_text, notes, q.question_text, ("scene", "flip"))
+    log.raw_output = {**(log.raw_output or {}), "lens": _lens_of(q)}  # 답으로 만든 카드가 같은 갈래로 세어지게
+    db.commit()
+    db.refresh(log)
+    return log
 
 
 @router.post("/ideas/{idea_id}/discover", response_model=QuestionOut)

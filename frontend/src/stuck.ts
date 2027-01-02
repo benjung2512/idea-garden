@@ -1,35 +1,14 @@
 /** 막히는 순간별 고정 도구 문구 (AI 없음). 더블 다이아몬드 공부에서 정리한 표를 옮겼다. */
 import type { StuckTool } from "./components/StuckHelp";
 
-export const DISCOVER_TOOLS = (onMission: () => void): StuckTool[] => [
-  {
-    key: "scene",
-    label: "최근 장면 하나 떠올리기",
-    body: "마지막으로 이 일을 겪은 날을 떠올려 보세요. 언제, 어디서, 누구와, 무엇을 하던 중이었나요? 장면 하나만 적어도 충분해요.",
-  },
-  {
-    key: "flip",
-    label: "반대로 뒤집기",
-    body: "지금 믿고 있는 것이 사실이 아니라면 어떨까요? 이 상황을 전혀 불편해하지 않는 사람을 떠올려 보세요.",
-  },
-  { key: "mission", label: "직접 겪은 적이 없어요 → 현장 미션", onPick: onMission },
-];
-
-export const DEFINE_TOOLS = (go: { whys: () => void; eval: () => void; draft: () => void }): StuckTool[] => [
-  { key: "whys", label: "왜 문제인지 모르겠어요 → 5 Whys", onPick: go.whys },
-  { key: "eval", label: "고르기 어려워요 → 평가 기준", onPick: go.eval },
-  {
-    key: "ladder",
-    label: "풀 문제가 너무 넓거나 좁아요 → 왜/어떻게 사다리",
-    body: "너무 좁으면(답이 이미 정해져 있으면) \"왜 그걸 원하지?\"라고 물어 한 칸 올라가요. 너무 넓으면(손댈 데가 없으면) \"그럼 어떻게?\"라고 물어 한 칸 내려가요.",
-  },
-  {
-    key: "blank",
-    label: "문장이 안 써져요 → 빈칸 하나씩",
-    body: "누구 칸부터 채워 보세요. 그다음 그 사람이 원하는 것, 마지막에 그걸 막는 이유. \"원하는 것\"에는 앱이나 방법 말고 바라는 상태를 적어요.",
-  },
-  { key: "draft", label: "그래도 막혀요 → 신선의 초안 보기", onPick: go.draft },
-];
+/** "막혔어요" 질문은 서버가 안건에 맞춰 만든다(backend/prompts/unstick.yaml). 이 문구는 서버에 닿지 못했을 때만 쓴다. */
+export const UNSTICK = {
+  discover: ["마지막으로 이 일을 겪은 날, 어디서 무엇을 하던 중이었나요?", "같은 상황을 전혀 불편해하지 않는 사람이 있다면 누구일까요?"],
+  who: ["이 일로 가장 곤란해한 사람을 한 명만 떠올리면 누구인가요?"],
+  need: ["이 일이 다 잘 풀린 날, 그 사람의 하루는 무엇이 달라져 있을까요?"],
+  insight: ["그 사람이 원하는 대로 하려다 멈춘다면, 어디에서 멈출까요?"],
+  hmw_text: ["그 사람을 막고 있는 것 하나가 없어진다면 무엇을 할 수 있게 될까요?"],
+};
 
 /** 발전 단계에서 질문으로도 안 풀릴 때: SCAMPER 한 장, 비슷한 문제를 푼 사례 두 가지만 (2026-12-16 사용자 결정) */
 export const DEVELOP_TOOLS = (onScamper: () => void, onSimilar: () => void): StuckTool[] => [

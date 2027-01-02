@@ -27,8 +27,9 @@ from app.schemas import (
     EvalRow,
     LinkIn,
     QuestionOut,
+    UnstickIn,
 )
-from app.services.questions import ask, generate_structured
+from app.services.questions import ask, ask_unstick, generate_structured
 
 router = APIRouter(tags=["define"])
 
@@ -106,6 +107,30 @@ async def paradox_ask(
         previous_questions=prev, fixed_index=len(prev),
     )
     return asked.log
+
+
+FIELD_QUESTIONS = {
+    "who": "누구의 문제인가요?",
+    "need": "그 사람은 무엇을 원하나요?",
+    "insight": "무엇이 그걸 막고 있나요?",
+    "hmw_text": "어떻게 하면 ~할 수 있을까?로 바꿔 보세요",
+}
+
+
+@router.post("/clusters/{cluster_id}/unstick", response_model=QuestionOut)
+async def unstick(
+    cluster_id: int, body: UnstickIn, db: Session = Depends(get_db), user: User = Depends(current_user), state: AppState = Depends(get_state),
+):
+    """풀 문제의 한 칸에서 막혔다. 모은 카드와 5 Whys의 말로 그 칸을 채울 쉬운 질문을 준다."""
+    c = own_cluster(db, user, cluster_id)
+    check_daily_limit(db, user.id, state.settings.daily_ai_question_limit)
+    v = cluster_vars(db, c)
+    wrote = [f"{FIELD_QUESTIONS[k]} {t.strip()}" for k in ("who", "need", "insight") if k != body.field and (t := getattr(body, k)).strip()]
+    notes = "\n".join(["카드:", v["cards"], "5 Whys:", v["whys"], *(["지금까지 적은 것:", *wrote] if wrote else [])])
+    log = await ask_unstick(db, state, user, "cluster", c.id, c.statement or c.name, notes, FIELD_QUESTIONS[body.field], (body.field,))
+    db.commit()
+    db.refresh(log)
+    return log
 
 
 # ---------------- 연결고리 질문 (묶음 여러 개) ----------------
