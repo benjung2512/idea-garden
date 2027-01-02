@@ -17,6 +17,20 @@ _QUESTIONS = {
 class FakeProvider(Provider):
     name = "fake"
 
+    @staticmethod
+    def _way(text: str, kind: str) -> dict:
+        """못 정한 것의 상황. 글에 든 낱말로 흉내만 낸다."""
+        got = {"way": "", "why": "", "choices": [], "next": ""}
+        if kind != "open":
+            return got
+        m = re.search(r"(\S+) 아니면 (\S+)", text)
+        if m:
+            return {**got, "way": "choose", "why": "(가짜) 두 가지 답이 나왔어요", "choices": [f"알림은 {w.rstrip('?')}에 보낸다" for w in m.groups()]}
+        for word, way in (("답답", "problem"), ("얼마", "info"), ("허락", "talk")):
+            if word in text:
+                return {**got, "way": way, "why": "(가짜) 상황 판단", "next": "(가짜) 비슷한 곳의 가격 알아보기" if way == "info" else ""}
+        return {**got, "way": "ideas", "why": "(가짜) 답이 안 나왔어요", "next": "(가짜) 어떻게 하면 더 많이 알릴 수 있을까?"}
+
     async def complete(self, model: str, prompt: Prompt, json_schema: dict | None) -> ProviderResult:
         pid = prompt.prompt_id
         if pid == "solution_detect":
@@ -60,7 +74,7 @@ class FakeProvider(Provider):
             for n, t in lines:
                 kind = next((k for k, words in marks if any(w in t for w in words)), None)
                 if kind:
-                    out["items"].append({"kind": kind, "text": t[:80], "lines": [int(n)], "who": "", "due_on": ""})
+                    out["items"].append({"kind": kind, "text": t[:80], "lines": [int(n)], "who": "", "due_on": "", **self._way(t, kind)})
         elif pid == "meeting_options":
             n = random.randint(1, 999)
             out = {"options": [{"kind": k, "text": f"(가짜 {n}) {t}", "why": "가짜 응답"} for k, t in (("decide", "동아리 단톡방부터 알린다"), ("decide", "포스터를 붙인다"), ("do", "다른 팀은 어떻게 했는지 물어본다"))]}
