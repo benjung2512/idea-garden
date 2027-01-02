@@ -775,12 +775,12 @@ on("POST", "/definitions/:id/solutions", (m, b, db, uid) => {
   return solOut(s);
 });
 on("PATCH", "/solutions/:id", (m, b, db, uid) => {
-  const s = own(db.solutions, uid, +m[1], "해결책");
+  const s = own(db.solutions, uid, +m[1], "아이디어");
   Object.assign(s, { text: b.text.trim(), embedding: embed(b.text) });
   return solOut(s);
 });
 on("DELETE", "/solutions/:id", (m, _b, db, uid) => {
-  const s = own(db.solutions, uid, +m[1], "해결책");
+  const s = own(db.solutions, uid, +m[1], "아이디어");
   db.solutions = db.solutions.filter((x) => x !== s);
   db.tests = db.tests.filter((t) => t.solution_id !== s.id);
   delete db.scores[s.id];
@@ -827,14 +827,14 @@ on("POST", "/definitions/:id/solutions/group", (m, _b, db, uid) => {
 // Deliver
 on("GET", "/definitions/:id/scores", (m, _b, db, uid) => (own(db.defs, uid, +m[1], "풀 문제"), solsOf(db, +m[1]).map((s) => scoreOut(db, s.id))));
 on("PUT", "/solutions/:id/score", (m, b, db, uid) => {
-  const s = own(db.solutions, uid, +m[1], "해결책");
+  const s = own(db.solutions, uid, +m[1], "아이디어");
   const sc = (db.scores[s.id] ??= { assumptions: [] });
   for (const k of ["new", "useful", "feasible"]) if (b[k] != null) sc[k] = b[k];
   if (b.assumptions) sc.assumptions = b.assumptions;
   return scoreOut(db, s.id);
 });
 on("POST", "/solutions/:id/assumptions/ai", (m, _b, db, uid) => {
-  const s = own(db.solutions, uid, +m[1], "해결책");
+  const s = own(db.solutions, uid, +m[1], "아이디어");
   const sc = (db.scores[s.id] ??= { assumptions: [] });
   const proposals = [
     "이 불편함을 겪는 사람이 실제로 자주 이 상황에 놓인다",
@@ -848,12 +848,12 @@ on("POST", "/solutions/:id/assumptions/ai", (m, _b, db, uid) => {
 });
 on("POST", "/definitions/:id/cards/draft", (m, b, db, uid) => {
   const d = own(db.defs, uid, +m[1], "풀 문제");
-  if (!b.solution_ids?.length) throw new DemoError(400, "해결책을 하나 이상 골라 주세요");
-  const sol = own(db.solutions, uid, b.solution_ids[0], "해결책");
+  if (!b.solution_ids?.length) throw new DemoError(400, "아이디어를 하나 이상 골라 주세요");
+  const sol = own(db.solutions, uid, b.solution_ids[0], "아이디어");
   const sentence = `${d.who}의 불편함을 ${sol.text.replace(/[.。]$/, "")}(으)로 덜어 주기`;
   const q = newQuestion(db, uid, "one_line_card", "definition", d.id, "", { sentence });
   q.question_text = "";
-  return { sentence, reason: "데모: 문제 정의의 '누구'와 고른 해결책을 이어 붙였어요", draft_log_id: q.id };
+  return { sentence, reason: "데모: 문제 정의의 '누구'와 고른 아이디어를 이어 붙였어요", draft_log_id: q.id };
 });
 on("POST", "/definitions/:id/cards", (m, b, db, uid) => {
   const d = own(db.defs, uid, +m[1], "풀 문제");
@@ -942,11 +942,11 @@ on("GET", "/tests/due", (_m, _b, db, uid) => {
     });
 });
 on("GET", "/solutions/:id/tests", (m, _b, db, uid) => {
-  const s = own(db.solutions, uid, +m[1], "해결책");
+  const s = own(db.solutions, uid, +m[1], "아이디어");
   return db.tests.filter((t) => t.solution_id === s.id).map(testOut);
 });
 on("POST", "/solutions/:id/tests", (m, b, db, uid) => {
-  const s = own(db.solutions, uid, +m[1], "해결책");
+  const s = own(db.solutions, uid, +m[1], "아이디어");
   const days = b.check_after_days ?? 7;
   const t = {
     id: id(db), solution_id: s.id, user_id: uid, hypothesis: b.hypothesis.trim(), action: b.action.trim(), audience: b.audience?.trim() || null,
@@ -981,7 +981,7 @@ on("POST", "/definitions/:id/story", (m, _b, db, uid) => {
   const ts = db.tests.filter((t) => sols.some((x) => x.id === t.solution_id));
   const t = ts[ts.length - 1];
   const card = db.oneLine.filter((c) => c.definition_id === d.id).sort((a, b) => b.version - a.version)[0];
-  let text = `${d.who}는 ${d.need}을(를) 원하지만, ${d.insight} 그래서 "${d.hmw_text}"라는 질문에서 출발해 ${sols[0]?.text ?? "해결책"}을(를) 떠올렸다.`;
+  let text = `${d.who}는 ${d.need}을(를) 원하지만, ${d.insight} 그래서 "${d.hmw_text}"라는 질문에서 출발해 ${sols[0]?.text ?? "아이디어"}을(를) 떠올렸다.`;
   text += t ? ` ${t.audience === "혼자 확인" ? "혼자서" : `${t.audience ?? "사람들"}에게`} ${t.action}을(를) 해 보니 ${t.result ?? "아직 결과 전"}${t.learned ? `였고, ${t.learned}는 것을 알게 됐다.` : "."}` : " 아직 시험 전이다.";
   if (card) text += ` 한 문장으로는 "${card.sentence}".`;
   text = `(체험판 정리) ${text}`.slice(0, 300);

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { api, ApiError } from "../api";
 import { Focus, Loading } from "../components/Focus";
 import { loadSaved, saveNow, useSaved } from "../resume";
@@ -159,10 +159,10 @@ export default function MeetingView({
     );
   }
 
-  async function start(i: MeetingItem, to: "discover" | "develop") {
+  async function start(i: MeetingItem, to: "discover" | "develop", problem?: string) {
     let idea: Idea | null = null;
     await run(async () => {
-      const r = await api.startMeetingItem(i.id, { to, hmw_text: to === "develop" ? i.text : undefined });
+      const r = await api.startMeetingItem(i.id, { to, hmw_text: problem });
       // 이미 키우던 주제면 보던 자리에서 이어진다
       if (!i.idea_id) saveNow(`idea-${r.idea.id}-stage`, to === "develop" ? "grow" : "discover");
       if (r.definition_id) saveNow(`idea-${r.idea.id}-def`, r.definition_id);
@@ -217,7 +217,7 @@ export default function MeetingView({
     ...(late.length ? [{ name: "지난번부터 남은 할 일", lines: late.map(todoLine) }] : []),
   ];
   const text = [`${m.title} (${day(m.held_on)})`, ...parts.map((p) => `[${p.name}]\n${p.lines.map((l) => `- ${l}`).join("\n") || "- 없음"}`)].join("\n\n");
-  const state = { growing: "키우는 중", todo: "할 일로 남김", settled: "다음 회의에서 정함", carried: "다음 회의로 넘김", closed: "필요 없어짐" } as Record<string, string>;
+  const state = { skipped: "다음 회의에서 정하기", growing: "키우는 중", todo: "할 일로 남김", settled: "다음 회의에서 정함", carried: "다음 회의로 넘김", closed: "필요 없어짐" } as Record<string, string>;
 
   /** 못 정한 것 하나에 할 수 있는 일 */
   const openBody = (i: MeetingItem) => (
@@ -232,30 +232,22 @@ export default function MeetingView({
           onPick={(o) => run(() => (o.kind === "decide" ? api.editMeetingItem(i.id, { kind: "decided", text: o.text }) : api.addTodo(m.id, { text: o.text, item_id: i.id })))}
         />
       )}
+      {i.idea_id ? (
+        <button className="primary wide" disabled={busy} onClick={() => start(i, "discover")}>
+          이어서 키우기
+        </button>
+      ) : (
+        <Fork
+          item={i}
+          busy={busy}
+          onGo={(to, problem) => start(i, to, problem)}
+          onTodo={() => run(() => api.addTodo(m.id, { text: `정하기: ${i.text}`, item_id: i.id }))}
+          onNext={() => run(() => api.editMeetingItem(i.id, { status: "skipped" }))}
+        />
+      )}
       <Add label="직접 적기" button="정했어요" busy={busy} onAdd={(t) => run(() => api.editMeetingItem(i.id, { kind: "decided", text: t }))} />
       <details className="meet-extra">
-        <summary className="small">다른 방법</summary>
-        <div className="meet-acts">
-          {i.idea_id ? (
-            <button className="link small" disabled={busy} onClick={() => start(i, "discover")}>
-              이어서 키우기
-            </button>
-          ) : (
-            <>
-              {i.status !== "todo" && (
-                <button className="link small" disabled={busy} onClick={() => run(() => api.addTodo(m.id, { text: `정하기: ${i.text}`, item_id: i.id }))}>
-                  나중에 정하기
-                </button>
-              )}
-              <button className="link small" disabled={busy} onClick={() => start(i, "discover")}>
-                문제부터 깊이 풀기
-              </button>
-              <button className="link small" disabled={busy} onClick={() => start(i, "develop")}>
-                해결책 넓혀 보기
-              </button>
-            </>
-          )}
-        </div>
+        <summary className="small">안건 고치기</summary>
         {itemEdit(i)}
       </details>
     </>
@@ -288,7 +280,8 @@ export default function MeetingView({
           <p className="meet-badge">지금 볼 것 {queue.length}개</p>
           <p className="small meet-why">{now.why}</p>
           <h2>{now.item.text}</h2>
-          {now.kind === "left" ? <LeftBody m={m} item={now.item} busy={busy} run={run} /> : now.kind === "open" ? openBody(now.item) : guessBody(now.item)}
+          {/* 쓰다 만 글이 다음 안건으로 따라가지 않게 */}
+          <Fragment key={now.item.id}>{now.kind === "left" ? <LeftBody m={m} item={now.item} busy={busy} run={run} /> : now.kind === "open" ? openBody(now.item) : guessBody(now.item)}</Fragment>
           {open === null && problem}
           <button className="link small" disabled={busy} onClick={() => (now.kind === "left" ? setLater([...later, now.item.id]) : run(() => api.editMeetingItem(now.item.id, { status: "skipped" })))}>
             넘어가기
@@ -530,6 +523,75 @@ function Options({ item, busy, asking, onAsk, onPick }: { item: MeetingItem; bus
       <button className="link small" disabled={busy} onClick={onAsk}>
         {item.options.length ? "다른 추천 보기" : "AI 추천 받기"}
       </button>
+    </div>
+  );
+}
+
+/** 안건의 갈림길: 문제가 흐리면 문제 찾기부터, 분명하면 아이디어부터, 더 생각할 안건이 아니면 할 일이나 다음 회의로. 어느 쪽인지는 사용자가 고른다 */
+function Fork({
+  item,
+  busy,
+  onGo,
+  onTodo,
+  onNext,
+}: {
+  item: MeetingItem;
+  busy: boolean;
+  onGo: (to: "discover" | "develop", problem?: string) => void;
+  onTodo: () => void;
+  onNext: () => void;
+}) {
+  const [way, setWay] = useState<"clear" | "enough" | null>(null);
+  const [problem, setProblem] = useState(item.text);
+  const toggle = (w: "clear" | "enough") => setWay(way === w ? null : w);
+  return (
+    <div className="meet-fork" role="group" aria-label="더 생각하기">
+      <p>
+        <b>더 생각해 볼까요? 지금 문제가 분명한가요?</b>
+      </p>
+      <div className="meet-ways">
+        <button className="choice" disabled={busy} onClick={() => onGo("discover")}>
+          <span>아직 흐려요</span>
+          <span className="choice-hint">막 적으면서 문제부터 찾아요</span>
+        </button>
+        <button className={`choice${way === "clear" ? " on" : ""}`} aria-expanded={way === "clear"} disabled={busy} onClick={() => toggle("clear")}>
+          <span>분명해요</span>
+          <span className="choice-hint">바로 아이디어를 떠올려요</span>
+        </button>
+        <button className={`choice wide${way === "enough" ? " on" : ""}`} aria-expanded={way === "enough"} disabled={busy} onClick={() => toggle("enough")}>
+          <span>더 생각할 필요 없어요</span>
+          <span className="choice-hint">할 일이나 다음 회의 안건으로 넘겨요</span>
+        </button>
+      </div>
+      {way === "enough" && (
+        <div className="meet-pick">
+          {item.status !== "todo" && (
+            <button className="primary" disabled={busy} onClick={onTodo}>
+              할 일로 남기기
+            </button>
+          )}
+          <button className="ghost" disabled={busy} onClick={onNext}>
+            다음 회의에서 정하기
+          </button>
+        </div>
+      )}
+      {way === "clear" && (
+        <form
+          className="meet-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (problem.trim()) onGo("develop", problem.trim());
+          }}
+        >
+          <label className="small" htmlFor={`problem-${item.id}`}>
+            풀 문제가 이게 맞나요? 고쳐도 돼요.
+          </label>
+          <textarea id={`problem-${item.id}`} rows={2} maxLength={500} value={problem} onChange={(e) => setProblem(e.target.value)} />
+          <button className="primary wide" disabled={busy || !problem.trim()}>
+            아이디어 떠올리러 가기
+          </button>
+        </form>
+      )}
     </div>
   );
 }

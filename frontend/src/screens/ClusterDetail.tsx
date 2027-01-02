@@ -372,7 +372,7 @@ export default function ClusterDetail({
       }
     >
       <button className="primary wide" onClick={onGoGrow}>
-        해결책 찾으러 가기
+        아이디어 찾으러 가기
       </button>
     </Focus>
   );

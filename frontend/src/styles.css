@@ -2169,3 +2169,144 @@ main {
 .meet-now .meet-extra {
   margin-top: 0;
 }
+.meet-fork {
+  margin-top: 0;
+  padding-top: var(--s-4);
+  border-top: 1px solid var(--line);
+}
+.meet-ways {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s-2);
+  margin: var(--s-2) 0;
+}
+.meet-ways .choice {
+  margin: 0;
+}
+.quick-picked .meet-open .small {
+  display: block;
+}
+.quick-kept {
+  margin-bottom: var(--s-3);
+}
+.meet-now .choice.on {
+  border-width: 2px;
+}
+.meet-fork {
+  margin-bottom: var(--s-4);
+}
+.meet-fork p {
+  margin: 0;
+}
+
+/* 짧은 길의 작은 마인드맵: 가운데 주제에서 왼쪽 줄기를 따라 가지가 뻗는다 */
+.quick-map {
+  margin: var(--s-3) 0;
+}
+.quick-centre {
+  margin: 0;
+  padding: var(--s-3) var(--s-4);
+  border-radius: var(--r-md);
+  background: var(--action);
+  color: var(--action-ink);
+  font-weight: 600;
+}
+.quick-map ul {
+  list-style: none;
+  margin: 0 0 0 var(--s-4);
+  padding: 0;
+}
+.quick-map li {
+  position: relative;
+  padding: var(--s-2) 0 0 var(--s-5);
+}
+.quick-map li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--s-5);
+  height: calc(50% + var(--s-1));
+  border-left: 2px solid var(--action);
+  border-bottom: 2px solid var(--action);
+  border-bottom-left-radius: var(--r-sm);
+}
+.quick-map li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-left: 2px solid var(--action);
+}
+.quick-branch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  width: 100%;
+  min-height: 48px;
+  padding: var(--s-2) 0 var(--s-2) var(--s-3);
+  border: 1.5px solid var(--action);
+  border-radius: var(--r-sm);
+  background: var(--soft);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+.quick-branch > button {
+  flex: 0 0 44px;
+  height: 44px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--t-h3);
+}
+.quick-branch.maybe {
+  border-style: dashed;
+  background: var(--paper);
+}
+.quick-branch .choice-hint,
+.quick-angle {
+  display: block;
+}
+.quick-angle {
+  color: var(--action);
+  font-size: var(--t-label);
+  font-weight: 600;
+}
+.quick-map li.group::before {
+  height: calc(var(--s-5) - 2px);
+}
+.quick-map li.group > ul {
+  margin-left: var(--s-1);
+}
+.quick-map li.group li {
+  padding-left: var(--s-4);
+}
+.quick-map li.group li::before {
+  width: var(--s-4);
+}
+.quick-branch.off {
+  border-color: var(--line-strong);
+  background: none;
+}
+.quick-mark {
+  flex: 0 0 44px;
+  color: var(--action);
+  font-weight: 700;
+  text-align: center;
+}
+.quick-done {
+  margin-top: var(--s-3);
+}
+.meet-ways .wide {
+  grid-column: 1 / -1;
+}
+.quick-many {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}

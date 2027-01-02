@@ -42,7 +42,7 @@ from app.schemas import (
     NodeOut,
     NodePatch,
 )
-from app.services import rewards
+from app.services import quick, rewards
 from app.services.mindmap import Node, build_map, details, keywords, near_mains, problems
 from app.services.mindmap.recent import RecentTrees
 from app.services.questions import generate_structured
@@ -597,6 +597,9 @@ def start(
     idea = idea_for(db, state, user, topic)
     if idea.growing_since is None:
         idea.growing_since = datetime.now(timezone.utc)
+        idea.quick = {"out": sorted(below - set(body.keep_ids))}
+    elif idea.quick is not None and body.keep_ids:  # 이번에 고른 가지도 모은 것에 넣는다
+        idea.quick = {**idea.quick, "out": [i for i in idea.quick.get("out", []) if i not in set(body.keep_ids)]}
 
     # 주제 문장도 '키우기'와 같이 첫 카드가 된다
     wanted = [topic, *(n for n in m.nodes if n.id in set(body.keep_ids))]
@@ -638,6 +641,9 @@ def start(
             insight="마인드맵에서 펼친 생각: " + (", ".join(kept) if kept else topic.text), hmw_text=hmw, source="mindmap",
         )
         db.add(definition)
+        db.flush()
+        if idea.quick is not None:
+            idea.quick = quick.with_problem(idea.quick, hmw, definition.id)
     db.commit()
     return MindmapStartOut(idea=idea_out(db, idea), definition_id=definition.id if definition else None)
 

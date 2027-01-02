@@ -50,6 +50,7 @@ def idea_out(db: Session, idea: Idea) -> IdeaOut:
         origin_text=origin.raw_text if origin else None,
         map_id=map_id,
         map_branches=count(select(func.count(MindmapNode.id)).where(MindmapNode.mindmap_id == map_id)) - 1 if map_id else 0,
+        quick=idea.quick is not None,
         created_at=idea.created_at,
     )
 
@@ -124,6 +125,7 @@ def start_growing(
     idea = own_idea(db, user, idea_id)
     if idea.growing_since is None:
         idea.growing_since = datetime.now(timezone.utc)
+        idea.quick = {}
         text = idea.raw_text.strip()
         db.add(ProblemCard(idea_id=idea.id, user_id=user.id, text=text, embedding=safe_embed(state, text)))
         db.commit()

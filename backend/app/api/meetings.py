@@ -479,6 +479,12 @@ def start_item(
     db.flush()
     db.refresh(made)
     item.status = "growing"
+    if body.to == "discover":  # 그때 나온 말을 가지로 펼쳐 둔다. 쓸 것은 사용자가 고른다
+        for at, text in enumerate(service.said(item.quote, item.text), start=1):
+            n = MindmapNode(mindmap_id=made.id, parent_id=node.id, position=at, text=text[:NODE_TEXT_MAX], source="file")
+            db.add(n)
+        db.flush()
+        db.refresh(made)
     out = mindmaps.start(made.id, MindmapStartIn(node_id=node.id, to=body.to, hmw_text=body.hmw_text), db, user, state)
     item.idea_id = out.idea.id
     db.commit()

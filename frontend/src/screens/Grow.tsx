@@ -59,7 +59,7 @@ export default function Grow({ ideaId, nav }: { ideaId: number; nav: GrowNav }) 
       {defs.map((d) => (
         <button key={d.id} className="def-item" onClick={() => setOpen(d)}>
           <span className="small muted">
-            {d.source === "mindmap" ? `마인드맵에서 바로 온 문제 · ${d.need}` : `${d.who}는 ${d.need}이 필요하다`}
+            {d.source === "mindmap" ? `마인드맵에서 바로 온 문제 · ${d.need}` : d.source === "quick" ? `추천에서 고른 문제 · ${d.need}` : `${d.who}는 ${d.need}이 필요하다`}
           </span>
           <strong>{d.hmw_text}</strong>
         </button>
@@ -94,7 +94,7 @@ export function GardenExtras() {
 // ---------------- 발전·전달: 한 화면에 생각 하나 ----------------
 
 const FAIL_OPTIONS: { key: FailStage; label: string; hint: string }[] = [
-  { key: "develop", label: "문제 해결로", hint: "다른 해결책을 테스트해요" },
+  { key: "develop", label: "문제 해결로", hint: "다른 아이디어를 테스트해요" },
   { key: "define", label: "문제 정하기로", hint: "풀 문제를 다시 봐요" },
   { key: "discover", label: "문제 인식으로", hint: "사람과 상황을 더 알아봐요" },
 ];
@@ -108,7 +108,7 @@ const DAYS = [
 const DECISIONS = [
   { key: "keep", label: "유지", hint: "이대로 다듬어 가요" },
   { key: "modify", label: "수정", hint: "바꿔서 다시 해 봐요" },
-  { key: "drop", label: "버리기", hint: "이 해결책은 내려놓아요" },
+  { key: "drop", label: "버리기", hint: "이 아이디어는 내려놓아요" },
 ] as const;
 const DECISION_KO = { keep: "유지", modify: "수정", drop: "버리기" } as const;
 
@@ -125,8 +125,8 @@ function testFields(def: Definition, d: TestDraft): TestField[] {
   return [
     {
       key: "hypothesis",
-      title: "이 해결책이 통하려면 무엇이 사실이어야 하나요?",
-      sub: "이게 틀리면 해결책 전체가 무너지는 것 하나만요.",
+      title: "이 아이디어가 통하려면 무엇이 사실이어야 하나요?",
+      sub: "이게 틀리면 아이디어 전체가 무너지는 것 하나만요.",
       placeholder: "확인할 가설 하나",
       examples: [`${def.who}가 이 방법을 한 번 써 보면 다시 쓰고 싶어 한다`, `${def.who}가 지금 쓰는 방법보다 이게 더 편하다고 느낀다`],
     },
@@ -269,7 +269,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
   async function add(text: string, qid?: number, type?: string) {
     const s = await api.addSolution(def.id, text, qid, type);
     setSolutions((ss) => [...(ss ?? []), s]);
-    setNote(`🌱 해결책을 심었어요 (${solutions!.length + 1}개)`);
+    setNote(`🌱 아이디어를 심었어요 (${solutions!.length + 1}개)`);
   }
   const replaceTest = (t: SolutionTest) => setTests((ts) => (ts.some((x) => x.id === t.id) ? ts.map((x) => (x.id === t.id ? t : x)) : [...ts, t]));
   const backToList = (
@@ -279,7 +279,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
   );
   const toWrite = (
     <button className="link small" onClick={() => setScreen({ s: "write" })}>
-      해결책 쓰기로
+      아이디어 쓰기로
     </button>
   );
   const open = tests.filter((t) => !t.decision);
@@ -289,8 +289,8 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
     if (key === "define") return `풀 문제: ${def.hmw_text}`;
     if (key === "discover") return `${def.who}의 상황을 더 알아봐요 · 막고 있던 것: ${def.insight}`;
     const others = solutions!.filter((x) => x.id !== sid);
-    if (!others.length) return "새 해결책을 더 떠올려요";
-    return `다른 해결책: ${others[0].text}${others.length > 1 ? ` 외 ${others.length - 1}개` : ""}`;
+    if (!others.length) return "새 아이디어를 더 떠올려요";
+    return `다른 아이디어: ${others[0].text}${others.length > 1 ? ` 외 ${others.length - 1}개` : ""}`;
   }
 
   switch (screen.s) {
@@ -298,14 +298,14 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
       return (
         <Focus
           note={note}
-          kicker={`해결책 만들기 · 해결책 ${solutions.length}개`}
+          kicker={`아이디어 만들기 · 아이디어 ${solutions.length}개`}
           title={def.hmw_text}
-          sub={solutions.length ? "더 떠오르는 대로 적어 보세요." : "떠오르는 해결책부터 자유롭게 적어 보세요."}
+          sub={solutions.length ? "더 떠오르는 대로 적어 보세요." : "떠오르는 아이디어부터 자유롭게 적어 보세요."}
           links={
             <>
               {solutions.length > 0 && (
                 <button className="link small" onClick={() => setScreen({ s: "list" })}>
-                  심은 해결책 {solutions.length}개
+                  심은 아이디어 {solutions.length}개
                 </button>
               )}
               {solutions.length > 0 && (
@@ -330,7 +330,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
           <Answer
             initial={half}
             onText={setHalf}
-            placeholder="해결책 하나 (엉뚱해도, 앱이 아니어도 괜찮아요)"
+            placeholder="아이디어 하나 (엉뚱해도, 앱이 아니어도 괜찮아요)"
             button="심기"
             onSubmit={(t) => {
               if (!looksStuck(t)) return add(t);
@@ -371,7 +371,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
     case "stuck":
       return (
         <StuckScreen
-          kicker="해결책 만들기 · 막혔을 때"
+          kicker="아이디어 만들기 · 막혔을 때"
           onClose={() => setScreen({ s: "write" })}
           tools={DEVELOP_TOOLS(
             () => setScreen({ s: "scamper" }),
@@ -385,14 +385,14 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
 
     case "borrowSimilar":
       return (
-        <Focus kicker="해결책 만들기 · 비슷한 사례" title="비슷한 문제를 다른 분야는 어떻게 풀었을까요?" links={toWrite}>
+        <Focus kicker="아이디어 만들기 · 비슷한 사례" title="비슷한 문제를 다른 분야는 어떻게 풀었을까요?" links={toWrite}>
           <Similar def={def} />
         </Focus>
       );
 
     case "list":
       return (
-        <Focus kicker="해결책 만들기" title={`심은 해결책 ${solutions.length}개`} links={toWrite}>
+        <Focus kicker="아이디어 만들기" title={`심은 아이디어 ${solutions.length}개`} links={toWrite}>
           <ul className="plain-list">
             {solutions.map((s) => (
               <li key={s.id}>
@@ -417,8 +417,8 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
     case "pick":
       return (
         <Focus
-          kicker="해결책 확인하기 · 고르기"
-          title="먼저 테스트해 볼 해결책 하나를 고르세요"
+          kicker="아이디어 확인하기 · 고르기"
+          title="먼저 테스트해 볼 아이디어 하나를 고르세요"
           links={
             <>
               <button className="link small" onClick={() => setScreen({ s: "nuf" })}>
@@ -446,7 +446,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
     case "nuf":
       return (
         <Focus
-          kicker="해결책 확인하기 · 점수로 비교하기"
+          kicker="아이디어 확인하기 · 점수로 비교하기"
           title="새로움 · 유용함 · 실현 가능성을 1~5점으로"
           links={
             <button className="link small" onClick={() => setScreen({ s: "pick" })}>
@@ -459,18 +459,18 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
       );
 
     case "deliverStuck":
-      return <StuckScreen kicker="해결책 확인하기 · 막혔을 때" tools={DELIVER_TOOLS} onClose={() => setScreen(screen.back)} />;
+      return <StuckScreen kicker="아이디어 확인하기 · 막혔을 때" tools={DELIVER_TOOLS} onClose={() => setScreen(screen.back)} />;
 
     case "test": {
       const fields = testFields(def, draft);
       const f = fields[screen.i];
       return (
         <Focus
-          kicker={`해결책 확인하기 · 가장 작은 테스트 ${screen.i + 1}/${TEST_STEPS}`}
+          kicker={`아이디어 확인하기 · 가장 작은 테스트 ${screen.i + 1}/${TEST_STEPS}`}
           title={f.title}
           sub={
             <>
-              <span className="muted">해결책: {sol(screen.sid)?.text}</span>
+              <span className="muted">아이디어: {sol(screen.sid)?.text}</span>
               {f.sub && (
                 <>
                   <br />
@@ -490,7 +490,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
                 </button>
               )}
               <button className="link small" onClick={() => setScreen({ s: "pick" })}>
-                다른 해결책 고르기
+                다른 아이디어 고르기
               </button>
             </>
           }
@@ -525,7 +525,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
     case "onFail":
       return (
         <Focus
-          kicker={`해결책 확인하기 · 가장 작은 테스트 5/${TEST_STEPS}`}
+          kicker={`아이디어 확인하기 · 가장 작은 테스트 5/${TEST_STEPS}`}
           title="기준에 못 미치면 어디로 돌아갈까요?"
           sub={`성공 기준: ${draft.success_criterion}`}
           links={
@@ -552,7 +552,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
     case "days":
       return (
         <Focus
-          kicker={`해결책 확인하기 · 가장 작은 테스트 ${TEST_STEPS}/${TEST_STEPS}`}
+          kicker={`아이디어 확인하기 · 가장 작은 테스트 ${TEST_STEPS}/${TEST_STEPS}`}
           title="결과는 언제 물어볼까요?"
           links={
             <button className="link small" onClick={() => setScreen({ s: "onFail", sid: screen.sid })}>
@@ -588,7 +588,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
       return (
         <Focus
           note={note}
-          kicker="해결책 확인하기 · 테스트 계획"
+          kicker="아이디어 확인하기 · 테스트 계획"
           title={screen.t.action}
           sub={
             <>
@@ -600,7 +600,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
           links={
             <>
               <button className="link small" onClick={() => setScreen({ s: "pick" })}>
-                다른 해결책도 테스트
+                다른 아이디어도 테스트
               </button>
               {toWrite}
               {backToList}
@@ -627,7 +627,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
             이전
           </button>
         ) : null;
-      const kicker = `해결책 확인하기 · 테스트 결과 ${screen.i + 1}/5`;
+      const kicker = `아이디어 확인하기 · 테스트 결과 ${screen.i + 1}/5`;
       const saveText = (field: "result" | "quote" | "learned") => async (text: string) => {
         const nt = await api.editTest(t.id, { [field]: text });
         replaceTest(nt);
@@ -707,7 +707,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
       return (
         <Focus
           kicker={kicker}
-          title="이 해결책을 어떻게 할까요?"
+          title="이 아이디어를 어떻게 할까요?"
           sub={`${t.met ? MET_KO[t.met] + " · " : ""}결과: ${t.result}${t.learned ? ` · 배운 것: ${t.learned}` : ""}`}
           links={prevBtn}
         >
@@ -734,8 +734,8 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
       const failTo = t.on_fail as FailStage;
       return (
         <Focus
-          kicker={`해결책 확인하기 · ${DECISION_KO[t.decision!]}`}
-          title={keep ? "이 해결책을 한 문장 카드로 남겨 볼까요?" : `정해 둔 대로 ${FAIL_KO[failTo]} 돌아가 볼까요?`}
+          kicker={`아이디어 확인하기 · ${DECISION_KO[t.decision!]}`}
+          title={keep ? "이 아이디어를 한 문장 카드로 남겨 볼까요?" : `정해 둔 대로 ${FAIL_KO[failTo]} 돌아가 볼까요?`}
           sub={
             keep ? undefined : (
               <>
@@ -796,7 +796,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
     case "after":
       // 한 문장을 저장한 뒤에는 다른 갈래 없이 "심기"만 (2026-12-16 사용자 결정)
       return (
-        <Focus kicker="해결책 확인하기 · 한 문장 카드" title="이 한 문장을 정원에 심을까요?">
+        <Focus kicker="아이디어 확인하기 · 한 문장 카드" title="이 한 문장을 정원에 심을까요?">
           <OneLine sentence={screen.card.sentence} style={screen.card.style} />
           <button className="primary wide" onClick={() => setScreen({ s: "planted", card: screen.card })}>
             🌱 정원에 심기
@@ -806,7 +806,7 @@ function DefinitionWork({ def, nav, onBack }: { def: Definition; nav: GrowNav; o
 
     case "planted":
       return (
-        <Focus kicker="해결책 확인하기 · 한 문장 카드" title="🌳 정원에 심었어요" links={backToList}>
+        <Focus kicker="아이디어 확인하기 · 한 문장 카드" title="🌳 정원에 심었어요" links={backToList}>
           <OneLine sentence={screen.card.sentence} style={screen.card.style} />
         </Focus>
       );
@@ -834,7 +834,7 @@ function Story({ def, links }: { def: Definition; links: React.ReactNode }) {
 
   if (text)
     return (
-      <Focus kicker="해결책 확인하기 · 지금까지의 이야기" title="내가 적은 내용으로 정리했어요" sub={`남은 리워드 ${info.balance}`} links={links}>
+      <Focus kicker="아이디어 확인하기 · 지금까지의 이야기" title="내가 적은 내용으로 정리했어요" sub={`남은 리워드 ${info.balance}`} links={links}>
         <pre className="story">{text}</pre>
         <button
           className="primary wide"
@@ -854,7 +854,7 @@ function Story({ def, links }: { def: Definition; links: React.ReactNode }) {
 
   return (
     <Focus
-      kicker="해결책 확인하기 · 지금까지의 이야기"
+      kicker="아이디어 확인하기 · 지금까지의 이야기"
       title="지금까지 적은 내용을 300자 글로 정리할까요?"
       sub={
         <>
@@ -941,12 +941,12 @@ function WidenFocus({
 
   if (!q || busy) return <Loading text="질문을 고르는 중…" />;
   return (
-    <Focus kicker="해결책 만들기 · 생각 넓히기" title={q.text} sub={`풀 문제: ${def.hmw_text}`} links={links}>
+    <Focus kicker="아이디어 만들기 · 생각 넓히기" title={q.text} sub={`풀 문제: ${def.hmw_text}`} links={links}>
       <Answer
         key={q.id ?? q.text}
         initial={half}
         onText={onHalf}
-        placeholder="이 질문으로 떠오른 해결책 하나"
+        placeholder="이 질문으로 떠오른 아이디어 하나"
         button="심기"
         onSubmit={(t) => {
           if (!looksStuck(t)) return onUse(t, q.id);
@@ -966,7 +966,7 @@ function ScamperFocus({ def, onUse, onBack }: { def: Definition; onUse: (t: stri
   const [q, setQ] = useState<Question | null>(null);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
-  const [planted, setPlanted] = useState(0); // 이 화면에서 카드로 심은 해결책 수
+  const [planted, setPlanted] = useState(0); // 이 화면에서 카드로 심은 아이디어 수
   async function draw(afterUse = false) {
     setError("");
     setQ(null);
@@ -987,12 +987,12 @@ function ScamperFocus({ def, onUse, onBack }: { def: Definition; onUse: (t: stri
   );
   const links = (
     <button className="link small" onClick={onBack}>
-      해결책 쓰기로{planted > 0 ? ` (카드로 ${planted}개 심음)` : ""}
+      아이디어 쓰기로{planted > 0 ? ` (카드로 ${planted}개 심음)` : ""}
     </button>
   );
   if (error)
     return (
-      <Focus kicker="해결책 만들기 · SCAMPER" title="카드를 받지 못했어요" sub={error} links={links}>
+      <Focus kicker="아이디어 만들기 · SCAMPER" title="카드를 받지 못했어요" sub={error} links={links}>
         {drawButton}
       </Focus>
     );
@@ -1001,19 +1001,19 @@ function ScamperFocus({ def, onUse, onBack }: { def: Definition; onUse: (t: stri
   return (
     <Focus
       note={note || undefined}
-      kicker={`해결책 만들기 · SCAMPER · ${SCAMPER_KO[type] ?? type}`}
+      kicker={`아이디어 만들기 · SCAMPER · ${SCAMPER_KO[type] ?? type}`}
       title={q.question_text}
       sub={def.hmw_text}
       links={links}
     >
       <Answer
         key={q.id}
-        placeholder="이 카드로 떠오른 해결책"
-        button="해결책으로 심기"
+        placeholder="이 카드로 떠오른 아이디어"
+        button="아이디어로 심기"
         onSubmit={async (t) => {
           await onUse(t, q.id);
           setPlanted((n) => n + 1);
-          setNote("🌱 해결책으로 심었어요 · 다음 카드예요");
+          setNote("🌱 아이디어로 심었어요 · 다음 카드예요");
           await draw(true);
         }}
       />
@@ -1052,7 +1052,7 @@ function CardFocus({
   if (!versions) return <Loading text="불러오는 중…" />;
   return (
     <Focus
-      kicker="해결책 확인하기 · 한 문장 카드"
+      kicker="아이디어 확인하기 · 한 문장 카드"
       title="처음 보는 사람도 바로 이해할 한 문장으로 적어 보세요"
       sub={solutions.find((s) => s.id === ids[0])?.text}
       links={
@@ -1073,7 +1073,7 @@ function CardFocus({
             막혔어요 → 신선의 초안 보기
           </button>
           <button className="link small" onClick={onBack}>
-            해결책 쓰기로
+            아이디어 쓰기로
           </button>
         </>
       }
@@ -1110,7 +1110,7 @@ function Deliver({ solutions }: { solutions: Solution[] }) {
     api.scores(did).then((ss) => setScores(Object.fromEntries(ss.map((s) => [s.solution_id, s]))));
   }, [did]);
 
-  if (solutions.length === 0) return <p className="empty">먼저 해결책을 적어 주세요.</p>;
+  if (solutions.length === 0) return <p className="empty">먼저 아이디어를 적어 주세요.</p>;
 
   const sorted = [...solutions].sort((a, b) => (scores[b.id]?.total ?? -1) - (scores[a.id]?.total ?? -1));
   const update = (s: Score) => setScores((m) => ({ ...m, [s.solution_id]: s }));
@@ -1118,7 +1118,7 @@ function Deliver({ solutions }: { solutions: Solution[] }) {
   return (
     <div>
       <p className="muted small">
-        해결책마다 새로움(N)·유용함(U)·실현 가능성(F)을 1~5점으로 매겨요. 점수가 높은 것부터 위로 올라와요.
+        아이디어마다 새로움(N)·유용함(U)·실현 가능성(F)을 1~5점으로 매겨요. 점수가 높은 것부터 위로 올라와요.
       </p>
       {sorted.map((s) => (
         <NufRow key={s.id} solution={s} score={scores[s.id]} onScore={update} />
@@ -1173,7 +1173,7 @@ function NufRow({ solution, score, onScore }: { solution: Solution; score?: Scor
       </button>
       {open && (
         <div className="assumptions">
-          <p className="muted small">이 해결책이 통하려면 참이어야 하는 것들이에요. 확인한 것에 체크해요.</p>
+          <p className="muted small">이 아이디어가 통하려면 참이어야 하는 것들이에요. 확인한 것에 체크해요.</p>
           {items.map((a, i) => (
             <label key={i} className="check">
               <input

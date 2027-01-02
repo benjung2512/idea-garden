@@ -7,7 +7,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import auth, define, define_more, deliver, develop, discover, extract, feed, field_tests, meetings, mindmaps, missions, questions, story
+from app.api import auth, define, define_more, deliver, develop, discover, extract, feed, field_tests, meetings, mindmaps, missions, questions, quick, story
 from app.core.config import Settings, get_settings
 from app.core.db import get_db, init_engine
 from app.deps import build_state
@@ -57,6 +57,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         develop.router,
         deliver.router,
         field_tests.router,
+        quick.router,
         missions.router,
         feed.router,
         questions.router,
