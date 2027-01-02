@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api";
 import { Focus, Loading } from "../components/Focus";
+import SpreadMap from "../components/SpreadMap";
+import { useSaved } from "../resume";
 import type { Idea, Quick as Path, QuickBranch, QuickGather, QuickStep, Stage } from "../types";
 import type { JourneyStage } from "./Journeys";
 
@@ -312,29 +314,40 @@ function Branches(p: {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [all, setAll] = useState(false);
+  const [look, setLook] = useSaved<"map" | "list">("map-view", "map"); // 마인드맵 탭과 같이 쓴다
   const choosing = p.step === "pain";
   const leaves = p.have.filter((b) => !b.head);
   const count = leaves.filter((b) => b.on).length;
   const spare = leaves.filter((b) => !b.on).slice(0, SHOWN);
   const shown = all ? leaves : leaves.filter((b) => b.on || spare.includes(b));
-  const leaf = (b: QuickBranch) => (
-    <li key={b.id}>
-      {choosing ? (
-        <button className={`quick-branch${b.on ? "" : " off"}`} aria-pressed={b.on} disabled={p.busy} onClick={() => p.onChoose(b.id, !b.on)}>
-          <span>{b.text}</span>
-          <span className="quick-mark" aria-hidden="true">
-            {b.on ? "✓" : ""}
-          </span>
+  const face = (b: QuickBranch) =>
+    choosing ? (
+      <button className={`quick-branch${b.on ? "" : " off"}`} aria-pressed={b.on} disabled={p.busy} onClick={() => p.onChoose(b.id, !b.on)}>
+        <span>{b.text}</span>
+        <span className="quick-mark" aria-hidden="true">
+          {b.on ? "✓" : ""}
+        </span>
+      </button>
+    ) : (
+      <div className="quick-branch">
+        <span>{b.text}</span>
+        <button aria-label={`${b.text} 빼기`} disabled={p.busy} onClick={() => p.onDrop(b.id)}>
+          ×
         </button>
-      ) : (
-        <div className="quick-branch">
-          <span>{b.text}</span>
-          <button aria-label={`${b.text} 빼기`} disabled={p.busy} onClick={() => p.onDrop(b.id)}>
-            ×
-          </button>
-        </div>
-      )}
-    </li>
+      </div>
+    );
+  const leaf = (b: QuickBranch) => <li key={b.id}>{face(b)}</li>;
+  const maybe = (o: { text: string; why: string; angle: string }) => (
+    <button className="quick-branch maybe" disabled={p.busy} onClick={() => p.onAdd(o.text)}>
+      <span>
+        <span className="quick-angle">AI{o.angle && ` · ${o.angle}`}</span>
+        {o.text}
+        {o.why && <span className="choice-hint">{o.why}</span>}
+      </span>
+      <span className="quick-mark" aria-hidden="true">
+        ＋
+      </span>
+    </button>
   );
   const form = (
     <form
@@ -380,47 +393,60 @@ function Branches(p: {
       )}
     </>
   );
+  const heads = p.have.filter((b) => b.head && shown.some((x) => x.under === b.id));
+  const around = [
+    { id: "centre", parent_id: null, text: p.centre, face: <p className="quick-centre">{p.centre}</p> },
+    ...heads.map((h) => ({ id: h.id, parent_id: "centre", text: h.text, face: <b>{h.text}</b> })),
+    ...shown.map((b) => ({ id: b.id, parent_id: b.under ?? "centre", text: b.text, face: face(b) })),
+    ...p.options.map((o) => ({ id: `ai:${o.text}`, parent_id: "centre", text: o.text, face: maybe(o) })),
+  ];
   return (
     <>
       {!leaves.length && form}
-      <div className="quick-map">
-        {leaves.length > 0 && choosing && <p className="small muted">풀어 볼 만한 것만 골라요. 여러 개여도 돼요.</p>}
-        <p className="quick-centre">{p.centre}</p>
-        <ul>
-          {p.have
-            .filter((b) => b.head && shown.some((x) => x.under === b.id))
-            .map((h) => (
+      {look === "map" && around.length > 1 ? (
+        <>
+          {leaves.length > 0 && choosing && <p className="small muted">풀어 볼 만한 것만 골라요. 여러 개여도 돼요.</p>}
+          <SpreadMap inline nodes={around} node={(n) => n.face} onList={() => setLook("list")} />
+          {leaves.length > shown.length && (
+            <button className="link small" onClick={() => setAll(true)}>
+              {leaves.length - shown.length}개 더 보기
+            </button>
+          )}
+          {leaves.length > 0 && form}
+          {help}
+        </>
+      ) : (
+        <div className="quick-map">
+          {around.length > 1 && (
+            <button className="link small" onClick={() => setLook("map")}>
+              맵으로 보기
+            </button>
+          )}
+          {leaves.length > 0 && choosing && <p className="small muted">풀어 볼 만한 것만 골라요. 여러 개여도 돼요.</p>}
+          <p className="quick-centre">{p.centre}</p>
+          <ul>
+            {heads.map((h) => (
               <li key={h.id} className="group">
                 <b>{h.text}</b>
                 <ul>{shown.filter((b) => b.under === h.id).map(leaf)}</ul>
               </li>
             ))}
-          {shown.filter((b) => b.under === null).map(leaf)}
-          {leaves.length > shown.length && (
-            <li>
-              <button className="link small" onClick={() => setAll(true)}>
-                {leaves.length - shown.length}개 더 보기
-              </button>
-            </li>
-          )}
-          {leaves.length > 0 && <li>{form}</li>}
-          {p.options.map((o) => (
-            <li key={o.text}>
-              <button className="quick-branch maybe" disabled={p.busy} onClick={() => p.onAdd(o.text)}>
-                <span>
-                  <span className="quick-angle">AI{o.angle && ` · ${o.angle}`}</span>
-                  {o.text}
-                  {o.why && <span className="choice-hint">{o.why}</span>}
-                </span>
-                <span className="quick-mark" aria-hidden="true">
-                  ＋
-                </span>
-              </button>
-            </li>
-          ))}
-          <li>{help}</li>
-        </ul>
-      </div>
+            {shown.filter((b) => b.under === null).map(leaf)}
+            {leaves.length > shown.length && (
+              <li>
+                <button className="link small" onClick={() => setAll(true)}>
+                  {leaves.length - shown.length}개 더 보기
+                </button>
+              </li>
+            )}
+            {leaves.length > 0 && <li>{form}</li>}
+            {p.options.map((o) => (
+              <li key={o.text}>{maybe(o)}</li>
+            ))}
+            <li>{help}</li>
+          </ul>
+        </div>
+      )}
       {leaves.length > 0 && (
         <>
           {p.changed && <p className="small muted">앞에서 정한 것이나 모은 것이 바뀌었어요. 살펴보고 다시 눌러 주세요.</p>}
