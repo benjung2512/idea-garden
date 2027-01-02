@@ -1,16 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../api";
 import type { Idea, MapNode, Mindmap } from "../types";
 import { Loading } from "../components/Focus";
 import NodeDetails from "../components/NodeDetails";
 import NoteText from "../components/NoteText";
+import SpreadMap from "../components/SpreadMap";
 import { below, foldDeep, foldedKey, kidsOf } from "../mapfold";
 import { hasSaved, saveNow, useSaved } from "../resume";
 import StartFromMap from "./StartFromMap";
 
 const UNDO = { add: "더하기 되돌리기", edit: "고치기 되돌리기", move: "옮기기 되돌리기", delete: "지우기 되돌리기" };
 
-const MANY = 30; // 가지가 이보다 많으면 깊은 곳은 접어서 연다
+const MANY = 12; // 가지가 이보다 많으면 큰 가지까지만 펼쳐서 연다
 
 /** 마인드맵 하나: 가지를 누르면 아래에서 더하고 고친다. 언제든 원하는 가지로 더블 다이아몬드를 시작한다. */
 export default function MindmapView({
@@ -30,6 +31,7 @@ export default function MindmapView({
   const [foldedIds, setFoldedIds] = useSaved<number[]>(foldedKey(id), []);
   const folded = useMemo(() => new Set(foldedIds), [foldedIds]);
   const setFolded = (next: (f: Set<number>) => Set<number>) => setFoldedIds((f) => [...next(new Set(f))]);
+  const [look, setLook] = useSaved<"map" | "list">("map-view", "map");
   const [mode, setMode] = useState<"add" | "edit" | "move">("add");
   const [text, setText] = useState("");
   const [sorting, setSorting] = useState(false); // AI가 세부 내용을 정리하는 중
@@ -37,6 +39,10 @@ export default function MindmapView({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [top, setTop] = useState(0); // 맵이 시작하는 높이
+  const [covered, setCovered] = useState(0); // 아래쪽 칸이 맵을 가린 높이
 
   useEffect(() => {
     api.mindmap(id).then(
@@ -60,6 +66,24 @@ export default function MindmapView({
     );
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 맵은 위 막대 아래부터 탭 막대 위까지 화면을 채운다
+  useLayoutEffect(() => {
+    const measure = () => barRef.current && setTop(Math.max(0, barRef.current.getBoundingClientRect().bottom));
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  });
+  const ready = !!map && !starting;
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    const measure = () => setCovered(panel.offsetHeight);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(panel);
+    return () => ro.disconnect();
+  }, [ready]);
+
   const kids = useMemo(() => kidsOf(map?.nodes ?? []), [map]);
 
   if (!map) return <Loading text="마인드맵을 여는 중…" />;
@@ -80,12 +104,15 @@ export default function MindmapView({
     }
   }
 
+  const fold = (id: number, shut: boolean) => setFolded((f) => (shut ? new Set([...f, id]) : new Set([...f].filter((x) => x !== id))));
+
   function pick(n: MapNode) {
     if (mode === "move" && n.id !== node.id) {
       act(() => api.editNode(node.id, { parent_id: n.id })).then((ok) => ok && setMode("add"));
       return;
     }
     setPicked(n.id);
+    if (look === "map" && folded.has(n.id)) fold(n.id, false);
     setMode("add");
     setText("");
     setError("");
@@ -149,21 +176,26 @@ export default function MindmapView({
 
   const origin = node.source === "ai" ? "AI가 한 말" : map.nodes.some((n) => n.source === "ai" || n.source === "me") ? "원본 대화" : "원본 글";
 
+  const box = (n: MapNode) => (
+    <button className={`mm-node${n.id === node.id ? " on" : ""}${n.source === "ai" ? " ai" : ""}`} aria-pressed={n.id === node.id} onClick={() => pick(n)}>
+      {n.text}
+      {n.idea_id && n.card_id && <span className="mm-tag">키우는 중</span>}
+    </button>
+  );
+
+  /** 목록으로 볼 때 */
   const branch = (n: MapNode, depth: number) => {
     const cs = kids.get(n.id) ?? [];
     const shut = folded.has(n.id);
     return (
       <li key={n.id} className={`mm-branch d${Math.min(depth, 3)}`}>
         <div className="mm-cell">
-          <button className={`mm-node${n.id === node.id ? " on" : ""}${n.source === "ai" ? " ai" : ""}`} aria-pressed={n.id === node.id} onClick={() => pick(n)}>
-            {n.text}
-            {n.idea_id && n.card_id && <span className="mm-tag">키우는 중</span>}
-          </button>
+          {box(n)}
           {cs.length > 0 && depth > 0 && (
             <button
               className="mm-fold"
               aria-label={shut ? `${n.text} 펼치기` : `${n.text} 접기`}
-              onClick={() => setFolded((f) => (shut ? new Set([...f].filter((x) => x !== n.id)) : new Set([...f, n.id])))}
+              onClick={() => fold(n.id, !shut)}
             >
               {shut ? `+${cs.length}` : "−"}
             </button>
@@ -176,7 +208,7 @@ export default function MindmapView({
 
   return (
     <section className="mm-screen">
-      <div className="mm-bar">
+      <div className="mm-bar" ref={barRef}>
         <button className="link" onClick={onBack}>
           ← 마인드맵 목록
         </button>
@@ -200,11 +232,22 @@ export default function MindmapView({
         )}
       </div>
 
-      <div className="mm-scroll">
-        <ul className="mm-tree">{branch(root, 0)}</ul>
-      </div>
+      {look === "map" ? (
+        <div className="mm-field" style={{ top }}>
+          <SpreadMap nodes={map.nodes} node={box} folded={folded} onFold={(n, shut) => fold(Number(n), shut)} at={node.id} covered={covered} onList={() => setLook("list")} />
+        </div>
+      ) : (
+        <>
+          <button className="link small" onClick={() => setLook("map")}>
+            맵으로 보기
+          </button>
+          <div className="mm-scroll">
+            <ul className="mm-tree">{branch(root, 0)}</ul>
+          </div>
+        </>
+      )}
 
-      <div className="mm-panel">
+      <div className="mm-panel" ref={panelRef}>
         {mode === "move" ? (
           <>
             <p className="small">
