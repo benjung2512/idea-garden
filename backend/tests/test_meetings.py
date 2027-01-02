@@ -6,7 +6,7 @@ import pytest
 from app.core.db import get_db
 from app.llm.base import Provider, ProviderResult
 from app.llm.client import LLMClient, ModelsConfig
-from app.models import Meeting, QuestionLog
+from app.models import Meeting, MeetingItem, QuestionLog
 from app.services import meeting as service
 from tests.test_llm_client import PROMPT, Scripted, cfg
 
@@ -359,9 +359,67 @@ def test_open_items_know_where_to_go(client, auth):
 def test_route_uses_only_what_was_said():
     lines = ["지호: 알림은 아침에 보내자.", "하은: 저는 밤이 좋아요."]
     r = service.route({"way": "choose", "why": "갈렸어요", "choices": ["알림은 아침에 보낸다", "알림은 밤에 보낸다", "이메일로 대신한다", 3], "next": "x"}, lines)
-    assert r == {"way": "choose", "why": "갈렸어요", "choices": ["알림은 아침에 보낸다", "알림은 밤에 보낸다"], "next": ""}
+    assert r == {"way": "choose", "why": "갈렸어요", "choices": ["알림은 아침에 보낸다", "알림은 밤에 보낸다"], "next": "", "ask": "", "hints": []}
     assert service.route({"way": "choose", "choices": ["알림은 아침에 보낸다"]}, lines)["way"] == service.UNSURE  # 고를 것이 없다
     assert service.route({}, lines)["way"] == service.route({"way": "몰라"}, lines)["way"] == service.UNSURE
+
+
+def test_item_with_its_answers_written_never_asks_for_ideas():
+    for text, want in (
+        ("알림을 낮에 보낼지 저녁에 보낼지", ["알림을 낮에 보내기", "알림을 저녁에 보내기"]),
+        ("메모를 자동으로 묶을지, 아니면 직접 묶게 할지 정하지 못함", ["메모를 자동으로 묶기", "직접 묶게 하기"]),
+        ("로그인을 넣을지 말지", ["로그인을 넣기", "하지 않기"]),
+        ("앱을 직접 만들지 외주로 맡길지", ["앱을 직접 만들기", "외주로 맡기기"]),
+        ("알림 시간은 낮이냐 저녁이냐", ["낮", "저녁"]),
+        ("낮과 저녁 중 언제 알림을 보낼지", ["낮", "저녁"]),
+        ("무엇을 먼저 할지 언제 할지", []), ("앱 이름을 무엇으로 할지", []), ("공지를 어떻게 할지", []),
+        ("홍보 방법", []), ("회의와 개발 중 생긴 문제", []),
+    ):
+        assert service.either(text) == want, text
+    text = "알림을 낮에 보낼지 저녁에 보낼지"
+    r = service.route({"way": "ideas", "text": text, "ask": "무엇이 좋을까요?"}, [])
+    assert r["way"] == "choose" and len(r["choices"]) == 2 and r["ask"] == ""
+    assert service.route({"way": "talk", "text": text}, [])["way"] == "talk"
+    assert service.seen(text, None)["way"] == service.seen(text, {"way": "ideas", "next": "x"})["way"] == "choose"
+    assert service.seen("홍보 방법", None) is None
+
+
+def test_question_must_be_short_and_asking():
+    assert service.question({"ask": " 언제  열까요? ", "hints": ["점심", 3, "밤", "새벽"]}) == {"ask": "언제 열까요?", "hints": ["점심", "밤"]}
+    for bad in ("아무거나 적어요", "가" * 90 + "?", 3, None):
+        assert service.question({"ask": bad, "hints": ["점심"]}) == {"ask": "", "hints": []}
+
+
+def test_old_and_handwritten_items_get_judged_once(client, auth, logs):
+    m = make(client, auth, text="민지: 홍보는 어떻게 하지?").json()
+    assert m["unread"] == []
+    for text in ("알림은 아침 아니면 밤?", "이름은?"):
+        m = client.post(f"/api/meetings/{m['id']}/items", json={"kind": "open", "text": text}, headers=auth).json()
+    db = next(get_db())
+    old = db.get(MeetingItem, of(m, "open")[0]["id"])
+    old.route = {"way": "ideas", "why": "", "next": "", "choices": []}  # 맞춘 질문이 없던 때 정리한 안건
+    db.commit()
+    db.close()
+    m = client.get(f"/api/meetings/{m['id']}", headers=auth).json()
+    assert m["unread"] == [i["id"] for i in of(m, "open")]
+    m = client.post(f"/api/meetings/{m['id']}/routes", headers=auth).json()
+    assert m["unread"] == [] and [i["route"]["way"] for i in of(m, "open")] == ["ideas", "choose", "ideas"]
+    assert all(i["route"]["ask"] for i in of(m, "open"))
+    client.post(f"/api/meetings/{m['id']}/routes", headers=auth)
+    q = [q for q in logs() if q.question_type == "meeting_route"]
+    assert len(q) == 1 and q[0].raw_output is None and "meeting→" in q[0].route_reason
+    # 글을 고치면 다시 판단하고, 사용자가 상황을 바꾸면 그대로 둔다
+    first, second = of(m, "open")[:2]
+    assert client.patch(f"/api/meeting-items/{first['id']}", json={"text": "전단을 뿌릴지 말지"}, headers=auth).json()["unread"] == [first["id"]]
+    assert client.patch(f"/api/meeting-items/{second['id']}", json={"way": "ideas"}, headers=auth).json()["unread"] == [first["id"]]
+
+
+def test_without_ai_nothing_is_sent_but_plain_choices_show(client, auth, logs):
+    m = make(client, auth, use_ai=False).json()
+    m = client.post(f"/api/meetings/{m['id']}/items", json={"kind": "open", "text": "전단을 뿌릴지 말지"}, headers=auth).json()
+    assert m["unread"] == [] and of(m, "open")[0]["route"]["way"] == "choose"
+    client.post(f"/api/meetings/{m['id']}/routes", headers=auth)
+    assert logs() == []
 
 
 def test_way_checker_reads_script_and_grades():

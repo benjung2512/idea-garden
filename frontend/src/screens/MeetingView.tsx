@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, ApiError } from "../api";
 import { Focus, Loading } from "../components/Focus";
 import { loadSaved, saveNow, useSaved } from "../resume";
@@ -71,6 +71,36 @@ export default function MeetingView({
       window.clearTimeout(timer);
     };
   }, [id]);
+
+  // 예전에 정리했거나 직접 적은 안건은 열 때 한 번에 판단한다
+  const [judging, setJudging] = useState<number[]>([]);
+  const tried = useRef("");
+  const unread = (m?.unread ?? []).join();
+  useEffect(() => {
+    if (!unread || tried.current === unread) return;
+    tried.current = unread;
+    const ids = unread.split(",").map(Number);
+    setJudging(ids);
+    api
+      .judgeItems(id)
+      .then(
+        (x) =>
+          setM(
+            (now) =>
+              now && {
+                ...now,
+                unread: x.unread,
+                // 기다리는 동안 고친 안건은 그대로 둔다
+                items: now.items.map((i) => {
+                  const got = x.items.find((y) => y.id === i.id);
+                  return got && ids.includes(i.id) && got.text === i.text ? { ...i, route: got.route } : i;
+                }),
+              },
+          ),
+        () => {},
+      )
+      .finally(() => setJudging((js) => js.filter((j) => !ids.includes(j))));
+  }, [id, unread]);
 
   /** 서버에 보내고 돌아온 회의로 화면을 바꾼다. 되면 펼친 줄을 접는다. 실패하면 false */
   async function run(send: () => Promise<Meeting | void>): Promise<boolean> {
@@ -235,7 +265,7 @@ export default function MeetingView({
 
   /** 못 정한 것 하나. 회의를 읽을 때 판단한 상황에 맞는 일 하나만 크게 보여 준다 */
   const openBody = (i: MeetingItem) => {
-    const r = i.route ?? { way: "ideas" as const, why: "", next: "", choices: [] };
+    const r = i.route ?? { way: "ideas" as const, why: "", next: "", choices: [], ask: "", hints: [] };
     const go = (way: ItemWay) => start(i, way === "problem" ? "discover" : "develop", way === "problem" ? undefined : r.next || i.text);
     const main = (label: string, act: () => void) => (
       <button className="primary wide" disabled={busy} onClick={act}>
@@ -247,10 +277,9 @@ export default function MeetingView({
       <>
         {r.why && <p className="small muted meet-why">{r.why}</p>}
         <Quote item={i} />
-        {i.idea_id ? (
-          main("이어서 키우기", () => start(i, "discover"))
-        ) : r.way === "choose" ? (
+        {r.way === "choose" ? (
           <div className="meet-options">
+            {r.ask && <p className="meet-ask">{r.ask}</p>}
             {r.choices.length > 0 && <p className="small muted">회의에서 나온 답이에요. 하나 고르면 정한 것에 들어가요.</p>}
             {r.choices.map((c) => (
               <button key={c} className="choice" disabled={busy} onClick={() => decide(i, c)}>
@@ -258,6 +287,12 @@ export default function MeetingView({
               </button>
             ))}
           </div>
+        ) : i.idea_id ? (
+          main("이어서 키우기", () => start(i, "discover"))
+        ) : judging.includes(i.id) ? (
+          <p className="small muted" role="status">
+            이 안건에 맞는 방법을 찾는 중이에요…
+          </p>
         ) : r.way === "info" ? (
           <>
             <p>알아봐야 정할 수 있는 안건이에요.</p>
@@ -271,7 +306,7 @@ export default function MeetingView({
         ) : (
           main(WAYS[r.way], () => go(r.way))
         )}
-        {r.way === "choose" && !i.idea_id && (
+        {r.way === "choose" && (
           <Options
             item={i}
             busy={busy}
@@ -283,6 +318,11 @@ export default function MeetingView({
         <Add label={r.way === "choose" ? "다른 답 직접 적기" : "이미 답이 있으면 적기"} button="정했어요" busy={busy} onAdd={(t) => decide(i, t).then(() => true)} />
         <details className="meet-extra">
           <summary className="small">다르게 하기</summary>
+          {i.idea_id && r.way === "choose" && (
+            <button className="link small" disabled={busy} onClick={() => start(i, "discover")}>
+              이어서 키우기
+            </button>
+          )}
           {!i.idea_id &&
             (Object.keys(WAYS) as ItemWay[])
               .filter((w) => w !== r.way)

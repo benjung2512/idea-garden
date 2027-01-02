@@ -2099,6 +2099,9 @@ main {
   color: var(--action);
   font-weight: 600;
 }
+.meet-ask {
+  font-weight: 600;
+}
 .meet-section {
   border-top: 1px solid var(--line);
 }

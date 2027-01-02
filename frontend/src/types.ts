@@ -79,6 +79,9 @@ export interface Quick {
     asked: boolean;
     pick: { text: string; why: string; stale: boolean } | null;
     options: { text: string; why: string; angle: string }[];
+    /** 모으는 단계: 이 주제에 맞춘 좁은 질문과 짧은 예시. 아직 없으면 빈 글 */
+    ask: string;
+    hints: string[];
   }[];
   branches: Record<QuickGather, QuickBranch[]>;
   map_id: number | null;
@@ -364,7 +367,7 @@ export interface MeetingItem {
   asked: string | null;
   options: ItemOption[];
   /** 못 정한 것의 상황. 이대로 맞는 화면을 바로 연다. 판단한 적이 없으면 null */
-  route: { way: ItemWay; why: string; next: string; choices: string[] } | null;
+  route: { way: ItemWay; why: string; next: string; choices: string[]; ask: string; hints: string[] } | null;
 }
 export interface Todo {
   id: number;
@@ -397,6 +400,8 @@ export interface Meeting {
   items: MeetingItem[];
   todos: Todo[];
   before: Leftovers | null;
+  /** 아직 상황을 판단하지 않은 못 정한 것 */
+  unread: number[];
 }
 /** 지난 회의에서 남은 것 (이어진 앞 회의 전부에서 모은다) */
 export interface Leftovers {

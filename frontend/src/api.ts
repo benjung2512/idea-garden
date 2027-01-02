@@ -142,6 +142,8 @@ export const api = {
   grow: (id: number) => req<Idea>("POST", `/ideas/${id}/grow`),
   quick: (ideaId: number) => req<Quick>("GET", `/ideas/${ideaId}/quick`),
   quickOptions: (ideaId: number, step: QuickStep, more = false) => req<Quick>("POST", `/ideas/${ideaId}/quick/${step}/options${more ? "?more=true" : ""}`),
+  /** 모으는 화면의 질문을 이 주제에 맞게 좁힌다 */
+  quickAsk: (ideaId: number, step: QuickGather) => req<Quick>("POST", `/ideas/${ideaId}/quick/${step}/ask`),
   quickAdd: (ideaId: number, step: QuickGather, text: string) => req<Quick>("POST", `/ideas/${ideaId}/quick/${step}/branches`, { text }),
   /** 막 적은 글을 마인드맵 가지로 */
   quickWrite: (ideaId: number, step: QuickGather, text: string) => req<Quick>("POST", `/ideas/${ideaId}/quick/${step}/write`, { text }),
@@ -203,6 +205,8 @@ export const api = {
   addMeetingItem: (id: number, kind: ItemKind, text: string) => req<Meeting>("POST", `/meetings/${id}/items`, { kind, text }),
   editMeetingItem: (itemId: number, b: { kind?: ItemKind; text?: string; status?: "new" | "ok" | "dropped" | "checked" | "skipped"; way?: ItemWay }) =>
     req<Meeting>("PATCH", `/meeting-items/${itemId}`, b),
+  /** 예전에 정리했거나 직접 적은 안건의 상황을 한 번에 판단한다 */
+  judgeItems: (id: number) => req<Meeting>("POST", `/meetings/${id}/routes`),
   /** 못 정한 것에 고를 수 있는 답 3개. more면 새로 받는다 */
   suggestOptions: (itemId: number, more = false) => req<ItemOption[]>("POST", `/meeting-items/${itemId}/options${more ? "?more=true" : ""}`),
   startMeetingItem: (itemId: number, b: { to: "discover" | "develop"; hmw_text?: string }) =>

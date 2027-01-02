@@ -30,6 +30,10 @@ routes:
     stage: meeting
     tier: meeting
     prompt: meeting_items
+  meeting_route:     # 못 정한 것의 상황과 맞춘 질문. 예전에 정리했거나 직접 적은 안건에만, 회의를 열 때 한 번
+    stage: meeting
+    tier: meeting
+    prompt: meeting_route
   meeting_options:   # 못 정한 것 하나에 고를 수 있는 답 3개. 그 줄을 펼칠 때 한 번
     stage: meeting
     tier: meeting
@@ -44,6 +48,10 @@ routes:
     stage: discover
     tier: cheap
     prompt: quick_sort
+  quick_ask:         # 모으는 화면의 질문을 주제에 맞게 좁히기
+    stage: discover
+    tier: cheap
+    prompt: quick_ask
   quick_problem:     # 풀 문제 한 문장
     stage: define
     tier: cheap

@@ -630,6 +630,8 @@ class ItemRoute(BaseModel):
     why: str = ""
     next: str = ""  # ideas면 풀 문제 한 문장, info면 남길 할 일
     choices: list[str] = []  # choose면 회의에서 나온 선택지
+    ask: str = ""  # 이 안건에 맞춘 좁은 질문
+    hints: list[str] = []  # 그 질문에 답하는 짧은 예시
 
 
 class MeetingItemPatch(BaseModel):
@@ -751,6 +753,7 @@ class MeetingOut(BaseModel):
     mindmap_id: int | None
     items: list[MeetingItemOut]
     todos: list[TodoOut]
+    unread: list[int] = []  # 아직 상황을 판단하지 않은 못 정한 것. 회의를 열 때 한 번에 판단한다
     before: LeftoversOut | None = None  # 이어지는 지난 회의가 있을 때
 
 
@@ -784,6 +787,8 @@ class QuickStepOut(BaseModel):
     pick: QuickPick | None
     options: list[QuickOption]
     asked: bool  # 추천을 받아 둔 적이 있나
+    ask: str = ""  # 모으는 단계: 이 주제에 맞춘 좁은 질문. 아직 없으면 화면의 기본 질문을 쓴다
+    hints: list[str] = []
 
 
 class QuickBranch(BaseModel):

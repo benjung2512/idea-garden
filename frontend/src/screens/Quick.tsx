@@ -9,9 +9,9 @@ import type { JourneyStage } from "./Journeys";
 type Ask = { name: string; badge: string; title: string; write: string; stage: Stage; long: JourneyStage };
 /** 화면에 보이는 단계 이름과 질문은 모두 여기서 바꾼다 */
 const ASK: Record<QuickStep, Ask> = {
-  pain: { name: "힘든 점", badge: "막 적어 보기", title: "무엇이 답답한지 생각나는 대로 적어요", write: "누가, 언제, 무엇이 힘든지. 순서도 맞춤법도 신경 쓰지 말고 줄을 바꿔 가며 적어요.", stage: "discover", long: "discover" },
+  pain: { name: "힘든 점", badge: "막 적어 보기", title: "가장 최근에 불편했던 순간은 언제였나요?", write: "한 줄에 하나씩, 짧게 적어도 돼요.", stage: "discover", long: "discover" },
   problem: { name: "풀 문제", badge: "풀 문제 정하기", title: "그래서 어떤 문제를 풀까요?", write: "어떻게 하면 …할 수 있을까?", stage: "define", long: "define" },
-  ideas: { name: "아이디어", badge: "아이디어 모으기", title: "떠오르는 아이디어를 아무거나 적어요", write: "엉뚱해도 괜찮아요. 한 줄에 하나씩 적어요.", stage: "develop", long: "grow" },
+  ideas: { name: "아이디어", badge: "아이디어 모으기", title: "이 문제를 줄이려면 무엇 하나를 바꿔 볼까요?", write: "한 줄에 하나씩, 짧게 적어도 돼요.", stage: "develop", long: "grow" },
   solution: { name: "결론", badge: "하나 고르기", title: "어떤 아이디어로 할까요?", write: "", stage: "deliver", long: "grow" },
   next: { name: "먼저 해 볼 일", badge: "먼저 해 볼 일", title: "무엇부터 해 볼까요?", write: "해 볼 일 직접 적기", stage: "deliver", long: "grow" },
 };
@@ -40,6 +40,7 @@ export default function Quick({
   const [error, setError] = useState("");
   const [asking, setAsking] = useState(false);
   const [askError, setAskError] = useState("");
+  const typing = useRef(false); // 적고 있는 동안에는 질문을 바꾸지 않는다
   const turn = useRef(0); // 고를 때마다 올린다. 그 전에 부탁한 추천이 늦게 와도 화면을 되돌리지 않게
 
   const step = open ?? path?.now ?? null;
@@ -90,6 +91,25 @@ export default function Quick({
   useEffect(() => {
     if (path?.auto && step && ready && !busy && !asking && !askError && !here?.asked) suggest(step);
   }, [step, !path, busy, ready]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 질문이 아직 이 주제에 맞춰지지 않았으면 좁혀 온다. 그동안은 기본 질문을 보여 준다
+  const vague = !!path?.auto && gathers(step) && !here?.ask && !path.branches[step].length;
+  useEffect(() => {
+    typing.current = false;
+    if (!vague || !gathers(step)) return;
+    let gone = false;
+    api.quickAsk(idea.id, step).then(
+      (p) => {
+        const got = p.steps.find((s) => s.key === step);
+        if (!gone && got && !typing.current)
+          setPath((now) => now && { ...now, steps: now.steps.map((s) => (s.key === step ? { ...s, ask: got.ask, hints: got.hints } : s)) });
+      },
+      () => {},
+    );
+    return () => {
+      gone = true;
+    };
+  }, [step, vague, idea.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function run(save: () => Promise<Path>, after?: () => void) {
     if (busy) return false;
@@ -153,11 +173,14 @@ export default function Quick({
             {order.includes(step) ? `${order.indexOf(step) + 1}/${order.length} · ` : ""}
             {ASK[step].badge}
           </p>
-          <h2>{ASK[step].title}</h2>
+          <h2>{here?.ask || ASK[step].title}</h2>
+          {gathers(step) && !path.branches[step].length && !!here?.hints.length && <p className="small muted">예: {here.hints.join(" / ")}</p>}
           {gathers(step) ? (
             <Branches
               key={step}
               step={step}
+              title={here?.ask || ASK[step].title}
+              onType={() => (typing.current = true)}
               centre={step === "ideas" ? (has("problem")?.text ?? "") : idea.raw_text}
               have={path.branches[step]}
               options={here?.options ?? []}
@@ -295,6 +318,8 @@ const SHOWN = 8; // 고르지 않은 가지가 이보다 많으면 접어 둔다
 /** 작은 마인드맵. 막 적은 글이 가지로 펼쳐진다. 힘든 점은 필요한 것만 고르고, AI가 낸 가지(점선)는 적은 뒤에 보탠다 */
 function Branches(p: {
   step: QuickGather;
+  title: string;
+  onType: () => void;
   centre: string;
   have: QuickBranch[];
   options: { text: string; why: string; angle: string }[];
@@ -364,9 +389,12 @@ function Branches(p: {
         rows={leaves.length ? 2 : 5}
         value={text}
         maxLength={3000}
-        aria-label={ASK[p.step].title}
+        aria-label={p.title}
         placeholder={leaves.length ? "더 떠오르면 이어서 적어요" : ASK[p.step].write}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          p.onType();
+          setText(e.target.value);
+        }}
       />
       {(!leaves.length || text.trim()) && (
         <button className={leaves.length ? "ghost" : "primary wide"} disabled={p.busy || !text.trim()}>

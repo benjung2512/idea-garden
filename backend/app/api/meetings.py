@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.api import mindmaps
 from app.api.common import get_state
 from app.api.discover import idea_out
+from app.api.quick import began
 from app.core.db import get_db
 from app.core.security import current_user
 from app.deps import AppState
@@ -26,6 +27,7 @@ from app.schemas import (
     CarryIn,
     ItemStartIn,
     ItemOption,
+    ItemRoute,
     LeftItemOut,
     LeftoversOut,
     MeetingIn,
@@ -44,6 +46,7 @@ from app.schemas import (
 )
 from app.services import meeting as service
 from app.services.mindmap import keywords
+from app.services import quick
 from app.services.questions import generate_structured
 
 router = APIRouter(tags=["meeting"])
@@ -86,10 +89,22 @@ def meeting_out(db: Session, m: Meeting) -> MeetingOut:
     out = MeetingOut.model_validate(m)
     out.mindmap_id = m.mindmap_id if map_of(db, m) else None
     out.state = state_of(m)
+    for i, row in zip(out.items, m.items):
+        if i.kind == "open":
+            r = service.seen(row.text, row.route)
+            i.route = ItemRoute(**r) if r else None
+    out.unread = [i.id for i in to_judge(m)]
     prev = db.get(Meeting, m.prev_id) if m.prev_id else None
     if prev is not None:
         out.before = leftovers(db, prev, m)
     return out
+
+
+def to_judge(m: Meeting) -> list[MeetingItem]:
+    """아직 상황을 판단하지 않은 못 정한 것. AI 없이 넣은 회의의 글은 보내지 않는다."""
+    if state_of(m) != "ready" or not any(i.source == "ai" or (i.quote and i.source == "user") for i in m.items):  # AI가 뽑은 것을 사용자가 고쳐도 말은 남는다
+        return []
+    return [i for i in m.items if i.kind == "open" and i.status in STILL_OPEN and service.unjudged(i.route)]
 
 
 # ---------------- 회의 잇기 ----------------
@@ -283,6 +298,41 @@ async def draw_map(state: AppState, user_id: int, meeting_id: int, text: str, sp
         db.close()
 
 
+@router.post("/meetings/{meeting_id}/routes", response_model=MeetingOut)
+async def judge_items(
+    meeting_id: int, db: Session = Depends(get_db), user: User = Depends(current_user), state: AppState = Depends(get_state),
+):
+    """예전에 정리했거나 직접 적은 안건의 상황과 맞춘 질문을 한 번에 판단한다. 못 하면 그대로 두고, 사용자 일을 막지 않는다."""
+    m = own_meeting(db, user, meeting_id)
+    asked = {i.id: i.text for i in to_judge(m)[:service.MOST_EACH]}
+    if not asked or not available(state) or state.llm.credit()[2] == "out":
+        return meeting_out(db, m)
+    rows = [(i.id, i.text, i.quote or "") for i in m.items if i.id in asked]
+    data = None
+    try:
+        data, _ = await asyncio.wait_for(
+            generate_structured(
+                db, state, user, "meeting_route", "meeting", m.id,
+                {"title": keywords.hide_private(m.title), "items": "\n".join(f"[{n}] {keywords.hide_private(t + (chr(10) + q if q else ''))}" for n, t, q in rows)},
+                f"안건 {len(rows)}개",
+                lambda d: None if service.judge(d, rows) else "판단한 안건이 없음",
+                tier=TIER, keep_output=False,
+            ),
+            timeout=state.settings.meeting_options_wait_sec,
+        )
+    except Exception as e:  # noqa: BLE001  시간 초과 등
+        log.warning("안건 상황 판단 실패: %s", type(e).__name__)
+        db.rollback()
+    db.expire_all()
+    for n, r in service.judge(data or {}, rows).items():
+        item = db.get(MeetingItem, n)
+        # 기다리는 동안 고쳤거나 상황을 바꿨으면 그대로 둔다
+        if item is not None and item.kind == "open" and item.text == asked[n] and service.unjudged(item.route):
+            item.route = r
+    db.commit()
+    return meeting_out(db, own_meeting(db, user, meeting_id))
+
+
 @router.post("/meetings/{meeting_id}/by-hand", response_model=MeetingOut)
 def by_hand(meeting_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """AI가 읽지 못했거나 기다리기 싫을 때: 빈 회의로 열어 직접 적는다."""
@@ -390,14 +440,13 @@ def edit_item(item_id: int, body: MeetingItemPatch, db: Session = Depends(get_db
         item.text, item.asked = item.asked, None
     if body.text is not None and body.text.strip() and body.text.strip() != item.text:
         item.text, item.source = body.text.strip(), "user"
-        if item.route:  # 글을 고쳤으면 전 글로 지은 문장은 쓰지 않는다
-            item.route = {**item.route, "next": ""}
+        item.route = None  # 글이 바뀌었으니 다시 판단한다
     if body.kind is not None and body.kind != item.kind:
         item.kind, item.status = body.kind, "ok"
     if body.status is not None:
         item.status = body.status
     if body.way is not None and body.way != (item.route or {}).get("way"):
-        item.route = {"why": "", "next": "", "choices": [], **(item.route or {}), "way": body.way, "why": "", "next": ""}
+        item.route = {"why": "", "next": "", "choices": [], **(item.route or {}), "way": body.way, "why": "", "next": "", "ask": "", "hints": []}
     db.commit()
     return meeting_out(db, m)
 
@@ -491,6 +540,10 @@ def start_item(
         db.refresh(made)
     out = mindmaps.start(made.id, MindmapStartIn(node_id=node.id, to=body.to, hmw_text=body.hmw_text), db, user, state)
     item.idea_id = out.idea.id
+    r = item.route or {}
+    if r.get("ask") and r["way"] == {"discover": "problem", "develop": "ideas"}[body.to]:
+        idea, step = db.get(Idea, out.idea.id), "pain" if body.to == "discover" else "ideas"
+        idea.quick = quick.with_ask(began(db, idea), step, r)
     db.commit()
     return out
 
